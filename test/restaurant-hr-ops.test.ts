@@ -75,6 +75,90 @@ test('tasks: priority/checklist, edit, cancel, checklist gates submission and da
   assert.equal(cancelled.recurrence, 'NONE');
 });
 
+test('tasks completion: due required, templates, weekly/monthly/seasonal recurrence, delegate escalation, report and history', async () => {
+  const { db, user, branchId } = await boot();
+  const sfx = `${Date.now()}x`;
+  const employeeA = addEmployee(db, branchId, `${sfx}a`, 'مسؤول المهام أ', user.id);
+  const delegateUserId = `usr_taskdel_${sfx}`;
+  db.run(`INSERT INTO users (id, username, password_hash, full_name, role, is_active) VALUES (?, ?, 'x', 'البديل ب', 'WAITER', 1)`,
+    [delegateUserId, `taskdel_${sfx}`]);
+  const employeeB = addEmployee(db, branchId, `${sfx}b`, 'البديل ب', delegateUserId);
+  const tasks = new RestaurantTaskService();
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+
+  // Every task needs a deadline (completion condition), whatever the recurrence.
+  assert.throws(() => tasks.createTask({ title: 'بلا موعد', assigneeEmployeeId: employeeA }), /موعد تسليم/);
+
+  // Templates prefill the routine (opening checklist) and keep their recurrence.
+  assert.ok(tasks.listTemplates().some((t) => t.id === 'OPENING'));
+  const opening = tasks.createFromTemplate('OPENING', { assigneeEmployeeId: employeeA, dueAt: tomorrow });
+  assert.ok(opening.checklist.length >= 4, 'opening template carries its checklist');
+  assert.equal(opening.recurrence, 'DAILY');
+
+  // Weekly series fires only on its weekdays.
+  const nextMonday = (() => {
+    const d = new Date();
+    do { d.setUTCDate(d.getUTCDate() + 1); } while (d.getUTCDay() !== 1);
+    return d.toISOString().slice(0, 10);
+  })();
+  const prevMonday = new Date(`${nextMonday}T09:00:00.000Z`);
+  prevMonday.setUTCDate(prevMonday.getUTCDate() - 7);
+  const weekly = tasks.createTask({
+    title: `جرد أسبوعي ${sfx}`, assigneeEmployeeId: employeeA, dueAt: prevMonday.toISOString(),
+    recurrence: 'WEEKLY', recurrenceDays: [1], checklist: ['جرد'],
+  });
+  assert.ok(tasks.generateRecurringTasks(nextMonday) >= 1, 'weekly occurrence generated on its weekday');
+  assert.equal(tasks.generateRecurringTasks(nextMonday), 0, 'weekly generation is idempotent');
+  const weeklySeries = tasks.getTasks().filter((t) => t.seriesId === weekly.seriesId);
+  assert.equal(weeklySeries.length, 2);
+  assert.ok(weeklySeries.some((t) => t.dueAt?.slice(0, 10) !== nextMonday), 'next weekly occurrence is a week later');
+
+  // Monthly clamps month-end (Jan 31 -> Feb 28) and seasonal steps a quarter.
+  const monthly = tasks.createTask({
+    title: `جرد شهري ${sfx}`, assigneeEmployeeId: employeeA, dueAt: '2026-01-31T10:00:00.000Z', recurrence: 'MONTHLY', checklist: ['جرد'],
+  });
+  assert.equal(tasks.generateRecurringTasks('2026-02-28'), 1);
+  assert.ok(tasks.getTasks().filter((t) => t.seriesId === monthly.seriesId).some((t) => t.dueAt?.startsWith('2026-02-28')), 'monthly occurrence clamps to Feb 28');
+  const seasonal = tasks.createTask({
+    title: `مراجعة موسمية ${sfx}`, assigneeEmployeeId: employeeA, dueAt: '2026-01-15T10:00:00.000Z', recurrence: 'SEASONAL', checklist: ['مراجعة'],
+  });
+  assert.equal(tasks.generateRecurringTasks('2026-04-15'), 1);
+  assert.ok(tasks.getTasks().filter((t) => t.seriesId === seasonal.seriesId).some((t) => t.dueAt?.startsWith('2026-04-15')), 'seasonal occurrence lands a quarter later');
+
+  // Mandatory evidence count gates submission.
+  const strict = tasks.createTask({
+    title: `مهمة بأدلة مضاعفة ${sfx}`, assigneeEmployeeId: employeeA, dueAt: tomorrow, checklist: ['بند'], requiredEvidenceCount: 2,
+  });
+  tasks.setChecklistItem(strict.id, 0, true);
+  tasks.addEvidence(strict.id, { fileName: 'one.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,aGVsbG8=' });
+  assert.throws(() => tasks.submitTask(strict.id), /أدلة/);
+  tasks.addEvidence(strict.id, { fileName: 'two.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,aGVsbG8=' });
+  assert.equal(tasks.submitTask(strict.id).status, 'SUBMITTED');
+
+  // Overdue task with a delegate escalates to the delegate exactly once, checklist reset.
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+  const overdue = tasks.createTask({
+    title: `مهمة متأخرة ${sfx}`, assigneeEmployeeId: employeeA, dueAt: yesterday, checklist: ['بند'], delegateEmployeeId: employeeB,
+  });
+  tasks.setChecklistItem(overdue.id, 0, true);
+  const esc = tasks.escalateOverdueTasks();
+  assert.ok(esc.escalated >= 1 && esc.reassigned >= 1, 'overdue task escalates to its delegate');
+  const after = tasks.getTasks().find((t) => t.id === overdue.id)!;
+  assert.equal(after.assigneeUserId, delegateUserId);
+  assert.equal(after.checklist[0].done, false, 'checklist resets for the delegate');
+  assert.ok(after.escalatedAt, 'escalation is stamped');
+  assert.equal(tasks.escalateOverdueTasks().escalated, 0, 'second escalation run is a no-op for stamped tasks');
+
+  // Report + full history are available and audited.
+  const report = tasks.getTaskReport();
+  assert.ok(report.byEmployee.some((r) => r.assigned >= 1 && typeof r.completionPct === 'number'));
+  assert.ok(report.byCategory.length >= 1);
+  const history = tasks.getTaskHistory(overdue.id);
+  const actions = history.map((h) => h.action).join(' | ');
+  assert.match(actions, /إنشاء مهمة مطعم/);
+  assert.match(actions, /تصعيد مهمة متأخرة إلى البديل/);
+});
+
 test('tips: hours method weights by attendance, participation splits equally, service charge joins the pool', async () => {
   const { db, user, branchId } = await boot();
   const sfx = `${Date.now()}`;

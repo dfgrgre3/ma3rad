@@ -10,13 +10,13 @@ import type { RestaurantService } from './RestaurantService';
  */
 export const RESTAURANT_LAN_OPS = [
   'createOrder', 'addItemsToOrder', 'replaceOrderItem', 'updateItemQuantity', 'updateItemNotes',
-  'removeOrderItem', 'voidOrderItem', 'updateOrderItem', 'assignOrderToTable', 'updateOrderDetails',
+  'removeOrderItem', 'voidOrderItem', 'updateOrderItem', 'assignOrderToTable', 'assignOrderWaiter', 'assignOrderToBranch', 'updateOrderDetails',
   'requestBill', 'clearBillRequest', 'cancelOrder', 'reopenOrder', 'setItemPriorityCourse', 'setItemGroup', 'moveOrderItem', 'changeItemPrice', 'requestOrderCancellation', 'mergeOrders', 'splitOrderItems', 'setOrderReadyStatus', 'updateKitchenStatus',
   'logKitchenEvent', 'logOrderReprint', 'logCashDrawerOpen', 'addOrderNote', 'changeOrderCustomer', 'acceptOnlineOrder',
-  'setTableWaiter', 'setTableCleaning', 'startTableCleaning', 'setTableState', 'splitTable', 'mergeSplitTableBack',
+  'setTableWaiter', 'setTableCleaning', 'startTableCleaning', 'finishTableCleaning', 'requestTableAssistance', 'clearTableAssistance', 'setTableState', 'splitTable', 'mergeSplitTableBack',
   // Floor/section configuration, QR tokens, reservations and waitlist.
-  'saveSection', 'deleteSection', 'saveTable', 'updateTablePosition', 'setTableActive', 'ensureTableQrToken',
-  'regenerateTableQrToken', 'distributeTips', 'issueGiftCard', 'cancelGiftCard', 'setGiftCardFrozen', 'saveReservation', 'updateReservationStatus', 'refundReservationDeposit', 'logOrderDelayReason', 'addToWaitlist', 'updateWaitlistStatus',
+  'saveSection', 'deleteSection', 'saveTable', 'updateTablePosition', 'setTableActive', 'ensureTableQrToken', 'revokeTableQrToken',
+  'regenerateTableQrToken', 'distributeTips', 'issueGiftCard', 'cancelGiftCard', 'setGiftCardFrozen', 'reloadGiftCard', 'transferGiftCard', 'saveReservation', 'updateReservationStatus', 'refundReservationDeposit', 'logOrderDelayReason', 'addToWaitlist', 'updateWaitlistStatus',
 ] as const;
 
 export type RestaurantLanOp = typeof RESTAURANT_LAN_OPS[number];

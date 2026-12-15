@@ -11,10 +11,11 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { localDateString } from '../../../utils/shared/date';
 import {
-  RestaurantProfitLeakService,
-  type LeakCase, type LeakKind, type LeakStatus, type LeakThresholds, type ProfitLeakAlert,
+  LEAK_KIND_ROOT_CAUSE_SUGGESTION, LEAK_ROOT_CAUSE_LABEL, RestaurantProfitLeakService,
+  type LeakCase, type LeakEffectiveness, type LeakEffectivenessReport, type LeakKind, type LeakRootCause, type LeakStatus, type LeakSummary, type LeakThresholds, type ProfitLeakAlert,
 } from '../../../services/domains/restaurant/RestaurantProfitLeakService';
 import { createRoutedRestaurantProfitLeakService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
+import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 
 const KIND_LABEL: Record<LeakKind, string> = {
   CONSUMPTION_VARIANCE: 'انحراف استهلاك',
@@ -24,6 +25,8 @@ const KIND_LABEL: Record<LeakKind, string> = {
   MISSING_CONSUMPTION: 'خصم وصفة مفقود',
   CASH_DIFFERENCE: 'فرق صندوق',
   FREQUENT_CANCELLATIONS: 'إلغاءات متكررة',
+  BELOW_COST_PRICE: 'بيع دون التكلفة',
+  OVER_CONTRACT_PURCHASE: 'شراء فوق العقد',
 };
 const STATUS_LABEL: Record<LeakStatus, string> = {
   OPEN: 'مفتوح', ACKNOWLEDGED: 'قيد المعالجة', RESOLVED: 'معالج', DISMISSED: 'مستبعد',
@@ -47,7 +50,9 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [alerts, setAlerts] = useState<ProfitLeakAlert[]>([]);
-  const [summary, setSummary] = useState<{ openCount: number; criticalCount: number; estimatedLoss: number } | null>(null);
+  const [summary, setSummary] = useState<LeakSummary | null>(null);
+  const [effectiveness, setEffectiveness] = useState<LeakEffectivenessReport | null>(null);
+  const [caseEffectiveness, setCaseEffectiveness] = useState<LeakEffectiveness | null>(null);
   const [filters, setFilters] = useState({ kind: '' as LeakKind | '', status: '' as LeakStatus | '', dateFrom: '', dateTo: '', search: '' });
   const [period, setPeriod] = useState({ from: '', to: '' });
   const [thresholds, setThresholds] = useState<LeakThresholds | null>(null);
@@ -55,13 +60,14 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
   const [detecting, setDetecting] = useState(false);
   const [caseView, setCaseView] = useState<{ alert: ProfitLeakAlert; data: LeakCase } | null>(null);
   const [users, setUsers] = useState<Array<{ id: string; fullName: string }>>([]);
-  const [caseForm, setCaseForm] = useState({ assignee: '', note: '', findings: '', decision: '', file: null as { data: string; name: string } | null });
+  const [caseForm, setCaseForm] = useState({ assignee: '', note: '', findings: '', decision: '', rootCause: '', file: null as { data: string; name: string } | null });
 
   const openCase = (alert: ProfitLeakAlert) => {
     try {
       setUsers(service.getAssignableUsers());
       setCaseView({ alert, data: service.getCase(alert.id) });
-      setCaseForm({ assignee: '', note: '', findings: '', decision: '', file: null });
+      setCaseForm({ assignee: '', note: '', findings: '', decision: '', rootCause: alert.rootCause ?? LEAK_KIND_ROOT_CAUSE_SUGGESTION[alert.kind], file: null });
+      try { setCaseEffectiveness(service.measureEffectiveness(alert.id)); } catch { setCaseEffectiveness(null); }
     } catch (e) { toast.error('تعذر فتح ملف الحالة', e instanceof Error ? e.message : undefined); }
   };
   const caseAction = async (run: () => Promise<unknown>, ok: string) => {
@@ -70,6 +76,7 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
       await run(); toast.success(ok); load();
       setCaseView({ alert: caseView.alert, data: service.getCase(caseView.alert.id) });
       setCaseForm((f) => ({ ...f, note: '', findings: '', decision: '', file: null }));
+      try { setCaseEffectiveness(service.measureEffectiveness(caseView.alert.id)); } catch { /* effectiveness optional */ }
     } catch (e) { toast.error('تعذر تنفيذ الإجراء', e instanceof Error ? e.message : undefined); }
   };
   const pickFile = (file?: File) => {
@@ -88,7 +95,8 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
         search: filters.search || undefined,
       }));
       const s = service.getSummary(filters.dateFrom || undefined, filters.dateTo || undefined);
-      setSummary({ openCount: s.openCount, criticalCount: s.criticalCount, estimatedLoss: s.estimatedLoss });
+      setSummary(s);
+      try { setEffectiveness(service.getEffectivenessReport(filters.dateFrom || undefined, filters.dateTo || undefined)); } catch { setEffectiveness(null); }
       setThresholds(service.getThresholds());
     } catch (e) {
       toast.error('تعذر تحميل تنبيهات التسريب', e instanceof Error ? e.message : undefined);
@@ -133,6 +141,19 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
     }
   };
 
+  const exportColumns = [
+    { key: 'number', label: 'رقم التنبيه' }, { key: 'kind', label: 'النوع' }, { key: 'severity', label: 'الخطورة' },
+    { key: 'branch', label: 'الفرع' }, { key: 'employee', label: 'الموظف المرتبط' }, { key: 'supplier', label: 'المورد' },
+    { key: 'amount', label: 'القيمة', type: 'number' as const }, { key: 'status', label: 'الحالة' },
+    { key: 'rootCause', label: 'السبب الجذري' }, { key: 'createdAt', label: 'تاريخ الإنشاء' }, { key: 'resolvedAt', label: 'تاريخ الإغلاق' },
+  ];
+  const exportRows = (list: ProfitLeakAlert[]) => list.map((r) => ({
+    number: r.alertNumber, kind: KIND_LABEL[r.kind], severity: r.severity, branch: r.branchId ?? '',
+    employee: r.employeeId ?? '', supplier: r.supplierId ?? '', amount: r.currencyAmount,
+    status: STATUS_LABEL[r.status], rootCause: r.rootCause ? LEAK_ROOT_CAUSE_LABEL[r.rootCause] : '',
+    createdAt: r.createdAt, resolvedAt: r.resolvedAt ?? '',
+  }));
+
   const columns: DataTableColumn<ProfitLeakAlert>[] = [
     { key: 'number', header: 'رقم التنبيه', render: (r) => <span className="font-mono text-xs">{r.alertNumber}</span> },
     { key: 'kind', header: 'النوع', render: (r) => <span className="font-medium">{KIND_LABEL[r.kind]}</span> },
@@ -158,6 +179,7 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
       <PageHeader
         title="كاشف تسريب الأرباح"
         description="يقارن الاستهلاك النظري بالفعلي، ويكشف الهالك غير المعتاد والخصومات والمرتجعات المشبوهة — وكل كشف موثّق في سجل لا يمكن التلاعب به."
+        actions={<RestaurantExportBar title="تنبيهات تسريب الأرباح" fileName="restaurant-profit-leaks" columns={exportColumns} rows={exportRows(alerts)} />}
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -165,7 +187,39 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
         <StatCard label="تنبيهات حرجة" value={loading ? '—' : String(summary?.criticalCount ?? 0)} tone="danger" />
         <StatCard label="الخسارة المقدّرة" value={loading ? '—' : currency.format(summary?.estimatedLoss ?? 0)} tone="danger" />
         <StatCard label="إجمالي التنبيهات" value={loading ? '—' : String(alerts.length)} tone="default" />
+        <StatCard label="قيمة مُستردة/متجنبة (صافي)" value={loading ? '—' : currency.format(effectiveness?.netAvoidedValue ?? summary?.recoveredValue ?? 0)} icon={undefined} hint={effectiveness ? `إجمالي المعالج ${currency.format(effectiveness.recoveredValue)} — عاد منه ${currency.format(effectiveness.recurrenceValue)}` : undefined} />
+        <StatCard label="نسبة الحل" value={loading ? '—' : `${summary?.resolutionRatePct ?? 0}%`} hint={summary?.avgResolutionDays != null ? `متوسط زمن الإغلاق ${summary.avgResolutionDays} يوم (${summary.resolvedCount}/${summary.resolvedCount + summary.dismissedCount + summary.openCount})` : undefined} />
+        <StatCard label="خسارة مفتوحة حالية" value={loading ? '—' : currency.format(summary?.openLossValue ?? 0)} tone="warning" />
       </div>
+
+      {effectiveness && effectiveness.byRootCause.length > 0 && (
+        <Card className="space-y-2 p-3">
+          <div className="text-sm font-semibold">الأسباب الجذرية للقضايا المعالجة</div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            {effectiveness.byRootCause.map((r) => (
+              <span key={r.rootCause} className="rounded-full bg-surface-muted px-2 py-1">
+                {LEAK_ROOT_CAUSE_LABEL[r.rootCause]}: <b>{currency.format(r.value)}</b> ({r.count})
+              </span>
+            ))}
+          </div>
+          {effectiveness.byKind.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead><tr className="text-muted"><th className="p-1 text-start">النوع</th><th className="p-1 text-start">معالج</th><th className="p-1 text-start">مسترد</th><th className="p-1 text-start">تكرار بعد الإغلاق</th><th className="p-1 text-start">الصافي</th></tr></thead>
+                <tbody>
+                  {effectiveness.byKind.map((k) => (
+                    <tr key={k.kind} className="border-t">
+                      <td className="p-1">{KIND_LABEL[k.kind]}</td><td className="p-1">{k.resolved}</td>
+                      <td className="p-1">{currency.format(k.recovered)}</td><td className="p-1">{currency.format(k.recurrence)}</td>
+                      <td className="p-1 font-semibold">{currency.format(k.net)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
 
       <Card className="p-4">
         <div className="mb-3 flex flex-wrap items-end gap-3">
@@ -231,6 +285,21 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
                 <div className="font-bold">{caseView.alert.title}</div>
                 <div className="text-xs text-muted">{caseView.alert.details}</div>
                 <div className="mt-1 text-xs">المسؤول الحالي: <b>{caseView.data.assigneeName ?? 'غير معيّن'}</b>{caseView.data.closurePending && <span className="mr-2 rounded bg-warning-soft px-2 py-0.5 text-warning">طلب إغلاق بانتظار الاعتماد</span>}</div>
+                <div className="mt-1 grid grid-cols-2 gap-1 text-xs md:grid-cols-4">
+                  <span>الفرع: <b>{caseView.alert.branchId ?? '—'}</b></span>
+                  <span>الموظف المرتبط: <b>{caseView.alert.employeeId ?? '—'}</b></span>
+                  <span>المورد: <b>{caseView.alert.supplierId ?? '—'}</b></span>
+                  <span>السبب الجذري: <b>{caseView.alert.rootCause ? LEAK_ROOT_CAUSE_LABEL[caseView.alert.rootCause] : 'غير محدد'}</b></span>
+                </div>
+                {caseEffectiveness && caseEffectiveness.resolvedAt && (
+                  <div className="mt-2 rounded-lg bg-surface p-2 text-xs">
+                    <b>أثر الإجراء التصحيحي:</b>{' '}
+                    {caseEffectiveness.verdict === 'IMPROVED' && <span className="font-bold text-success">تحسّن {caseEffectiveness.improvementPct}%</span>}
+                    {caseEffectiveness.verdict === 'WORSENED' && <span className="font-bold text-danger">تفاقم {caseEffectiveness.improvementPct}%</span>}
+                    {caseEffectiveness.verdict === 'UNCHANGED' && <span>لم يتغير جوهرياً ({caseEffectiveness.improvementPct}%)</span>}
+                    {` — قبل ${currency.format(caseEffectiveness.beforeValue)}، بعد ${currency.format(caseEffectiveness.afterValue)} (ملاحظة ${caseEffectiveness.daysObserved} يوم، تكرارات ${caseEffectiveness.recurrenceAlerts} بقيمة ${currency.format(caseEffectiveness.recurrenceValue)})`}
+                  </div>
+                )}
               </div>
               <div className="max-h-56 space-y-2 overflow-auto">
                 {caseView.data.events.length === 0 ? <div className="text-muted">لا توجد إجراءات بعد.</div> : caseView.data.events.map((e) => (
@@ -262,9 +331,17 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-end gap-2">
-                      <div className="flex-1"><FormField label="نتيجة التحقيق (لطلب الإغلاق)"><input className={inputCls} value={caseForm.findings} onChange={(e) => setCaseForm({ ...caseForm, findings: e.target.value })} /></FormField></div>
-                      <Button variant="primary" disabled={!caseForm.findings.trim()} onClick={() => caseAction(() => service.requestClosure(caseView.alert.id, caseForm.findings), 'أُرسل طلب الإغلاق للاعتماد')}>طلب إغلاق</Button>
+                    <div className="space-y-2">
+                      <FormField label="السبب الجذري" hint={`المقترح حسب نوع التسريب: ${LEAK_ROOT_CAUSE_LABEL[LEAK_KIND_ROOT_CAUSE_SUGGESTION[caseView.alert.kind]]}`}>
+                        <select className={inputCls} value={caseForm.rootCause} onChange={(e) => setCaseForm({ ...caseForm, rootCause: e.target.value })}>
+                          <option value="">اختر السبب الجذري…</option>
+                          {(Object.keys(LEAK_ROOT_CAUSE_LABEL) as LeakRootCause[]).map((rc) => <option key={rc} value={rc}>{LEAK_ROOT_CAUSE_LABEL[rc]}</option>)}
+                        </select>
+                      </FormField>
+                      <div className="flex items-end gap-2">
+                        <div className="flex-1"><FormField label="نتيجة التحقيق والإجراء التصحيحي (لطلب الإغلاق)"><input className={inputCls} value={caseForm.findings} onChange={(e) => setCaseForm({ ...caseForm, findings: e.target.value })} /></FormField></div>
+                        <Button variant="primary" disabled={!caseForm.findings.trim()} onClick={() => caseAction(() => service.requestClosure(caseView.alert.id, caseForm.findings, (caseForm.rootCause || undefined) as LeakRootCause | undefined), 'أُرسل طلب الإغلاق للاعتماد')}>طلب إغلاق</Button>
+                      </div>
                     </div>
                   )}
                 </>
@@ -283,6 +360,8 @@ export const RestaurantProfitLeaksPage: React.FC = () => {
           <FormField label="فرق الصندوق المسموح (قيمة)"><input type="number" min={0} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.cashDifferenceAmount} onChange={(e) => setThresholds({ ...thresholds, cashDifferenceAmount: Number(e.target.value) })} /></FormField>
           <FormField label="الإلغاءات المشبوهة لكل موظف (عدد)"><input type="number" min={1} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.cancellationsPerUser} onChange={(e) => setThresholds({ ...thresholds, cancellationsPerUser: Number(e.target.value) })} /></FormField>
           <FormField label="أقل قيمة تنبيه"><input type="number" min={0} step={1} className="w-full rounded-lg border px-3 py-2" value={thresholds.minAlertAmount} onChange={(e) => setThresholds({ ...thresholds, minAlertAmount: Number(e.target.value) })} /></FormField>
+          <FormField label="السماح بالبيع دون التكلفة (%)"><input type="number" min={0} step={0.5} className="w-full rounded-lg border px-3 py-2" value={thresholds.belowCostTolerancePct} onChange={(e) => setThresholds({ ...thresholds, belowCostTolerancePct: Number(e.target.value) })} /></FormField>
+          <FormField label="تجاوز سعر العقد المسموح (%)"><input type="number" min={0} step={0.5} className="w-full rounded-lg border px-3 py-2" value={thresholds.contractPriceTolerancePct} onChange={(e) => setThresholds({ ...thresholds, contractPriceTolerancePct: Number(e.target.value) })} /></FormField>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setThresholdsOpen(false)}>إلغاء</Button>
             <Button variant="primary" onClick={saveThresholds}>حفظ</Button>

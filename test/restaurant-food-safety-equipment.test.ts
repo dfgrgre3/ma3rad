@@ -81,4 +81,50 @@ test('equipment service manages register, calibration, contracts and low-stock s
   assert.ok(s.getLowStockSpareParts().some((p) => p.id === spare.id));
   s.saveSparePart({ id: spare.id, name: 'فلتر شفاط', quantity: 10, minQuantity: 5 });
   assert.ok(!s.getLowStockSpareParts().some((p) => p.id === spare.id));
+
+  // ── Full cycle: register with brand/warranty/supplier, PM plan, readings, emergency WO + parts + costs + SLA + downtime ──
+  const eq2 = s.saveEquipment({ name: 'قلاية كهربائية', equipmentType: 'قلاية', brand: 'BrandX', model: 'FX-2000', serialNumber: 'SN-FRY-1', supplierName: 'مورد المعدات', warrantyEnd: '2020-01-01', department: 'المطبخ', location: 'المطبخ' });
+  assert.equal(eq2.brand, 'BrandX'); assert.equal(eq2.warrantyEnd, '2020-01-01');
+  const alerts = s.getEquipmentAlerts();
+  assert.ok(alerts.some((a) => a.equipmentId === eq2.id && a.kind === 'WARRANTY_EXPIRED'));
+
+  const spare2 = s.saveSparePart({ name: 'سخان قلاية', quantity: 5, minQuantity: 1 });
+  const plan = s.savePmPlan({ equipmentId: eq2.id, title: 'تنظيف القلاية وفحص السخان', cadence: 'WEEKLY', intervalDays: 7, nextDueDate: '2020-01-01', responsible: 'مشرف المطبخ' });
+  assert.ok(s.getDuePmPlans().some((p) => p.id === plan.id));
+  const pmWo = s.completePmPlan(plan.id, { technician: 'فني داخلي', laborCost: 100 });
+  assert.equal(pmWo.type, 'PREVENTIVE'); assert.equal(pmWo.status, 'CLOSED'); assert.equal(pmWo.totalCost, 100);
+  assert.ok(new Date(s.getPmPlans(eq2.id)[0].nextDueDate!).getTime() > Date.now(), 'PM next due must advance');
+
+  const reading = s.addReading({ equipmentId: eq2.id, temperatureC: 185, pressure: 1.2, operatingHours: 42 });
+  assert.equal(reading.temperatureC, 185);
+  assert.throws(() => s.addReading({ equipmentId: eq2.id }), /قراءة واحدة/);
+
+  const wo = s.createWorkOrder({ equipmentId: eq2.id, type: 'EMERGENCY', title: 'تسرب زيت القلاية', priority: 'CRITICAL', technician: 'أحمد', contractor: 'شركة صيانة', responsible: 'مدير المطبخ', resolveSlaHours: -1 });
+  assert.equal(s.getEquipment(true).find((e) => e.id === eq2.id)!.status, 'REPAIR');
+  assert.equal(wo.slaBreached, true, 'past SLA due must be flagged');
+  s.startWorkOrder(wo.id);
+  s.addWorkOrderPart({ workOrderId: wo.id, sparePartId: spare2.id, name: 'سخان قلاية', quantity: 2, unitCost: 250 });
+  assert.equal(s.getSpareParts().find((p) => p.id === spare2.id)!.quantity, 3, 'spare stock must be deducted');
+  s.addAttachment({ equipmentId: eq2.id, workOrderId: wo.id, kind: 'FAULT_PHOTO', title: 'صورة التسرب', reference: 'photo://leak-1' });
+
+  const closed = s.closeWorkOrder(wo.id, { laborCost: 300, otherCost: 50, rootCause: 'تلف جوان السخان', productionDelayMinutes: 45, productionImpactNote: 'تأخر طلبات القلي' });
+  assert.equal(closed.totalCost, 850); // 300 labor + 50 other + 2×250 parts
+  assert.equal(closed.partsCost, 500);
+  assert.ok(closed.downtimeMinutes !== null && closed.downtimeMinutes >= 0);
+  assert.equal(closed.productionDelayMinutes, 45);
+  assert.equal(s.getEquipment(true).find((e) => e.id === eq2.id)!.status, 'ACTIVE');
+
+  // Technical + financial file and recurring-failure analysis.
+  const file = s.getEquipmentFile(eq2.id);
+  assert.equal(file.equipment!.brand, 'BrandX');
+  assert.equal(file.totals.emergencyWorkOrders, 1);
+  assert.equal(file.totals.productionDelayMinutes, 45);
+  assert.ok(file.totals.totalCost >= 950); // PM 100 + emergency 850
+  assert.ok(file.attachments.some((a) => a.reference === 'photo://leak-1'));
+  assert.ok(file.failureAnalysis.some((fa) => fa.rootCause === 'تلف جوان السخان' && fa.count === 1));
+  assert.ok(file.readings.some((r) => r.id === reading.id));
+  const analysis = s.getFailureAnalysis();
+  const row = analysis.find((a) => a.equipmentId === eq2.id)!;
+  assert.ok(row.failures >= 2);
+  assert.equal(row.emergency, 1);
 });

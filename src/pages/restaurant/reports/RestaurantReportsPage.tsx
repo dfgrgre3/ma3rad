@@ -12,12 +12,17 @@ import { RestaurantDeliveryService } from '../../../services/domains/restaurant/
 import { RestaurantRecipeService } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import type { RestaurantLoyaltyAccount, RestaurantDriverSettlement } from '../../../services/domains/restaurant/types';
 import { LedgerProfitPanel } from './LedgerProfitPanel';
+import { RestaurantPaymentReconciliationService, type PaymentReconciliationReport, type PaymentAnomaly } from '../../../services/domains/restaurant/RestaurantPaymentReconciliationService';
 import { RestaurantExtraReportsService, type AttendanceSummaryRow, type CustomerSpendReport, type DeliveryReport, type IngredientUse } from '../../../services/domains/restaurant/RestaurantExtraReportsService';
 import { RestaurantDashboardLiveService, type RestaurantCountVariance, type RestaurantStaffSales } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
 import { ExpiryService, type ExpiryLot } from '../../../services/domains/inventory/ExpiryService';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
+import { RestaurantUnifiedReportsService, type UnifiedReport, type SavedReport } from '../../../services/domains/restaurant/RestaurantUnifiedReportsService';
+import { createRoutedRestaurantUnifiedReportsService } from '../../../services/domains/restaurant/restaurantUnifiedReportsLanOps';
+import { BranchAccessService } from '../../../services/domains/auth/BranchAccessService';
+import { Button } from '../../../components/ui/Button';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const TABS = [
@@ -32,10 +37,12 @@ const TABS = [
   { key: 'foodCost', label: 'التكلفة الفعلية مقابل النظرية' },
   { key: 'turnover', label: 'دوران الطاولات' },
   { key: 'ledger', label: 'الربحية المحاسبية' },
+  { key: 'payments', label: 'مطابقة المدفوعات' },
   { key: 'customers', label: 'العملاء' },
   { key: 'staff', label: 'إنتاجية الموظفين' },
   { key: 'inventory', label: 'استهلاك المخزون' },
   { key: 'delivery', label: 'أداء التوصيل' },
+  { key: 'unified', label: 'التقارير الموحدة (كل الأنواع)' },
 ] as const;
 type TabKey = typeof TABS[number]['key'];
 
@@ -68,7 +75,31 @@ export const RestaurantReportsPage: React.FC = () => {
   const [lowStockRows, setLowStockRows] = useState<Array<{ productName: string; quantity: number; minStock: number }>>([]);
   const [attendance, setAttendance] = useState<AttendanceSummaryRow[] | null>(null);
   const [deliveryRep, setDeliveryRep] = useState<DeliveryReport | null>(null);
+  const payReconSvc = useMemo(() => new RestaurantPaymentReconciliationService(), []);
+  const [payRecon, setPayRecon] = useState<PaymentReconciliationReport | null>(null);
   const [recipeCostByProduct, setRecipeCostByProduct] = useState<Map<string, number>>(new Map());
+  const unified = useMemo(() => new RestaurantUnifiedReportsService(), []);
+  const unifiedRouted = useMemo(() => createRoutedRestaurantUnifiedReportsService(), []);
+  const [uKey, setUKey] = useState('sales_daily');
+  const [uReport, setUReport] = useState<UnifiedReport | null>(null);
+  const [uCompare, setUCompare] = useState<ReturnType<RestaurantUnifiedReportsService['compareWithPrevious']> | null>(null);
+  const [uReconcile, setUReconcile] = useState<ReturnType<RestaurantUnifiedReportsService['reconcile']> | null>(null);
+  const [uDrill, setUDrill] = useState<Array<Record<string, unknown>>>([]);
+  const [uSaved, setUSaved] = useState<SavedReport[]>([]);
+  const [uBranches, setUBranches] = useState<string[]>([]);
+  const [uChannel, setUChannel] = useState('');
+  const [uMode, setUMode] = useState('');
+  const [branchOptions, setBranchOptions] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => { try { setBranchOptions(new BranchAccessService().getSelectableBranches()); } catch { setBranchOptions([]); } }, []);
+  const loadUnified = (key = uKey, from = dateFrom, to = dateTo) => {
+    const filters = { branchIds: uBranches.length ? uBranches : undefined, channel: uChannel || undefined, serviceMode: uMode || undefined };
+    try {
+      setUReport(unified.getReport(key, from || undefined, to || undefined, filters));
+      setUReconcile(unified.reconcile(from || undefined, to || undefined, filters));
+      try { setUSaved(unified.getSavedReports()); } catch { setUSaved([]); }
+    } catch (e: any) { toast.error('تعذر تحميل التقرير الموحد', e?.message); }
+  };
+  useEffect(() => { if (tab === 'unified') loadUnified(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -90,6 +121,7 @@ export const RestaurantReportsPage: React.FC = () => {
       try { setLowStockRows((reports.getDashboard(from, to).lowStock ?? []).map((r) => ({ productName: r.name, quantity: r.available, minStock: r.minStock }))); } catch { setLowStockRows([]); }
       try { setAttendance(extra.attendanceSummary(from, to)); } catch { setAttendance(null); }
       try { setDeliveryRep(extra.deliveryReport(from, to)); } catch { setDeliveryRep(null); }
+      try { setPayRecon(payReconSvc.getReport(from, to)); } catch { setPayRecon(null); }
       setLoyaltyAccounts(engagement.getLoyaltyAccounts());
       setSettlements(delivery.getDriverSettlements());
       const costMap = new Map<string, number>();
@@ -427,6 +459,56 @@ export const RestaurantReportsPage: React.FC = () => {
 
           {tab === 'ledger' && <LedgerProfitPanel from={dateFrom || undefined} to={dateTo || undefined} />}
 
+          {tab === 'payments' && (
+            <div className="space-y-3">
+              {!payRecon ? (
+                <Card className="p-4 text-center text-xs text-[var(--cerami-muted)]">تقرير مطابقة المدفوعات غير متاح لهذا المستخدم.</Card>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                    <StatCard label="إلكتروني POS (بطاقة/محفظة/تحويل)" value={currency.format(payRecon.electronicTotal)} hint={`${payRecon.electronicCount} تحصيل`} />
+                    <StatCard label="بوابات QR الناجحة" value={currency.format(payRecon.gateway.succeededAmount)} hint={`${payRecon.gateway.succeeded} عملية · فاشلة ${payRecon.gateway.failed} · معلقة ${payRecon.gateway.pending}`} />
+                    <StatCard label="تسويات بنكية (إجمالي)" value={currency.format(payRecon.settlements.gross)} hint={`${payRecon.settlements.batches} دفعة · عمولات ${currency.format(payRecon.settlements.commission)} · صافي ${currency.format(payRecon.settlements.net)}`} />
+                    <StatCard label="فرق التسوية (POS − بنك)" value={currency.format(payRecon.settlementVariance)} hint="التسويات تتأخر عن التحصيل، فالفرق طبيعي جزئياً" tone={Math.abs(payRecon.settlementVariance) > 0.01 ? 'warning' : 'success'} />
+                  </div>
+                  <Card className="p-4 space-y-3">
+                    <h3 className="font-semibold">التحصيلات الإلكترونية حول الفترة</h3>
+                    <p className="text-[11px] text-[var(--cerami-muted)]">
+                      تُطابَق تحصيلات نقطة البيع (بمراجع الجهاز/المحفظة) مع عمليات بوابات QR ومع دفعات التسوية البنكية المسجلة.
+                      أي تحصيل إلكتروني بلا مرجع، أو مرجع مستخدم على أكثر من فاتورة، أو نجاح بوابة لم يصل لفاتورة — يظهر في التنبيهات بالأسفل.
+                    </p>
+                    <DataTable
+                      ariaLabel="المدفوعات الإلكترونية حسب الوسيلة"
+                      columns={[
+                        { key: 'method', header: 'الوسيلة', render: (r) => <span className="font-medium">{r.method}</span> },
+                        { key: 'payments', header: 'عدد التحصيلات', render: (r) => r.payments },
+                        { key: 'total', header: 'المبلغ', render: (r) => currency.format(r.total) },
+                      ]}
+                      rows={payRecon.electronicByMethod}
+                      rowKey={(r) => r.method}
+                      emptyTitle="لا تحصيلات إلكترونية"
+                      emptyDescription="لا توجد مدفوعات بطاقة/محفظة/تحويل في هذه الفترة."
+                    />
+                    <h3 className="font-semibold flex items-center gap-2"><AlertTriangle size={15} /> تنبيهات المطابقة ({payRecon.anomalies.length})</h3>
+                    <DataTable<PaymentAnomaly>
+                      ariaLabel="تنبيهات مطابقة المدفوعات"
+                      columns={[
+                        { key: 'label', header: 'التنبيه', render: (r) => <span className="font-medium">{r.label}</span> },
+                        { key: 'detail', header: 'التفاصيل', render: (r) => r.detail },
+                        { key: 'reference', header: 'المرجع', render: (r) => <span dir="ltr">{r.reference ?? '—'}</span> },
+                        { key: 'amount', header: 'المبلغ', render: (r) => currency.format(r.amount) },
+                      ]}
+                      rows={payRecon.anomalies}
+                      rowKey={(r) => `${r.kind}-${r.reference ?? r.invoiceNumber ?? ''}-${r.amount}`}
+                      emptyTitle="لا تنبيهات مطابقة"
+                      emptyDescription="كل التحصيلات الإلكترونية تحمل مراجع فريدة ومطابقة للبوابات."
+                    />
+                  </Card>
+                </>
+              )}
+            </div>
+          )}
+
           {tab === 'turnover' && (
             <Card className="p-4 space-y-3">
               <h3 className="font-semibold">معدل دوران الطاولات (Table Turnover)</h3>
@@ -469,6 +551,52 @@ export const RestaurantReportsPage: React.FC = () => {
             </div>
           )}
 
+          {tab === 'unified' && (
+            <div className="space-y-4">
+              <Card className="space-y-3 p-4">
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="text-sm">التقرير الموحد<br />
+                    <select className="rounded-lg border px-2 py-1.5 text-sm" value={uKey} onChange={(e) => { setUKey(e.target.value); loadUnified(e.target.value); }}>{unified.catalog().map((c) => <option key={c.key} value={c.key}>{c.title}</option>)}</select>
+                  </label>
+                  <label className="text-sm">الفروع (فارغ = كل المسموح)<br />
+                    <span className="mt-1 flex flex-wrap gap-1">{branchOptions.map((b) => <label key={b.id} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={uBranches.includes(b.id)} onChange={(e) => setUBranches(e.target.checked ? [...uBranches, b.id] : uBranches.filter((x) => x !== b.id))} />{b.name}</label>)}</span>
+                  </label>
+                  <label className="text-sm">القناة<br /><select className="rounded-lg border px-2 py-1.5 text-sm" value={uChannel} onChange={(e) => setUChannel(e.target.value)}><option value="">الكل</option><option value="POS">POS</option><option value="QR">QR</option></select></label>
+                  <label className="text-sm">نوع الخدمة<br /><select className="rounded-lg border px-2 py-1.5 text-sm" value={uMode} onChange={(e) => setUMode(e.target.value)}><option value="">الكل</option>{['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'].map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
+                  <Button size="sm" variant="primary" onClick={() => loadUnified()}>عرض</Button>
+                  <Button size="sm" variant="secondary" disabled={!dateFrom || !dateTo} onClick={() => { try { setUCompare(unified.compareWithPrevious(uKey, dateFrom, dateTo, { branchIds: uBranches.length ? uBranches : undefined, channel: uChannel || undefined, serviceMode: uMode || undefined })); } catch (e: any) { toast.error('تعذر المقارنة', e?.message); } }}>مقارنة بالفترة السابقة</Button>
+                  {uReport && <RestaurantExportBar title={uReport.title} subtitle={`${dateFrom || 'البداية'} ← ${dateTo || 'اليوم'}`} fileName={`unified-${uKey}`} columns={uReport.columns} rows={uReport.rows} />}
+                  {uReport && <Button size="sm" variant="secondary" onClick={() => { const blob = new Blob([unified.toCsv(uReport)], { type: 'text/csv;charset=utf-8' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `unified-${uKey}.csv`; a.click(); }}>CSV</Button>}
+                  <Button size="sm" variant="secondary" onClick={async () => { const name = window.prompt('اسم التقرير المحفوظ؟'); if (!name) return; try { await unifiedRouted.saveReport({ name, reportKey: uKey, filters: { dateFrom, dateTo, branchIds: uBranches, channel: uChannel || undefined, serviceMode: uMode || undefined } }); toast.success('حُفظ التقرير'); loadUnified(); } catch (e: any) { toast.error('تعذر الحفظ', e?.message); } }}>حفظ كتقرير</Button>
+                </div>
+                {uReconcile && <p className={`text-xs ${uReconcile.matches ? 'text-success' : 'font-bold text-danger'}`}>مصالحة التعريفات: صافي مبيعات الموحد {currency.format(uReconcile.unifiedNetSales)} مقابل اللوحة المالية {currency.format(uReconcile.dashboardNetSales)} — {uReconcile.matches ? 'متطابقان ✓' : 'يوجد اختلاف ✗'}</p>}
+                <details className="text-xs text-muted"><summary className="cursor-pointer font-bold">تعريفات المؤشرات الموحدة</summary>
+                  <ul className="mt-1 list-disc ps-5">{(uReport?.definitions ?? []).map((d) => <li key={d.key}><b>{d.label}:</b> {d.definition}</li>)}</ul></details>
+                {uSaved.length > 0 && <div className="flex flex-wrap gap-1">{uSaved.map((s) => (
+                  <span key={s.id} className="flex items-center gap-1 rounded-full border bg-surface-muted/40 px-2 py-1 text-xs">
+                    <button onClick={() => { setUKey(s.reportKey); if ((s.filters as any).dateFrom) setDateFrom((s.filters as any).dateFrom); if ((s.filters as any).dateTo) setDateTo((s.filters as any).dateTo); loadUnified(s.reportKey, (s.filters as any).dateFrom ?? dateFrom, (s.filters as any).dateTo ?? dateTo); }}>{s.isFavorite ? '★ ' : ''}{s.name}</button>
+                    <button onClick={async () => { try { await unifiedRouted.toggleFavorite(s.id); loadUnified(); } catch { /* ignore */ } }} title="مفضلة">★</button>
+                    <button onClick={async () => { try { await unifiedRouted.deleteSavedReport(s.id); loadUnified(); } catch { /* ignore */ } }}>×</button>
+                  </span>))}</div>}
+              </Card>
+              {uCompare && <Card className="p-4 text-sm"><b>مقارنة بالفترة السابقة ({(uCompare as any).previousPeriod?.from} ← {(uCompare as any).previousPeriod?.to}):</b><ul className="mt-1 list-disc ps-5">{uCompare.explanations.map((e, i) => <li key={i}>{e}</li>)}</ul></Card>}
+              {uReport && (
+                <Card className="p-4">
+                  <h3 className="mb-2 font-semibold">{uReport.title} <span className="text-xs font-normal text-muted">(انقر صفًا للحفر في الطلبات)</span></h3>
+                  <div className="overflow-x-auto"><table className="w-full text-sm">
+                    <thead><tr className="text-right text-xs text-muted">{uReport.columns.map((c) => <th key={c.key} className="p-1.5">{c.label}</th>)}</tr></thead>
+                    <tbody>{uReport.rows.map((r, i) => (
+                      <tr key={i} className="cursor-pointer border-t hover:bg-surface-muted" onClick={() => { try { setUDrill(unified.getReportDrilldown(uKey, String(r[uReport.columns[0].key] ?? ''), dateFrom || undefined, dateTo || undefined, { channel: uChannel || undefined, serviceMode: uMode || undefined }) as any); } catch (e: any) { toast.error('تعذر الحفر', e?.message); } }}>
+                        {uReport.columns.map((c) => <td key={c.key} className="p-1.5">{String(r[c.key] ?? '')}</td>)}
+                      </tr>))}</tbody>
+                  </table></div>
+                  {uDrill.length > 0 && <div className="mt-3"><b className="text-sm">تفاصيل الطلبات ({uDrill.length})</b>
+                    <table className="mt-1 w-full text-xs"><thead><tr className="text-right text-muted"><th className="p-1">الطلب</th><th>التاريخ</th><th>الحالة</th><th>القيمة</th><th>الربح</th></tr></thead>
+                    <tbody>{uDrill.slice(0, 50).map((r: any, i: number) => <tr key={i} className="border-t"><td className="p-1 font-bold">{String(r.orderNumber)}</td><td>{String(r.date).slice(0, 16)}</td><td>{String(r.status)}</td><td>{currency.format(Number(r.value) || 0)}</td><td>{r.profit === null || r.profit === undefined ? '—' : currency.format(Number(r.profit) || 0)}</td></tr>)}</tbody></table></div>}
+                </Card>
+              )}
+            </div>
+          )}
           {tab === 'loyalty' && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Card className="p-4">

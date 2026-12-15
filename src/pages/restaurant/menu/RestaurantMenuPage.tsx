@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { DAY_LABELS, normalizeTimePriceRule, type RestaurantTimePriceRule } from '../../../services/domains/restaurant/timePricing';
+import { DAY_LABELS, normalizeTimePriceRule, applyTimePricing, type RestaurantTimePriceRule } from '../../../services/domains/restaurant/timePricing';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
-import { Upload, Plus, Pencil, Trash2, EyeOff, Eye, Copy, ArrowUp, ArrowDown, Percent, UtensilsCrossed } from 'lucide-react';
+import { Upload, Plus, Pencil, Trash2, EyeOff, Eye, Copy, ArrowUp, ArrowDown, Percent, UtensilsCrossed, History, Layers, ArrowLeftRight, MonitorSmartphone, GripVertical, CheckCircle2 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -23,7 +24,7 @@ import { CategoryService, type CategoryWithCount } from '../../../services/domai
 import { BrandService, type BrandWithCount } from '../../../services/domains/products/BrandService';
 import { RestaurantRecipeService, type RestaurantRecipe } from '../../../services/domains/restaurant/RestaurantRecipeService';
 import { RestaurantProductBuilderService, type RestaurantProductBuilderInput } from '../../../services/domains/restaurant/RestaurantProductBuilderService';
-import type { RestaurantMenuCategory, RestaurantMenuItem, RestaurantModifierGroup, RestaurantStation } from '../../../services/domains/restaurant/types';
+import type { RestaurantMenuCategory, RestaurantMenuItem, RestaurantModifierGroup, RestaurantServiceMode, RestaurantStation } from '../../../services/domains/restaurant/types';
 import type { Product } from '../../../types/products';
 import { MenuImportModal } from './MenuImportModal';
 import { PriceListsModal } from './PriceListsModal';
@@ -43,12 +44,12 @@ interface ItemForm {
   /** Branch price overrides keyed `${slot}|${branchId}` where slot = 'base' or the size index; '' = use base. */
   branchPrices: Record<string, string>;
   id?: string; productId: string; menuCategoryId: string; unitPrice: number;
-  description: string; spiceLevel: number | '' ; isFeatured: boolean;
+  description: string; descriptionEn: string; spiceLevel: number | '' ; isFeatured: boolean;
   isAvailable: boolean; isHidden: boolean; stationId: string;
   imagePath: string; allergens: string; sortOrder: number; modifierGroupIds: string[];
 }
 const emptyItem: ItemForm = {
-  productId: '', menuCategoryId: '', unitPrice: 0, description: '', spiceLevel: '',
+  productId: '', menuCategoryId: '', unitPrice: 0, description: '', descriptionEn: '', spiceLevel: '',
   isFeatured: false, isAvailable: true, isHidden: false, stationId: '',
   imagePath: '', allergens: '', sortOrder: 0, modifierGroupIds: [], sizes: [], ownerBranchId: '', branchIds: [], branchPrices: {},
 };
@@ -116,6 +117,19 @@ export const RestaurantMenuPage: React.FC = () => {
   });
   const [bulkMode, setBulkMode] = useState<'percent' | 'amount'>('percent');
   const [bulkValue, setBulkValue] = useState('');
+  const canManageMenu = usePermission()('restaurant.menu.manage');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewChannel, setPreviewChannel] = useState<'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'QR' | 'COUNTER'>('DINE_IN');
+  const [previewBranchId, setPreviewBranchId] = useState('');
+  const [previewPriceMap, setPreviewPriceMap] = useState<Record<string, number>>({});
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versions, setVersions] = useState<Array<{ id: string; label: string; createdAt: string; createdByName: string | null; itemsCount: number }>>([]);
+  const [newVersionLabel, setNewVersionLabel] = useState('');
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareRows, setCompareRows] = useState<Array<{ menuItemId: string; productName: string; prices: Array<{ branchId: string; branchName: string; price: number }>; minPrice: number; maxPrice: number; diffPct: number }>>([]);
+  const [historyItem, setHistoryItem] = useState<RestaurantMenuItem | null>(null);
+  const [historyEntries, setHistoryEntries] = useState<Array<{ id: string; action: string; userName: string; createdAt: string; oldValues: Record<string, unknown> | null; newValues: Record<string, unknown> | null }>>([]);
+  const [dragCatId, setDragCatId] = useState<string | null>(null);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -132,8 +146,66 @@ export const RestaurantMenuPage: React.FC = () => {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    if (canManageMenu) {
+      void service.refreshStockAvailability()
+        .then((r) => { if (r.hidden > 0 || r.restored > 0) load(true); })
+        .catch(() => { /* auto-availability is best-effort on open */ });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
+
+  const openPreview = () => {
+    setPreviewBranchId(currentBranchId);
+    setPreviewOpen(true);
+  };
+
+  useEffect(() => {
+    if (!previewOpen || !previewBranchId) return;
+    const mapped = previewChannel === 'QR' ? 'DINE_IN' : previewChannel === 'COUNTER' ? 'TAKEAWAY' : previewChannel;
+    try {
+      setPreviewPriceMap(service.resolveEffectivePriceMap(previewBranchId, mapped as 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'COUNTER'));
+    } catch { setPreviewPriceMap({}); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOpen, previewChannel, previewBranchId]);
+
+  const openVersions = () => {
+    try { setVersions(service.listMenuVersions()); } catch (e: any) { toast.error(e?.message); return; }
+    setVersionsOpen(true);
+  };
+
+  const createVersion = async () => {
+    try {
+      await service.createMenuVersion(newVersionLabel.trim() || undefined);
+      toast.success('تم حفظ نسخة المنيو');
+      setNewVersionLabel('');
+      setVersions(service.listMenuVersions());
+    } catch (e: any) { toast.error('تعذر حفظ النسخة', e?.message); }
+  };
+
+  const restoreVersion = async (id: string, label: string) => {
+    if (!window.confirm(`استعادة نسخة «${label}»؟ ستُستبدل بيانات المنيو الحالية بها (لن تُحذف الطلبات التاريخية).`)) return;
+    try {
+      const r = await service.restoreMenuVersion(id);
+      toast.success(`تمت استعادة النسخة — حُدّث ${r.restoredItems} صنفاً وأُخفي ${r.hiddenItems}`);
+      setVersionsOpen(false);
+      load();
+    } catch (e: any) { toast.error('تعذر الاستعادة', e?.message); }
+  };
+
+  const openCompare = () => {
+    try { setCompareRows(service.getBranchPriceComparison()); } catch (e: any) { toast.error(e?.message); return; }
+    setCompareOpen(true);
+  };
+
+  const openItemHistory = (item: RestaurantMenuItem) => {
+    try {
+      setHistoryEntries(service.getMenuItemHistory(item.id));
+      setHistoryItem(item);
+    } catch (e: any) { toast.error('تعذر تحميل سجل الصنف', e?.message); }
+  };
 
   const filtered = items.filter((i) => {
     if (search && !i.productName.includes(search) && !(i.productSku ?? '').includes(search)) return false;
@@ -209,7 +281,7 @@ export const RestaurantMenuPage: React.FC = () => {
       const saved = await service.saveMenuItem({
         id: itemForm.id, productId: itemForm.productId,
         menuCategoryId: itemForm.menuCategoryId || null,
-        unitPrice: itemForm.unitPrice, description: itemForm.description || undefined,
+        unitPrice: itemForm.unitPrice, description: itemForm.description || undefined, descriptionEn: itemForm.descriptionEn || undefined,
         spiceLevel: itemForm.spiceLevel === '' ? null : Number(itemForm.spiceLevel),
         isFeatured: itemForm.isFeatured,
         stationId: itemForm.stationId || null,
@@ -317,6 +389,13 @@ export const RestaurantMenuPage: React.FC = () => {
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={14} />}
             onClick={() => openBuilder(i)} />
+          <Button size="sm" variant="ghost" iconOnly title={i.publicationStatus === 'DRAFT' ? 'نشر الصنف' : 'تحويل لمسودة'} leadingIcon={<CheckCircle2 size={14} className={i.publicationStatus === 'DRAFT' ? 'text-warning' : 'text-success'} />}
+            onClick={async () => { try { await service.setMenuItemPublicationStatus(i.id, i.publicationStatus === 'DRAFT' ? 'PUBLISHED' : 'DRAFT'); load(); } catch (e: any) { toast.error(e?.message); } }} />
+          <Button size="sm" variant="ghost" iconOnly title="تقديم في الترتيب" leadingIcon={<ArrowUp size={14} />}
+            onClick={async () => { try { await service.moveMenuItem(i.id, -1); load(true); } catch (e: any) { toast.error(e?.message); } }} />
+          <Button size="sm" variant="ghost" iconOnly title="تأخير في الترتيب" leadingIcon={<ArrowDown size={14} />}
+            onClick={async () => { try { await service.moveMenuItem(i.id, 1); load(true); } catch (e: any) { toast.error(e?.message); } }} />
+          <Button size="sm" variant="ghost" iconOnly title="سجل تغييرات الصنف" leadingIcon={<History size={14} />} onClick={() => openItemHistory(i)} />
           <Button size="sm" variant="ghost" iconOnly title="نسخ الصنف" leadingIcon={<Copy size={14} />}
             onClick={async () => { try { await service.duplicateMenuItem(i.id); toast.success('تم النسخ (الصنف الجديد مخفي)'); load(); } catch (e: any) { toast.error(e?.message); } }} />
           <Button size="sm" variant="ghost" iconOnly title={i.isAvailable ? 'تعطيل' : 'تفعيل'}
@@ -377,6 +456,9 @@ export const RestaurantMenuPage: React.FC = () => {
                 <Button variant="secondary" onClick={() => setPriceListsOpen(true)}>قوائم الأسعار</Button>
                 <Button variant="secondary" leadingIcon={<Percent size={16} />} onClick={() => setBulkOpen(true)}>تعديل الأسعار الجماعي</Button>
                 <Button variant="secondary" onClick={() => setPricingRulesOpen(true)}>القوائم والتسعير الزمني</Button>
+                <Button variant="secondary" leadingIcon={<MonitorSmartphone size={15} />} onClick={openPreview}>معاينة المنيو</Button>
+                <Button variant="secondary" leadingIcon={<ArrowLeftRight size={15} />} onClick={openCompare}>مقارنة أسعار الفروع</Button>
+                <Button variant="secondary" leadingIcon={<Layers size={15} />} onClick={openVersions}>نسخ المنيو</Button>
                 <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => openBuilder()}>صنف جديد</Button>
               </>
               : <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setCatForm({ ...emptyCategory, ownerBranchId: currentBranchId, branchIds: [currentBranchId] })}>فئة جديدة</Button>}
@@ -414,6 +496,8 @@ export const RestaurantMenuPage: React.FC = () => {
                     <FormField label="نسبة التعديل %"><input type="number" min={-90} max={100} className="w-full rounded-lg border px-2 py-1" value={r.adjustPct} onChange={(e) => patch({ adjustPct: Number(e.target.value) })} /></FormField>
                     <FormField label="من الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={r.from} onChange={(e) => patch({ from: e.target.value })} /></FormField>
                     <FormField label="إلى الساعة"><input type="time" className="w-full rounded-lg border px-2 py-1" value={r.until} onChange={(e) => patch({ until: e.target.value })} /></FormField>
+                    <FormField label="صالحة من تاريخ"><input type="date" className="w-full rounded-lg border px-2 py-1" value={r.validFrom ?? ''} onChange={(e) => patch({ validFrom: e.target.value || '' })} /></FormField>
+                    <FormField label="صالحة حتى تاريخ"><input type="date" className="w-full rounded-lg border px-2 py-1" value={r.validTo ?? ''} onChange={(e) => patch({ validTo: e.target.value || '' })} /></FormField>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-muted">الأيام (فارغ = كل الأيام):</span>
@@ -511,9 +595,58 @@ export const RestaurantMenuPage: React.FC = () => {
         {loading ? <LoadingState /> : tab === 'items' ? (
           <DataTable ariaLabel="أصناف المنيو" columns={itemColumns} rows={filtered} rowKey={(i) => i.id}
             emptyTitle="لا توجد أصناف" emptyDescription="أضف صنفاً واربطه بمنتج مخزون" />
+        ) : categories.length === 0 ? (
+          <div className="py-10 text-center text-sm text-muted">لا توجد فئات — أنشئ فئات مثل: مقبلات، مشروبات ساخنة…</div>
         ) : (
-          <DataTable ariaLabel="فئات المنيو" columns={catColumns} rows={categories} rowKey={(c) => c.id}
-            emptyTitle="لا توجد فئات" emptyDescription="أنشئ فئات مثل: مقبلات، مشروبات ساخنة…" />
+          <div className="space-y-1.5">
+            <p className="text-[11px] text-muted">اسحب الفئة من المقبض لإعادة ترتيب ظهورها في المنيو.</p>
+            {[...categories].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)).map((c) => (
+              <div
+                key={c.id}
+                draggable
+                onDragStart={() => setDragCatId(c.id)}
+                onDragEnd={() => setDragCatId(null)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  const fromId = dragCatId;
+                  setDragCatId(null);
+                  if (!fromId || fromId === c.id) return;
+                  try {
+                    const sorted = [...categories].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+                    const fromIdx = sorted.findIndex((x) => x.id === fromId);
+                    const toIdx = sorted.findIndex((x) => x.id === c.id);
+                    if (fromIdx < 0 || toIdx < 0) return;
+                    const [moved] = sorted.splice(fromIdx, 1);
+                    sorted.splice(toIdx, 0, moved);
+                    for (const [n, cat] of sorted.entries()) {
+                      if (cat.sortOrder !== n + 1) await service.saveCategory(catInput(cat, { sortOrder: n + 1 }));
+                    }
+                    load(true);
+                  } catch (err: any) { toast.error('تعذر إعادة الترتيب', err?.message); }
+                }}
+                className={`flex cursor-grab flex-wrap items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm active:cursor-grabbing ${dragCatId === c.id ? 'opacity-50' : ''}`}
+              >
+                <GripVertical size={15} className="text-muted" />
+                <span className="font-bold">{c.name}</span>
+                {c.nameEn && <span className="text-xs text-muted">{c.nameEn}</span>}
+                <span className="text-xs text-muted">{itemCount(c.id)} صنف</span>
+                <span className="text-xs text-muted">{c.allBranches ? 'كل الفروع' : branchLabel(c.visibleBranchIds)}</span>
+                <span className="text-xs text-muted">{c.availableFrom || c.availableUntil ? `${c.availableFrom ?? '…'} → ${c.availableUntil ?? '…'}` : 'طوال اليوم'}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs ${c.isActive ? 'bg-success-soft text-success' : 'bg-surface-muted'}`}>{c.isActive ? 'نشطة' : 'موقوفة'}</span>
+                <span className="ms-auto flex gap-1">
+                  <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<Pencil size={13} />}
+                    onClick={() => setCatForm({ id: c.id, name: c.name, nameEn: c.nameEn ?? '', sortOrder: c.sortOrder, isActive: c.isActive, icon: c.icon ?? '', availableFrom: c.availableFrom ?? '', availableUntil: c.availableUntil ?? '', allBranches: c.allBranches, ownerBranchId: c.branchId ?? '', branchIds: c.visibleBranchIds })} />
+                  <Button size="sm" variant="ghost" iconOnly title="أعلى" leadingIcon={<ArrowUp size={13} />} onClick={() => moveCategory(c, -1)} />
+                  <Button size="sm" variant="ghost" iconOnly title="أسفل" leadingIcon={<ArrowDown size={13} />} onClick={() => moveCategory(c, 1)} />
+                  <Button size="sm" variant="ghost" iconOnly title={c.isActive ? 'إيقاف التصنيف' : 'تفعيل التصنيف'} leadingIcon={c.isActive ? <EyeOff size={13} /> : <Eye size={13} className="text-success" />}
+                    onClick={async () => { try { await service.saveCategory(catInput(c, { isActive: !c.isActive })); load(true); } catch (e: any) { toast.error(e?.message); } }} />
+                  <Button size="sm" variant="ghost" iconOnly title="حذف" leadingIcon={<Trash2 size={13} className="text-danger" />}
+                    onClick={() => setPendingConfirm({ title: 'حذف فئة', message: `حذف الفئة «${c.name}»؟`, run: async () => { try { await service.deleteCategory(c.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
+                </span>
+              </div>
+            ))}
+          </div>
         )}
       </Card>
 
@@ -545,6 +678,7 @@ export const RestaurantMenuPage: React.FC = () => {
             </FormField>
             <FormField label="مستوى الحدة (0-5)"><input type="number" min={0} max={5} className="w-full rounded-lg border px-2 py-1.5" value={itemForm.spiceLevel} onChange={(e) => setItemForm({ ...itemForm, spiceLevel: e.target.value === '' ? '' : Number(e.target.value) })} /></FormField>
             <FormField label="الوصف"><input className="w-full rounded-lg border px-2 py-1.5" value={itemForm.description} onChange={(e) => setItemForm({ ...itemForm, description: e.target.value })} /></FormField>
+            <FormField label="الوصف (English)"><input dir="ltr" className="w-full rounded-lg border px-2 py-1.5 text-left" value={itemForm.descriptionEn} onChange={(e) => setItemForm({ ...itemForm, descriptionEn: e.target.value })} /></FormField>
             <FormField label="رابط الصورة"><input className="w-full rounded-lg border px-2 py-1.5" value={itemForm.imagePath} onChange={(e) => setItemForm({ ...itemForm, imagePath: e.target.value })} placeholder="https://… أو مسار محلي" /></FormField>
             <FormField label="مسببات الحساسية"><input className="w-full rounded-lg border px-2 py-1.5" value={itemForm.allergens} onChange={(e) => setItemForm({ ...itemForm, allergens: e.target.value })} placeholder="مكسرات، ألبان…" /></FormField>
             <FormField label="ترتيب الظهور"><input type="number" className="w-full rounded-lg border px-2 py-1.5" value={itemForm.sortOrder} onChange={(e) => setItemForm({ ...itemForm, sortOrder: Number(e.target.value) })} /></FormField>
@@ -692,6 +826,111 @@ export const RestaurantMenuPage: React.FC = () => {
             <FormField label="الترتيب"><input type="number" className="w-full rounded-lg border px-2 py-1.5" value={catForm.sortOrder} onChange={(e) => setCatForm({ ...catForm, sortOrder: Number(e.target.value) })} /></FormField>
     </div>
         )}
+      </Modal>
+
+      <Modal open={previewOpen} onClose={() => setPreviewOpen(false)} title="معاينة المنيو كما يظهر للعميل" size="lg">
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <select className="rounded-lg border px-2 py-1.5 text-sm" value={previewChannel} onChange={(e) => setPreviewChannel(e.target.value as typeof previewChannel)} aria-label="قناة المعاينة">
+              <option value="DINE_IN">POS — صالة</option>
+              <option value="TAKEAWAY">POS — سفري</option>
+              <option value="DELIVERY">توصيل</option>
+              <option value="COUNTER">كاونتر</option>
+              <option value="QR">QR — طلب ذاتي</option>
+            </select>
+            <select className="rounded-lg border px-2 py-1.5 text-sm" value={previewBranchId} onChange={(e) => setPreviewBranchId(e.target.value)} aria-label="فرع المعاينة">
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </div>
+          <div className={`space-y-3 overflow-y-auto pe-1 ${previewChannel === 'QR' ? 'mx-auto max-w-sm rounded-3xl border-4 border-line bg-white p-3' : 'max-h-[55vh]'}`}>
+            {(() => {
+              const mappedMode = previewChannel === 'QR' ? 'DINE_IN' : previewChannel;
+              const visible = items.filter((i) =>
+                i.publicationStatus !== 'DRAFT' && i.isAvailable && !i.isHidden
+                && (i.serviceModes ?? []).includes(mappedMode as RestaurantServiceMode)
+                && i.visibleBranchIds.includes(previewBranchId));
+              if (!visible.length) return <p className="py-8 text-center text-sm text-muted">لا أصناف ظاهرة في هذه القناة لهذا الفرع.</p>;
+              return categories.filter((c) => c.isActive).map((c) => {
+                const catItems = visible.filter((i) => i.menuCategoryId === c.id);
+                if (!catItems.length) return null;
+                return (
+                  <div key={c.id}>
+                    <h3 className="mb-1.5 border-b pb-1 text-sm font-black">{c.name}</h3>
+                    <div className="space-y-1.5">
+                      {catItems.map((i) => {
+                        const branchOverride = i.branchPrices.find((bp) => bp.branchId === previewBranchId && !bp.sizeId);
+                        const listed = previewPriceMap[i.productId] ?? branchOverride?.price ?? i.basePrice;
+                        const priced = applyTimePricing(listed, i.menuCategoryId, timeRules);
+                        return (
+                          <div key={i.id} className="flex items-start justify-between gap-2 rounded-lg bg-surface-muted/50 px-2 py-1.5 text-xs">
+                            <div>
+                              <div className="font-bold">{i.productName}{i.isFeatured ? ' ★' : ''}</div>
+                              <div className="text-muted">{previewChannel === 'QR' ? (i.descriptionEn || i.description || '') : (i.description || '')}</div>
+                              {i.allergens && <div className="text-danger">حساسية: {i.allergens}</div>}
+                            </div>
+                            <span className="font-black">{currency.format(priced.price)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              });
+            })()}
+          </div>
+          <p className="text-[11px] text-muted">معاينة ببيانات هذا الفرع والقناة: المنشور المتاح فقط، بالأسعار الفعالة (فروع/قوائم أسعار/تسعير زمني).</p>
+        </div>
+      </Modal>
+
+      <Modal open={versionsOpen} onClose={() => setVersionsOpen(false)} title="نسخ المنيو (Version History)" size="lg"
+        footer={<>
+          <input className="me-auto w-52 rounded-lg border px-2 py-1.5 text-sm" placeholder="اسم النسخة (اختياري)" value={newVersionLabel} onChange={(e) => setNewVersionLabel(e.target.value)} />
+          <Button variant="secondary" onClick={() => setVersionsOpen(false)}>إغلاق</Button>
+          <Button variant="primary" onClick={() => void createVersion()}>حفظ نسخة حالية</Button>
+        </>}>
+        <div className="space-y-2">
+          {versions.length === 0 && <p className="py-6 text-center text-sm text-muted">لا نسخ محفوظة بعد.</p>}
+          {versions.map((v) => (
+            <div key={v.id} className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+              <span className="font-bold">{v.label}</span>
+              <span className="text-xs text-muted">{v.itemsCount} صنف — {new Date(v.createdAt).toLocaleString('ar-EG')}{v.createdByName ? ` — ${v.createdByName}` : ''}</span>
+              <Button size="sm" variant="secondary" className="ms-auto" onClick={() => void restoreVersion(v.id, v.label)}>استعادة</Button>
+            </div>
+          ))}
+          <p className="text-[11px] text-muted">الاستعادة تُحدّث الأصناف والفئات والأسعار والأحجام وقنوات البيع من النسخة، وتخفي (لا تحذف) الأصناف الحالية غير الموجودة فيها.</p>
+        </div>
+      </Modal>
+
+      <Modal open={compareOpen} onClose={() => setCompareOpen(false)} title="مقارنة أسعار الفروع" size="lg">
+        <DataTable
+          ariaLabel="مقارنة أسعار الفروع"
+          columns={[
+            { key: 'name', header: 'الصنف', render: (r) => <span className="font-medium">{r.productName}</span> },
+            { key: 'prices', header: 'الأسعار حسب الفرع', render: (r) => r.prices.map((p) => `${p.branchName}: ${currency.format(p.price)}`).join(' · ') },
+            { key: 'diff', header: 'الفرق', render: (r) => <span className="font-bold text-warning">{r.diffPct}%</span> },
+          ]}
+          rows={compareRows}
+          rowKey={(r) => r.menuItemId}
+          emptyTitle="لا فروق أسعار بين الفروع"
+          emptyDescription="كل الأصناف بسعر موحد أو بأسعار فروع متطابقة."
+        />
+      </Modal>
+
+      <Modal open={!!historyItem} onClose={() => setHistoryItem(null)} title={`سجل تغييرات: ${historyItem?.productName ?? ''}`} size="lg">
+        <div className="max-h-[60vh] space-y-2 overflow-y-auto">
+          {historyEntries.length === 0 && <p className="py-6 text-center text-sm text-muted">لا تغييرات مسجلة لهذا الصنف.</p>}
+          {historyEntries.map((h) => (
+            <div key={h.id} className="rounded-lg border p-2 text-xs">
+              <div className="flex flex-wrap gap-x-2"><span className="font-bold">{h.action}</span><span className="text-muted">{h.userName} — {new Date(h.createdAt).toLocaleString('ar-EG')}</span></div>
+              {(h.oldValues || h.newValues) && (
+                <div className="mt-1 grid grid-cols-2 gap-2 text-muted">
+                  {h.oldValues && <div><b>قبل:</b> <span dir="ltr" className="break-all">{JSON.stringify(h.oldValues)}</span></div>}
+                  {h.newValues && <div><b>بعد:</b> <span dir="ltr" className="break-all">{JSON.stringify(h.newValues)}</span></div>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       </Modal>
     </div>
   );

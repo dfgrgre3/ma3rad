@@ -65,6 +65,8 @@ export function initQrMenuBridge(): void {
             guestName: payload.guestName as string | undefined,
             guestPhone: payload.guestPhone as string | undefined,
             guestCount: payload.guestCount as number | undefined,
+            couponCode: payload.couponCode as string | undefined,
+            clientRequestId: payload.clientRequestId as string | undefined,
           });
           // A KDS window on this same device must show the QR order now, not
           // on its next polling tick.
@@ -89,6 +91,13 @@ export function initQrMenuBridge(): void {
             String(payload.token ?? ''),
             String(payload.orderNumber ?? ''),
             String(payload.provider ?? 'CARD')
+          );
+          break;
+        case 'confirmPayment':
+          data = await service.confirmTablePayment(
+            String(payload.orderNumber ?? ''),
+            String(payload.transactionId ?? ''),
+            String(payload.gatewayReference ?? '')
           );
           break;
         case 'waiterContext':
@@ -131,6 +140,17 @@ export function initQrMenuBridge(): void {
         }
         case 'onlineOrderStatus':
           data = service.getOnlineOrderStatus(String(payload.ref ?? ''));
+          break;
+        case 'saveAddress':
+          data = service.saveCustomerAddress({
+            phone: String(payload.phone ?? ''),
+            label: payload.label as string | undefined,
+            address: String(payload.address ?? ''),
+            zone: payload.zone as string | undefined,
+          });
+          break;
+        case 'listAddresses':
+          data = service.listCustomerAddresses(String(payload.phone ?? ''));
           break;
         default:
           throw new Error('عملية غير معروفة.');

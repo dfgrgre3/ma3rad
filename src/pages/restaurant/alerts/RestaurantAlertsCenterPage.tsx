@@ -18,12 +18,16 @@ import { addLocalDays, localDateString } from '../../../utils/shared/date';
 
 type PeriodKey = 'today' | 'last7' | 'last30';
 const PERIOD_LABEL: Record<PeriodKey, string> = { today: 'اليوم', last7: 'آخر 7 أيام', last30: 'آخر 30 يومًا' };
-const SEVERITY_LABEL: Record<AlertSeverity, string> = { CRITICAL: 'حرج', WARNING: 'تحذير', INFO: 'معلومة' };
+const SEVERITY_LABEL: Record<AlertSeverity, string> = { CRITICAL: 'حرج', HIGH: 'مرتفع', MEDIUM: 'متوسط', WARNING: 'متوسط', LOW: 'منخفض', INFO: 'معلوماتي' };
 const SEVERITY_TONE: Record<AlertSeverity, string> = {
   CRITICAL: 'border-danger-border bg-danger-soft text-danger',
+  HIGH: 'border-danger-border bg-danger-soft text-danger',
+  MEDIUM: 'border-warning-border bg-warning-soft text-warning',
   WARNING: 'border-warning-border bg-warning-soft text-warning',
+  LOW: 'border-border bg-surface-muted',
   INFO: 'border-border bg-surface-muted',
 };
+const SEVERITIES: AlertSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const SNOOZE_MS = 60 * 60 * 1000;
 const REFRESH_MS = 60_000;
 
@@ -89,7 +93,10 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
         dateFrom: range.from, dateTo: range.to, canPurchase: can('purchases.create'), lanDevices,
       });
       setScan(result);
-      try { setStates(await routed.syncStates(result.alerts.map((a) => a.id))); } catch { setStates(service.getStates()); }
+      try { await routed.autoEscalateOverdue(); } catch { /* escalation is best-effort on scan */ }
+      try { setStates(await routed.syncStates(result.alerts.map((a) => a.id), result.alerts)); } catch { setStates(service.getStates()); }
+      try { setStats(service.getAlertStats()); } catch { setStats(null); }
+      try { setRules(service.getRules()); } catch { setRules([]); }
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر فحص التنبيهات.');
@@ -121,9 +128,14 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
   const owners = useMemo(() => [...new Set(all.map((a) => a.owner))], [all]);
   const counts = useMemo(() => ({
     CRITICAL: all.filter((a) => a.severity === 'CRITICAL').length,
-    WARNING: all.filter((a) => a.severity === 'WARNING').length,
+    HIGH: all.filter((a) => a.severity === 'HIGH').length,
+    MEDIUM: all.filter((a) => a.severity === 'MEDIUM' || a.severity === 'WARNING').length,
+    LOW: all.filter((a) => a.severity === 'LOW').length,
     INFO: all.filter((a) => a.severity === 'INFO').length,
   }), [all]);
+  const [stats, setStats] = useState<ReturnType<RestaurantAlertsService['getAlertStats']> | null>(null);
+  const [rules, setRules] = useState<ReturnType<RestaurantAlertsService['getRules']>>([]);
+  const [ruleForm, setRuleForm] = useState({ alertKey: '', severity: 'HIGH', slaMinutes: '60', escalateAfterMinutes: '120', channels: 'IN_APP', cooldownMinutes: '60', enabled: true });
   const visible: DashboardAlert[] = all.filter((a) =>
     (!severity || a.severity === severity)
     && (!owner || a.owner === owner)
@@ -159,17 +171,42 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
         )}
       />
 
-      <div className="grid grid-cols-3 gap-3">
-        {(['CRITICAL', 'WARNING', 'INFO'] as AlertSeverity[]).map((s) => (
+      <div className="grid grid-cols-5 gap-3">
+        {SEVERITIES.map((s) => (
           <button
             key={s} type="button" onClick={() => setSeverity(severity === s ? '' : s)}
             className={`rounded-xl border p-3 text-right transition ${SEVERITY_TONE[s]} ${severity === s ? 'ring-2 ring-[var(--win-accent)]' : ''}`}
           >
             <div className="text-[11px] font-semibold">{SEVERITY_LABEL[s]}</div>
-            <div className="text-2xl font-extrabold">{counts[s]}</div>
+            <div className="text-2xl font-extrabold">{(counts as Record<string, number>)[s] ?? 0}</div>
           </button>
         ))}
       </div>
+
+      {stats && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
+          <span>متوسط زمن الحل: <b>{stats.avgResolutionMinutes !== null ? `${stats.avgResolutionMinutes} دقيقة` : '—'}</b></span>
+          <span>متوسط زمن الاستلام: <b>{stats.avgAckMinutes !== null ? `${stats.avgAckMinutes} دقيقة` : '—'}</b></span>
+          <span>اختراقات SLA مفتوحة: <b className={stats.slaBreaches > 0 ? 'text-danger' : ''}>{stats.slaBreaches}</b></span>
+          <span>مغلقة: <b>{stats.closedCount}</b></span>
+          {stats.recurring.length > 0 && <span className="text-warning">متكررة: {stats.recurring.slice(0, 3).map((r) => `${r.alertKey} (×${r.occurrences}، إعادة فتح ${r.reopens})`).join(' • ')}</span>}
+        </div>
+      )}
+
+      <Card className="space-y-2 p-3">
+        <div className="text-xs font-bold">قواعد تنبيه قابلة للتخصيص (خطورة/SLA/تصعيد/قنوات إشعار)</div>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-[11px]">التنبيه<select className="mt-1 block rounded-lg border px-2 py-1.5 text-xs" value={ruleForm.alertKey} onChange={(e) => setRuleForm({ ...ruleForm, alertKey: e.target.value })}><option value="">اختر…</option>{[...new Set(all.map((a) => a.id))].map((id) => <option key={id} value={id}>{id}</option>)}</select></label>
+          <label className="text-[11px]">الخطورة<select className="mt-1 block rounded-lg border px-2 py-1.5 text-xs" value={ruleForm.severity} onChange={(e) => setRuleForm({ ...ruleForm, severity: e.target.value })}>{SEVERITIES.map((s) => <option key={s} value={s}>{SEVERITY_LABEL[s]}</option>)}</select></label>
+          <label className="text-[11px]">SLA (دقيقة)<input type="number" min={0} className="mt-1 block w-20 rounded-lg border px-2 py-1.5 text-xs" value={ruleForm.slaMinutes} onChange={(e) => setRuleForm({ ...ruleForm, slaMinutes: e.target.value })} /></label>
+          <label className="text-[11px]">تصعيد بعد (دقيقة)<input type="number" min={0} className="mt-1 block w-24 rounded-lg border px-2 py-1.5 text-xs" value={ruleForm.escalateAfterMinutes} onChange={(e) => setRuleForm({ ...ruleForm, escalateAfterMinutes: e.target.value })} /></label>
+          <label className="text-[11px]">القنوات (IN_APP,PUSH,EMAIL)<input className="mt-1 block w-40 rounded-lg border px-2 py-1.5 text-xs" value={ruleForm.channels} onChange={(e) => setRuleForm({ ...ruleForm, channels: e.target.value })} /></label>
+          <label className="text-[11px]">تبريد الإشعار (دقيقة)<input type="number" min={0} className="mt-1 block w-24 rounded-lg border px-2 py-1.5 text-xs" value={ruleForm.cooldownMinutes} onChange={(e) => setRuleForm({ ...ruleForm, cooldownMinutes: e.target.value })} /></label>
+          <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={ruleForm.enabled} onChange={(e) => setRuleForm({ ...ruleForm, enabled: e.target.checked })} />مفعّلة</label>
+          <Button size="sm" variant="primary" disabled={!canHandle || !ruleForm.alertKey} onClick={() => run(async () => routed.saveRule({ alertKey: ruleForm.alertKey, severity: ruleForm.severity as AlertSeverity, slaMinutes: ruleForm.slaMinutes ? Number(ruleForm.slaMinutes) : null, escalateAfterMinutes: ruleForm.escalateAfterMinutes ? Number(ruleForm.escalateAfterMinutes) : null, channels: ruleForm.channels.split(',').map((c) => c.trim()).filter(Boolean) as any, cooldownMinutes: Number(ruleForm.cooldownMinutes) || 60, enabled: ruleForm.enabled }), 'حُفظت القاعدة')}>حفظ القاعدة</Button>
+        </div>
+        {rules.length > 0 && <div className="text-[11px] text-muted">قواعد محفوظة: {rules.map((r) => `${r.alertKey} (${r.severity ?? 'افتراضي'}، SLA ${r.slaMinutes ?? 'افتراضي'}د، ${r.enabled ? 'مفعّلة' : 'معطلة'})`).join(' • ')}</div>}
+      </Card>
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg border p-0.5" role="group" aria-label="فترة الفحص">
@@ -224,12 +261,20 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
                   <span>الجهة: {a.owner}</span>
                   {states[a.id] && <span>الحالة: <b>{LIFECYCLE_LABEL[states[a.id].status]}</b></span>}
                   {states[a.id]?.assigneeName && <span>المسؤول: <b>{states[a.id].assigneeName}</b></span>}
+                  {(states[a.id]?.occurrenceCount ?? 1) > 1 && <span>تكرر: <b>{states[a.id]?.occurrenceCount} مرة</b></span>}
+                  {states[a.id]?.slaDueAt && <span className={new Date(states[a.id]!.slaDueAt!).getTime() < Date.now() && states[a.id]?.status !== 'CLOSED' ? 'font-bold text-danger' : ''}>SLA: {new Date(states[a.id]!.slaDueAt!).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>}
+                  {(states[a.id]?.escalationLevel ?? 0) > 0 && <span>مُصعَّد ×{states[a.id]?.escalationLevel}</span>}
+                  {states[a.id]?.acknowledgedAt && <span>استُلم: {states[a.id]?.acknowledgedAt}</span>}
                 </div>
-                {states[a.id]?.status === 'CLOSED' && states[a.id].closeNote && <p className="mt-1 text-[10px]">أُغلق: {states[a.id].closeNote}</p>}
+                {states[a.id]?.status === 'CLOSED' && states[a.id].closeNote && <p className="mt-1 text-[10px]">أُغلق: {states[a.id].closeNote}{states[a.id].closeOutcome ? ` — النتيجة: ${states[a.id].closeOutcome}` : ''}</p>}
                 <div className="mt-2 flex items-center gap-3">
                   <button className="text-[11px] font-bold underline" onClick={() => navigate(a.actionPath)}>{a.actionLabel}</button>
                   {canHandle && states[a.id] && states[a.id].status !== 'CLOSED' && (
-                    <button className="text-[11px] font-bold underline" onClick={() => openHandling(a)}>معالجة</button>
+                    <>
+                      <button className="text-[11px] font-bold underline" onClick={() => openHandling(a)}>معالجة</button>
+                      <button className="text-[11px] underline" onClick={() => run(() => routed.escalateAlert(a.id), 'تم تصعيد التنبيه')}>تصعيد</button>
+                      <button className="text-[11px] underline" onClick={async () => { try { const r = await routed.notifyAlert(a.id); toast.success(r.skipped ? 'في فترة التبريد — لم يُرسل إشعار مكرر' : `أُرسل ${r.sent} إشعارًا داخل النظام`); } catch (e) { toast.error('تعذر الإشعار', e instanceof Error ? e.message : undefined); } }}>إشعار المسؤول</button>
+                    </>
                   )}
                   <button className="text-[11px] underline" onClick={() => showLog(a)}>السجل</button>
                   {isSnoozed ? (
@@ -261,10 +306,13 @@ export const RestaurantAlertsCenterPage: React.FC = () => {
               </label>
               <Button size="sm" variant="secondary" disabled={!handling.assignee} onClick={() => run(() => routed.assign(handling.alert.id, handling.assignee), 'تم التعيين')}>تعيين</Button>
             </div>
-            <label className="block text-xs">ما تم لمعالجة التنبيه (إلزامي للإغلاق)
+            <label className="block text-xs">سبب التنبيه وما تم لمعالجته (إلزامي للإغلاق)
               <input className="mt-1 w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={handling.note} onChange={(e) => setHandling({ ...handling, note: e.target.value })} />
             </label>
-            <Button size="sm" variant="primary" disabled={!handling.note.trim()} onClick={() => run(() => routed.close(handling.alert.id, handling.note), 'أُغلق التنبيه')}>إغلاق التنبيه</Button>
+            <label className="block text-xs">نتيجة المعالجة الموثقة (إلزامية للإغلاق)
+              <input className="mt-1 w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={(handling as any).outcome ?? ''} onChange={(e) => setHandling({ ...handling, outcome: e.target.value } as any)} placeholder="مثال: استُبدل الجزء وعاد الجهاز للعمل وتحققت القراءة" />
+            </label>
+            <Button size="sm" variant="primary" disabled={!handling.note.trim() || !((handling as any).outcome ?? '').trim()} onClick={() => run(() => routed.close(handling.alert.id, handling.note, (handling as any).outcome), 'أُغلق التنبيه ونتيجة المعالجة موثقة')}>إغلاق التنبيه</Button>
           </div>
         )}
       </Modal>

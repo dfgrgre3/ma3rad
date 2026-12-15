@@ -85,6 +85,58 @@ export interface RestaurantStagnantItem {
   daysIdle: number;
 }
 
+export interface RestaurantKitchenStationLoad {
+  stationId: string;
+  name: string;
+  /** Items currently NEW/PREPARING on open orders. */
+  activeItems: number;
+  lateItems: number;
+}
+
+export interface RestaurantBranchLive {
+  branchId: string;
+  branchName: string;
+  openOrders: number;
+  preparingOrders: number;
+  lateOrders: number;
+  occupiedTables: number;
+  totalTables: number;
+  /** Net billed sales today (major units). */
+  todaySales: number;
+  todayOrders: number;
+}
+
+export interface RestaurantWasteSummary {
+  /** Approved waste value in the period, major units. */
+  value: number;
+  records: number;
+}
+
+export interface RestaurantDailyForecast {
+  /** Weekday (Sunday = 0) the forecast refers to (tomorrow). */
+  weekday: number;
+  samples: number;
+  expectedOrders: number;
+  expectedSales: number;
+  peakHour: number | null;
+}
+
+/**
+ * Executive extras for the home dashboard: meals sold, labor cost, waste,
+ * busy kitchen stations, live per-branch ops and a same-weekday sales forecast.
+ * Each piece is permission-gated independently; unavailable pieces stay null
+ * so the dashboard shows an honest "—" instead of a fabricated zero.
+ */
+export interface RestaurantExecutiveExtras {
+  mealsSold: number | null;
+  /** Payroll gross for overlapping months of the current branch; null without payroll.view or without a payroll run. */
+  laborCost: number | null;
+  waste: RestaurantWasteSummary | null;
+  stations: RestaurantKitchenStationLoad[];
+  branches: RestaurantBranchLive[];
+  forecast: RestaurantDailyForecast | null;
+}
+
 /**
  * Read-only aggregates that feed the restaurant home dashboard.
  * Every query is branch-scoped through BranchAccessService and gated by an
@@ -351,8 +403,201 @@ export class RestaurantDashboardLiveService {
     }));
   }
 
+  /**
+   * Executive aggregates for the dashboard's profitability / decisions /
+   * branches / forecast widgets. The viewer only needs dashboard access;
+   * each sensitive piece additionally requires its own permission and is
+   * returned as null (never a fake zero) when it cannot be read.
+   */
+  public getExecutiveExtras(dateFrom?: string, dateTo?: string, filters?: RestaurantReportFilters): RestaurantExecutiveExtras {
+    const actor = this.require('restaurant.view');
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const range = this.dateClauses('o.created_at', dateFrom, dateTo);
+    const extra = reportFilterClauses(filters);
+    range.clauses.push(...extra.clauses); range.params.push(...extra.params);
+    const where = [scope.clause, ...range.clauses].join(' AND ');
+    const baseParams = [...scope.params, ...range.params];
+    const canReports = PermissionService.can(actor, 'restaurant.reports.view');
+
+    // Meals (units) sold on billed orders in the period.
+    let mealsSold: number | null = null;
+    if (canReports) {
+      try {
+        const row = this.db.query<any>(
+          `SELECT COALESCE(SUM(i.quantity), 0) AS meals
+           FROM restaurant_orders o
+           JOIN restaurant_order_items i ON i.order_id = o.id AND i.kitchen_status != 'VOID'
+           WHERE o.status = 'BILLED' AND ${where}`,
+          baseParams,
+        )[0] ?? {};
+        mealsSold = Math.round((Number(row.meals) || 0) * 100) / 100;
+      } catch { mealsSold = null; }
+    }
+
+    // Labor cost: approved payroll gross for months overlapping the period,
+    // current branch only. Null when no payroll run exists (not a real zero).
+    let laborCost: number | null = null;
+    if (PermissionService.can(actor, 'payroll.view')) {
+      try {
+        const lscope = this.branchAccess.sqlScope('pr.branch_id', undefined, actor);
+        const fromMonth = (dateFrom ?? '0000-00').slice(0, 7);
+        const toMonth = (dateTo ?? new Date().toISOString().slice(0, 7)).slice(0, 7);
+        const row = this.db.query<any>(
+          `SELECT COUNT(*) AS runs, COALESCE(SUM(pri.gross_amount), 0) AS grossMinor
+           FROM payroll_run_items pri JOIN payroll_runs pr ON pr.id = pri.payroll_run_id
+           WHERE pr.status != 'DRAFT' AND pr.period >= ? AND pr.period <= ? AND ${lscope.clause}`,
+          [fromMonth, toMonth, ...lscope.params],
+        )[0] ?? {};
+        if ((row.runs ?? 0) > 0) laborCost = Math.round(major(row.grossMinor) * 100) / 100;
+      } catch { laborCost = null; }
+    }
+
+    // Approved waste (الھالك) value/count in the period.
+    let waste: RestaurantWasteSummary | null = null;
+    if (PermissionService.can(actor, 'restaurant.waste.view')) {
+      try {
+        const wscope = this.branchAccess.sqlScope('w.branch_id', undefined, actor);
+        const wrange = this.dateClauses('w.date', dateFrom, dateTo);
+        const row = this.db.query<any>(
+          `SELECT COUNT(*) AS n, COALESCE(SUM(w.total_value), 0) AS valueMinor
+           FROM restaurant_waste_records w
+           WHERE w.status = 'APPROVED' AND ${[wscope.clause, ...wrange.clauses].join(' AND ')}`,
+          [...wscope.params, ...wrange.params],
+        )[0] ?? {};
+        waste = { value: Math.round(major(row.valueMinor) * 100) / 100, records: row.n ?? 0 };
+      } catch { waste = null; }
+    }
+
+    // Busiest kitchen stations right now: active items on OPEN orders.
+    let stations: RestaurantKitchenStationLoad[] = [];
+    try {
+      stations = this.db.query<any>(
+        `SELECT COALESCE(i.station_id, 'none') AS stationId, COALESCE(s.name, 'بدون محطة') AS name,
+                COUNT(*) AS activeItems,
+                SUM(CASE WHEN (julianday('now') - julianday(o.created_at)) * 1440 >= ${LATE_ORDER_MINUTES} THEN 1 ELSE 0 END) AS lateItems
+         FROM restaurant_orders o
+         JOIN restaurant_order_items i ON i.order_id = o.id
+         LEFT JOIN restaurant_kitchen_stations s ON s.id = i.station_id
+         WHERE o.status = 'OPEN' AND i.kitchen_status IN ('NEW', 'PREPARING') AND ${scope.clause}
+         GROUP BY COALESCE(i.station_id, 'none') ORDER BY activeItems DESC LIMIT 5`,
+        scope.params,
+      ).map((r: any) => ({ stationId: r.stationId, name: r.name, activeItems: r.activeItems ?? 0, lateItems: r.lateItems ?? 0 }));
+    } catch { stations = []; }
+
+    // Live ops per accessible branch (chain -> branch drill-down source).
+    let branches: RestaurantBranchLive[] = [];
+    try {
+      const allScope = this.branchAccess.sqlScope('o.branch_id', undefined, actor, true);
+      const byBranch = new Map<string, RestaurantBranchLive>();
+      for (const b of this.branchAccess.getSelectableBranches(actor)) {
+        byBranch.set(b.id, {
+          branchId: b.id, branchName: b.name, openOrders: 0, preparingOrders: 0, lateOrders: 0,
+          occupiedTables: 0, totalTables: 0, todaySales: 0, todayOrders: 0,
+        });
+      }
+      const liveRows = this.db.query<any>(
+        `SELECT s.branchId, COUNT(*) AS openOrders,
+                SUM(CASE WHEN s.preparingItems > 0 THEN 1 ELSE 0 END) AS preparingOrders,
+                SUM(CASE WHEN s.lateItems > 0 THEN 1 ELSE 0 END) AS lateOrders
+         FROM (
+           SELECT o.id, o.branch_id AS branchId,
+                  SUM(CASE WHEN i.kitchen_status = 'PREPARING' THEN 1 ELSE 0 END) AS preparingItems,
+                  SUM(CASE WHEN i.kitchen_status IN ('NEW','PREPARING')
+                            AND (julianday('now') - julianday(o.created_at)) * 1440 >= ${LATE_ORDER_MINUTES}
+                           THEN 1 ELSE 0 END) AS lateItems
+           FROM restaurant_orders o
+           JOIN restaurant_order_items i ON i.order_id = o.id
+           WHERE o.status = 'OPEN' AND i.kitchen_status != 'VOID' AND ${allScope.clause}
+           GROUP BY o.id
+         ) s GROUP BY s.branchId`,
+        allScope.params,
+      );
+      for (const r of liveRows) {
+        const e = byBranch.get(r.branchId); if (!e) continue;
+        e.openOrders = r.openOrders ?? 0; e.preparingOrders = r.preparingOrders ?? 0; e.lateOrders = r.lateOrders ?? 0;
+      }
+      const todayRows = this.db.query<any>(
+        `SELECT o.branch_id AS branchId, COUNT(DISTINCT o.id) AS orders,
+                COALESCE(SUM(si.total_amount - COALESCE(si.returned_amount, 0)), 0) AS netMinor
+         FROM restaurant_orders o
+         JOIN sales_invoices si ON si.restaurant_order_id = o.id AND si.invoice_status != 'VOID'
+         WHERE date(o.created_at) = date('now') AND ${allScope.clause}
+         GROUP BY o.branch_id`,
+        allScope.params,
+      );
+      for (const r of todayRows) {
+        const e = byBranch.get(r.branchId); if (!e) continue;
+        e.todayOrders = r.orders ?? 0; e.todaySales = Math.round(major(r.netMinor) * 100) / 100;
+      }
+      const tableRows = this.db.query<any>(
+        `SELECT t.branch_id AS branchId, COUNT(*) AS total FROM restaurant_tables t
+         WHERE t.is_active = 1 GROUP BY t.branch_id`,
+        [],
+      );
+      for (const r of tableRows) {
+        const e = byBranch.get(r.branchId); if (e) e.totalTables = r.total ?? 0;
+      }
+      const occRows = this.db.query<any>(
+        `SELECT o.branch_id AS branchId, COUNT(DISTINCT o.table_id) AS occupied
+         FROM restaurant_orders o
+         WHERE o.status = 'OPEN' AND o.service_mode = 'DINE_IN' AND o.table_id IS NOT NULL AND ${allScope.clause}
+         GROUP BY o.branch_id`,
+        allScope.params,
+      );
+      for (const r of occRows) {
+        const e = byBranch.get(r.branchId); if (e) e.occupiedTables = r.occupied ?? 0;
+      }
+      branches = [...byBranch.values()].sort((a, b) => (b.lateOrders - a.lateOrders) || (b.todaySales - a.todaySales));
+    } catch { branches = []; }
+
+    // Tomorrow's forecast from the same weekday over the last 8 weeks.
+    let forecast: RestaurantDailyForecast | null = null;
+    if (canReports) {
+      try {
+        const tomorrowWeekday = (new Date().getDay() + 1) % 7;
+        const daily = this.db.query<any>(
+          `SELECT date(o.created_at) AS day, COUNT(DISTINCT o.id) AS orders,
+                  COALESCE(SUM(si.total_amount - COALESCE(si.returned_amount, 0)), 0) AS netMinor
+           FROM restaurant_orders o
+           JOIN sales_invoices si ON si.restaurant_order_id = o.id AND si.invoice_status != 'VOID'
+           WHERE ${scope.clause} AND CAST(strftime('%w', o.created_at) AS INTEGER) = ?
+             AND date(o.created_at) >= date('now', '-56 day') AND date(o.created_at) < date('now')
+           GROUP BY day ORDER BY day`,
+          [...scope.params, tomorrowWeekday],
+        );
+        if (daily.length >= 2) {
+          const avgOrders = daily.reduce((s: number, r: any) => s + (r.orders ?? 0), 0) / daily.length;
+          const avgSales = daily.reduce((s: number, r: any) => s + (Number(r.netMinor) || 0), 0) / daily.length / 100;
+          const hours = this.db.query<any>(
+            `SELECT CAST(strftime('%H', o.created_at) AS INTEGER) AS hour, COUNT(*) AS orders
+             FROM restaurant_orders o
+             WHERE ${scope.clause} AND CAST(strftime('%w', o.created_at) AS INTEGER) = ?
+               AND date(o.created_at) >= date('now', '-56 day') AND date(o.created_at) < date('now')
+             GROUP BY hour ORDER BY orders DESC LIMIT 1`,
+            [...scope.params, tomorrowWeekday],
+          );
+          forecast = {
+            weekday: tomorrowWeekday,
+            samples: daily.length,
+            expectedOrders: round1(avgOrders),
+            expectedSales: Math.round(avgSales * 100) / 100,
+            peakHour: hours[0] ? Number(hours[0].hour) : null,
+          };
+        }
+      } catch { forecast = null; }
+    }
+
+    return { mealsSold, laborCost, waste, stations, branches, forecast };
+  }
+
   /** Records an administrative dashboard action (export, shared layout) in the tamper-evident audit trail. */
   public logAction(action: 'DASHBOARD_EXPORT' | 'DASHBOARD_ROLE_LAYOUT_SAVE', details: Record<string, unknown>): void {
+    if (action !== 'DASHBOARD_EXPORT' && action !== 'DASHBOARD_ROLE_LAYOUT_SAVE') {
+      throw new Error('إجراء لوحة قيادة غير معروف.');
+    }
+    if (!details || typeof details !== 'object' || Array.isArray(details)) {
+      throw new Error('تفاصيل إجراء اللوحة غير صالحة.');
+    }
     const actor = this.require('restaurant.view');
     this.audit.record({
       actor: { id: actor.id, fullName: actor.fullName },

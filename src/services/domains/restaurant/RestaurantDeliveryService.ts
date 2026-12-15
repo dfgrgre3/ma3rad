@@ -20,6 +20,17 @@ import type {
   RestaurantOnlineOrderItem,
 } from './types';
 
+/** Great-circle distance in km between two lat/lng points (null-safe via caller). */
+export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const r = 6371; const dLat = (lat2 - lat1) * Math.PI / 180; const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  return Math.round(r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 100) / 100;
+}
+/** Distance-based fee: base fee + per-km beyond the included km. */
+export function estimateFee(baseFee: number, feePerKm: number, includedKm: number, distanceKm: number): number {
+  return Math.round((baseFee + Math.max(0, distanceKm - Math.max(0, includedKm)) * Math.max(0, feePerKm)) * 100) / 100;
+}
+
 const minor = (value: number) => Math.round(value * 100);
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 
@@ -63,7 +74,8 @@ export class RestaurantDeliveryService {
     return this.db.query<any>(
       `SELECT z.id, z.branch_id AS branchId, z.name, z.fee_minor AS feeMinor,
               z.is_active AS isActiveFlag, z.boundaries, z.min_order_minor AS minOrderMinor,
-              z.eta_minutes AS etaMinutes, z.branch_ids AS branchIds
+              z.eta_minutes AS etaMinutes, z.branch_ids AS branchIds,
+              COALESCE(z.included_km, 0) AS includedKm, COALESCE(z.fee_per_km_minor, 0) AS feePerKmMinor, COALESCE(z.service_radius_km, 0) AS serviceRadiusKm
        FROM restaurant_delivery_zones z
        WHERE ${scope.clause}
        ORDER BY z.name`,
@@ -75,6 +87,7 @@ export class RestaurantDeliveryService {
       minOrder: major(row.minOrderMinor),
       etaMinutes: Number(row.etaMinutes ?? 45),
       branchIds: this.parseIds(row.branchIds, row.branchId),
+      includedKm: Number(row.includedKm ?? 0), feePerKm: major(row.feePerKmMinor), serviceRadiusKm: Number(row.serviceRadiusKm ?? 0),
     }));
   }
 
@@ -89,6 +102,7 @@ export class RestaurantDeliveryService {
   public saveZone(input: {
     id?: string; name: string; fee?: number; isActive?: boolean;
     boundaries?: string; minOrder?: number; etaMinutes?: number; branchIds?: string[];
+    includedKm?: number; feePerKm?: number; serviceRadiusKm?: number;
   }): RestaurantDeliveryZone {
     const actor = this.requireAny(['restaurant.delivery.zones.manage', 'restaurant.delivery.manage']);
     const name = input.name.trim();
@@ -106,16 +120,16 @@ export class RestaurantDeliveryService {
       this.branchAccess.requireBranchAccess(existing.branchId, actor);
       this.db.run(
         `UPDATE restaurant_delivery_zones SET name = ?, fee_minor = ?, is_active = ?, boundaries = ?,
-           min_order_minor = ?, eta_minutes = ?, branch_ids = ?, updated_at = ? WHERE id = ?`,
+           min_order_minor = ?, eta_minutes = ?, branch_ids = ?, included_km = ?, fee_per_km_minor = ?, service_radius_km = ?, updated_at = ? WHERE id = ?`,
         [name, minor(input.fee ?? 0), input.isActive === false ? 0 : 1, input.boundaries?.trim() || null,
-          minor(input.minOrder ?? 0), eta, branchIds, now, input.id]
+          minor(input.minOrder ?? 0), eta, branchIds, Math.max(0, Number(input.includedKm ?? 0)), minor(Math.max(0, Number(input.feePerKm ?? 0))), Math.max(0, Number(input.serviceRadiusKm ?? 0)), now, input.id]
       );
     } else {
       const id = `rdz_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
-        `INSERT INTO restaurant_delivery_zones (id, branch_id, name, fee_minor, boundaries, min_order_minor, eta_minutes, branch_ids)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, branchId, name, minor(input.fee ?? 0), input.boundaries?.trim() || null, minor(input.minOrder ?? 0), eta, branchIds]
+        `INSERT INTO restaurant_delivery_zones (id, branch_id, name, fee_minor, boundaries, min_order_minor, eta_minutes, branch_ids, included_km, fee_per_km_minor, service_radius_km)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, branchId, name, minor(input.fee ?? 0), input.boundaries?.trim() || null, minor(input.minOrder ?? 0), eta, branchIds, Math.max(0, Number(input.includedKm ?? 0)), minor(Math.max(0, Number(input.feePerKm ?? 0))), Math.max(0, Number(input.serviceRadiusKm ?? 0))]
       );
       resultId = id;
     }
@@ -156,6 +170,8 @@ export class RestaurantDeliveryService {
            d.status, d.proof_note AS proofNote, d.created_at AS createdAt,
            d.driver_id AS driverId, d.eta_at AS etaAt, d.failure_reason AS failureReason,
            COALESCE(d.location_lat, o.delivery_lat) AS locationLat, COALESCE(d.location_lng, o.delivery_lng) AS locationLng,
+           d.distance_km AS distanceKm, d.proof_type AS proofType, d.proof_ref AS proofRef, d.tracking_token AS trackingToken, d.platform_name AS platformName, d.driver_location_at AS driverLocationAt,
+           d.pickup_code AS pickupCode, d.accepted_at AS acceptedAt, d.out_at AS outAt, d.pickup_verified_at AS pickupVerifiedAt, d.updated_at AS updatedAt,
            (SELECT COALESCE(SUM(ii.quantity * ii.unit_price_minor), 0)
             FROM restaurant_order_items ii WHERE ii.order_id = o.id AND ii.kitchen_status != 'VOID')
            - o.discount_minor + o.service_charge_minor + o.tax_minor + o.delivery_fee_minor AS totalMinor
@@ -205,6 +221,10 @@ export class RestaurantDeliveryService {
       total: major(row.totalMinor),
       driverId: row.driverId ?? null, etaAt: row.etaAt ?? null, failureReason: row.failureReason ?? null,
       locationLat: row.locationLat ?? null, locationLng: row.locationLng ?? null,
+      distanceKm: row.distanceKm == null ? null : Number(row.distanceKm),
+      proofType: row.proofType ?? null, proofRef: row.proofRef ?? null, trackingToken: row.trackingToken ?? null,
+      platformName: row.platformName ?? null, driverLocationAt: row.driverLocationAt ?? null,
+      pickupCode: row.pickupCode ?? null, acceptedAt: row.acceptedAt ?? null, outAt: row.outAt ?? null, pickupVerifiedAt: row.pickupVerifiedAt ?? null, updatedAt: row.updatedAt ?? null,
       items: this.getDeliveryItems(row.orderId),
     }));
   }
@@ -253,7 +273,7 @@ export class RestaurantDeliveryService {
     );
   }
 
-  public async updateDeliveryStatus(deliveryId: string, status: RestaurantDeliveryStatus, proofNote?: string): Promise<void> {
+  public async updateDeliveryStatus(deliveryId: string, status: RestaurantDeliveryStatus, proofNote?: string, proof?: { type?: string; ref?: string }): Promise<void> {
     ModuleRegistryService.assertModuleEnabled('restaurant');
     const actor = AuthService.requireAuth();
     const isManager = PermissionService.can(actor, 'restaurant.delivery.manage');
@@ -290,6 +310,9 @@ export class RestaurantDeliveryService {
     if ((status === 'FAILED' || status === 'CANCELLED') && !proofNote?.trim()) {
       throw new Error(status === 'FAILED' ? 'سبب فشل التسليم مطلوب.' : 'سبب الإلغاء مطلوب.');
     }
+    if (status === 'DELIVERED' && !proofNote?.trim() && !proof?.ref?.trim()) {
+      throw new Error('إثبات التسليم مطلوب (اسم المستلم/توقيع/صورة/رمز تحقق).');
+    }
     const returning = row.status === 'FAILED' && status === 'NEW'; // إعادة الطلب للمطعم
     await this.db.runAsync(
       `UPDATE restaurant_delivery_orders SET status = ?,
@@ -299,10 +322,14 @@ export class RestaurantDeliveryService {
          driver_name = CASE WHEN ? THEN NULL ELSE driver_name END,
          driver_phone = CASE WHEN ? THEN NULL ELSE driver_phone END,
          delivered_at = CASE WHEN ? = 'DELIVERED' THEN CURRENT_TIMESTAMP ELSE delivered_at END,
+         proof_type = CASE WHEN ? = 'DELIVERED' THEN COALESCE(?, proof_type) ELSE proof_type END,
+         proof_ref = CASE WHEN ? = 'DELIVERED' THEN COALESCE(?, proof_note) ELSE proof_ref END,
+         accepted_at = CASE WHEN ? = 'ACCEPTED' THEN CURRENT_TIMESTAMP ELSE accepted_at END,
+         out_at = CASE WHEN ? = 'OUT_FOR_DELIVERY' THEN CURRENT_TIMESTAMP ELSE out_at END,
          updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       [status, status, proofNote?.trim() || null, status, proofNote?.trim() || null, returning ? 1 : 0,
-        returning ? 1 : 0, returning ? 1 : 0, returning ? 1 : 0, status, deliveryId]
+        returning ? 1 : 0, returning ? 1 : 0, returning ? 1 : 0, status, status, proof?.type?.trim() || null, status, proof?.ref?.trim() || null, status, status, deliveryId]
     );
     if (cur?.driverId) this.refreshDriverStatus(cur.driverId);
     // Keep the parent order's kitchen flow in sync for DELIVERY-mode orders: the
@@ -338,10 +365,177 @@ export class RestaurantDeliveryService {
       : undefined;
     const etaAt = new Date(Date.now() + (eta ?? 45) * 60000).toISOString();
     this.db.run(
-      `INSERT OR IGNORE INTO restaurant_delivery_orders (id, order_id, zone_id, eta_at)
-       VALUES (?, ?, ?, ?)`,
-      [`rdo_${uuidv4().replace(/-/g, '').slice(0, 12)}`, orderId, zone?.id ?? null, etaAt]
+      `INSERT OR IGNORE INTO restaurant_delivery_orders (id, order_id, zone_id, eta_at, tracking_token, pickup_code)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [`rdo_${uuidv4().replace(/-/g, '').slice(0, 12)}`, orderId, zone?.id ?? null, etaAt, uuidv4().replace(/-/g, '').slice(0, 10), uuidv4().replace(/-/g, '').slice(0, 6).toUpperCase()]
     );
+    // Record branch→customer distance when coordinates exist (for fee audit & tracking).
+    try {
+      const coords = this.db.query<{ blat: number | null; blng: number | null; clat: number | null; clng: number | null }>(
+        `SELECT b.lat AS blat, b.lng AS blng, o.delivery_lat AS clat, o.delivery_lng AS clng
+         FROM restaurant_orders o LEFT JOIN branches b ON b.id = o.branch_id WHERE o.id = ?`, [orderId])[0];
+      if (coords?.blat != null && coords?.clat != null && coords?.blng != null && coords?.clng != null) {
+        const dist = haversineKm(Number(coords.blat), Number(coords.blng), Number(coords.clat), Number(coords.clng));
+        this.db.run(`UPDATE restaurant_delivery_orders SET distance_km = ? WHERE order_id = ? AND distance_km IS NULL`, [dist, orderId]);
+      }
+    } catch { /* coords optional */ }
+  }
+
+  /** Fee/ETA estimate for a customer location in a zone; enforces the zone service radius. */
+  public estimateForLocation(zoneId: string, branchId: string, lat: number, lng: number): { distanceKm: number | null; fee: number; etaMinutes: number; withinRadius: boolean } {
+    this.requirePermission('restaurant.view');
+    const zone = this.getZones().find((z) => z.id === zoneId);
+    if (!zone) throw new Error('المنطقة غير موجودة.');
+    let distanceKm: number | null = null; let withinRadius = true;
+    try {
+      const b = this.db.query<{ lat: number | null; lng: number | null }>(`SELECT lat, lng FROM branches WHERE id = ?`, [branchId])[0];
+      if (b?.lat != null && b?.lng != null && Number.isFinite(lat) && Number.isFinite(lng)) distanceKm = haversineKm(Number(b.lat), Number(b.lng), lat, lng);
+    } catch { /* coords optional */ }
+    if (distanceKm != null && zone.serviceRadiusKm > 0) withinRadius = distanceKm <= zone.serviceRadiusKm;
+    return { distanceKm, fee: distanceKm == null ? zone.fee : estimateFee(zone.fee, zone.feePerKm, zone.includedKm, distanceKm), etaMinutes: zone.etaMinutes, withinRadius };
+  }
+
+  /** Branches sorted by distance to a location (nearest suitable branch first). */
+  public suggestNearestBranch(lat: number, lng: number): Array<{ branchId: string; branchName: string; distanceKm: number }> {
+    this.requirePermission('restaurant.view');
+    try {
+      return this.db.query<{ id: string; name: string; lat: number; lng: number }>(`SELECT id, name, lat, lng FROM branches WHERE lat IS NOT NULL AND lng IS NOT NULL AND id IN (SELECT DISTINCT branch_id FROM restaurant_delivery_zones WHERE is_active = 1)`)
+        .map((b) => ({ branchId: b.id, branchName: b.name, distanceKm: haversineKm(Number(b.lat), Number(b.lng), lat, lng) }))
+        .sort((a, b2) => a.distanceKm - b2.distanceKm);
+    } catch { return []; }
+  }
+
+  /** Driver reports live GPS position on an order assigned to them. */
+  public updateDriverLocation(deliveryId: string, lat: number, lng: number): void {
+    const actor = AuthService.requireAuth();
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw new Error('إحداثيات غير صالحة.');
+    const row = this.db.query<{ branchId: string; driverId: string | null }>(`SELECT o.branch_id AS branchId, d.driver_id AS driverId FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.id = ?`, [deliveryId])[0];
+    if (!row) throw new Error('طلب التوصيل غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const isManager = PermissionService.can(actor, 'restaurant.delivery.manage');
+    if (!isManager) {
+      const driver = this.driverForActor(actor);
+      if (!driver || row.driverId !== driver.id) throw new Error('يمكن للسائق تحديث موقعه على طلباته المسندة إليه فقط.');
+    }
+    this.db.run(`UPDATE restaurant_delivery_orders SET location_lat = ?, location_lng = ?, driver_location_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [lat, lng, deliveryId]);
+  }
+
+  /** Customer tracking view (by opaque token or delivery id): status journey, ETA, driver, proof, distance. */
+  public getTrackingInfo(tokenOrId: string): { orderNumber: string; status: string; etaAt: string | null; driverName: string | null; distanceKm: number | null; customerLat: number | null; customerLng: number | null; driverLat: number | null; driverLng: number | null; proofType: string | null; failureReason: string | null; journey: Array<{ status: string; at: string | null }> } | null {
+    this.requirePermission('restaurant.view');
+    const row = this.db.query<any>(`SELECT d.*, o.order_number AS orderNumber, o.delivery_lat AS custLat, o.delivery_lng AS custLng FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.tracking_token = ? OR d.id = ? OR o.order_number = ?`, [tokenOrId, tokenOrId, tokenOrId])[0];
+    if (!row) return null;
+    const order: RestaurantDeliveryStatus[] = ['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+    const idx = order.indexOf(row.status as RestaurantDeliveryStatus);
+    const journey = order.map((s, i) => ({ status: s, at: i === 0 ? row.created_at : i <= idx && idx >= 0 ? row.updated_at : null }));
+    return {
+      orderNumber: row.orderNumber, status: row.status, etaAt: row.eta_at ?? null, driverName: row.driver_name ?? null,
+      distanceKm: row.distance_km == null ? null : Number(row.distance_km),
+      customerLat: row.custLat ?? null, customerLng: row.custLng ?? null,
+      driverLat: row.location_lat ?? null, driverLng: row.location_lng ?? null,
+      proofType: row.proof_type ?? null, failureReason: row.failure_reason ?? null, journey,
+    };
+  }
+
+  /** Delivery cost/profitability: fees collected vs external platform name breakdown + failure rate. */
+  public getDeliveryProfitability(): { orders: number; delivered: number; failed: number; failureRatePct: number; feesCollected: number; byPlatform: Array<{ platform: string; orders: number; fees: number }> } {
+    this.requirePermission('restaurant.view');
+    const rows = this.db.query<any>(`SELECT status, COALESCE(platform_name, 'داخلي') AS platform, COUNT(*) AS n, COALESCE(SUM((SELECT delivery_fee_minor FROM restaurant_orders o WHERE o.id = d.order_id)), 0) AS feeMinor FROM restaurant_delivery_orders d GROUP BY status, platform`);
+    let orders = 0, delivered = 0, failed = 0, feesCollected = 0;
+    const byPlatform = new Map<string, { platform: string; orders: number; fees: number }>();
+    for (const r of rows) {
+      const n = Number(r.n) || 0; orders += n;
+      if (r.status === 'DELIVERED') delivered += n;
+      if (r.status === 'FAILED') failed += n;
+      const fees = major(r.feeMinor); feesCollected += fees;
+      const cur = byPlatform.get(r.platform) ?? { platform: r.platform, orders: 0, fees: 0 };
+      cur.orders += n; cur.fees = Math.round((cur.fees + fees) * 100) / 100; byPlatform.set(r.platform, cur);
+    }
+    return { orders, delivered, failed, failureRatePct: orders ? Math.round((failed / orders) * 10000) / 100 : 0, feesCollected: Math.round(feesCollected * 100) / 100, byPlatform: [...byPlatform.values()] };
+  }
+
+  /** Best available driver for an order: on shift, under capacity, least loaded (nearest last-known location breaks ties). */
+  public suggestBestDriver(deliveryId: string): RestaurantDriver | null {
+    this.requireAny(['restaurant.delivery.assign', 'restaurant.delivery.manage']);
+    const order = this.getDeliveryOrders('ALL').find((o) => o.id === deliveryId);
+    if (!order) throw new Error('طلب التوصيل غير موجود.');
+    const candidates = this.getDrivers().filter((d) => d.isActive && d.status !== 'OFF_SHIFT' && (d.maxOrdersPerShift <= 0 || d.currentOrders < d.maxOrdersPerShift));
+    if (!candidates.length) return null;
+    const lastLoc = new Map<string, { lat: number; lng: number }>();
+    for (const o of this.getDeliveryOrders('OUT_FOR_DELIVERY')) if (o.driverId && o.locationLat != null && o.locationLng != null) lastLoc.set(o.driverId, { lat: o.locationLat, lng: o.locationLng });
+    const dist = (d: RestaurantDriver) => {
+      const loc = lastLoc.get(d.id);
+      return loc && order.locationLat != null && order.locationLng != null ? haversineKm(loc.lat, loc.lng, order.locationLat, order.locationLng) : 9999;
+    };
+    return [...candidates].sort((a, b) => (a.currentOrders - b.currentOrders) || (dist(a) - dist(b)))[0] ?? null;
+  }
+
+  /** Automatic assignment to the best available driver (respects capacity). */
+  public autoAssign(deliveryId: string): RestaurantDriver {
+    const best = this.suggestBestDriver(deliveryId);
+    if (!best) throw new Error('لا يوجد مندوب متاح ضمن سعته الحالية في الوردية.');
+    this.assignDriverById(deliveryId, best.id);
+    return best;
+  }
+
+  /** Nearest-neighbour route suggestion for a driver's active orders (by customer coordinates). */
+  public suggestRoute(driverId: string): Array<{ deliveryId: string; orderNumber: string; legKm: number | null }> {
+    this.requireAny(['restaurant.delivery.assign', 'restaurant.delivery.manage', 'restaurant.drivers.manage']);
+    const mine = this.getDeliveryOrders('ALL').filter((o) => o.driverId === driverId && ['ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY'].includes(o.status) && o.locationLat != null && o.locationLng != null);
+    const remaining = [...mine]; const out: Array<{ deliveryId: string; orderNumber: string; legKm: number | null }> = [];
+    let from: { lat: number; lng: number } | null = null;
+    const start = this.getDeliveryOrders('OUT_FOR_DELIVERY').find((o) => o.driverId === driverId && o.locationLat != null);
+    if (start) from = { lat: start.locationLat!, lng: start.locationLng! };
+    while (remaining.length) {
+      let bestIdx = 0; let bestDist = Infinity;
+      remaining.forEach((o, i) => {
+        const d = from ? haversineKm(from.lat, from.lng, o.locationLat!, o.locationLng!) : (o.distanceKm ?? 0);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      });
+      const [pick] = remaining.splice(bestIdx, 1);
+      out.push({ deliveryId: pick.id, orderNumber: pick.orderNumber, legKm: from ? Math.round(bestDist * 100) / 100 : pick.distanceKm });
+      from = { lat: pick.locationLat!, lng: pick.locationLng! };
+    }
+    return out;
+  }
+
+  /** Driver confirms order pickup by code (entered or scanned QR payload = pickup code). */
+  public confirmPickup(deliveryId: string, code: string): void {
+    const actor = AuthService.requireAuth();
+    const row = this.db.query<{ pickupCode: string | null; driverId: string | null; branchId: string; status: string }>(
+      `SELECT d.pickup_code AS pickupCode, d.driver_id AS driverId, o.branch_id AS branchId, d.status FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.id = ?`, [deliveryId])[0];
+    if (!row) throw new Error('طلب التوصيل غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    if (!PermissionService.can(actor, 'restaurant.delivery.manage')) {
+      const driver = this.driverForActor(actor);
+      if (!driver || row.driverId !== driver.id) throw new Error('يمكن تأكيد الاستلام لسائق الطلب فقط.');
+    }
+    if (!row.pickupCode || row.pickupCode.toUpperCase() !== code.trim().toUpperCase()) throw new Error('رمز الاستلام غير صحيح.');
+    if (!['READY', 'OUT_FOR_DELIVERY', 'ACCEPTED', 'PREPARING'].includes(row.status)) throw new Error('لا يمكن تأكيد الاستلام في هذه الحالة.');
+    this.db.run(`UPDATE restaurant_delivery_orders SET pickup_verified_at = CURRENT_TIMESTAMP, pickup_verified_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [actor.id, deliveryId]);
+  }
+
+  /** Driver performance: deliveries, failures, on-time rate, avg cycle minutes, fees & commission due. */
+  public getDriverPerformance(driverId: string, from?: string, to?: string): { delivered: number; failed: number; onTimePct: number | null; avgCycleMinutes: number | null; feesCollected: number; commissionDue: number; failureReasons: Array<{ reason: string; count: number }> } {
+    this.requireAny(['restaurant.delivery.manage', 'restaurant.drivers.manage', 'restaurant.delivery.settle']);
+    const driver = this.getDrivers().find((d) => d.id === driverId);
+    if (!driver) throw new Error('المندوب غير موجود.');
+    const rows = this.db.query<any>(`SELECT d.status, d.failure_reason AS failureReason, d.eta_at AS etaAt, d.delivered_at AS deliveredAt, d.created_at AS createdAt,
+        (SELECT delivery_fee_minor FROM restaurant_orders o WHERE o.id = d.order_id) AS feeMinor
+      FROM restaurant_delivery_orders d WHERE d.driver_id = ? ${from ? 'AND date(d.created_at) >= date(?)' : ''} ${to ? 'AND date(d.created_at) <= date(?)' : ''}`, [driverId, ...(from ? [from] : []), ...(to ? [to] : [])]);
+    const deliveredRows = rows.filter((r: any) => r.status === 'DELIVERED');
+    const onTime = deliveredRows.filter((r: any) => r.etaAt && r.deliveredAt && new Date(r.deliveredAt) <= new Date(r.etaAt)).length;
+    const cycles = deliveredRows.map((r: any) => (new Date(r.deliveredAt).getTime() - new Date(r.createdAt).getTime()) / 60000).filter((v: number) => Number.isFinite(v));
+    const reasons = new Map<string, number>();
+    for (const r of rows.filter((x: any) => x.status === 'FAILED')) reasons.set(r.failureReason || 'بدون سبب', (reasons.get(r.failureReason || 'بدون سبب') ?? 0) + 1);
+    const feesCollected = Math.round(deliveredRows.reduce((s: number, r: any) => s + major(r.feeMinor), 0) * 100) / 100;
+    return {
+      delivered: deliveredRows.length, failed: rows.filter((r: any) => r.status === 'FAILED').length,
+      onTimePct: deliveredRows.length ? Math.round((onTime / deliveredRows.length) * 10000) / 100 : null,
+      avgCycleMinutes: cycles.length ? Math.round((cycles.reduce((a: number, b: number) => a + b, 0) / cycles.length) * 10) / 10 : null,
+      feesCollected, commissionDue: Math.round(deliveredRows.length * driver.commissionPerDelivery * 100) / 100,
+      failureReasons: [...reasons.entries()].map(([reason, count]) => ({ reason, count })),
+    };
   }
 
   // ── Drivers ─────────────────────────────────────────────────────────────
@@ -355,6 +549,7 @@ export class RestaurantDeliveryService {
     return this.db.query<any>(
       `SELECT dr.id, dr.branch_id AS branchId, dr.user_id AS userId, dr.name, dr.phone, dr.vehicle, dr.status,
               dr.is_active AS isActive, dr.shift_started_at AS shiftStartedAt,
+              COALESCE(dr.max_orders_per_shift, 0) AS maxOrdersPerShift, COALESCE(dr.commission_per_delivery_minor, 0) AS commissionMinor,
         (SELECT COUNT(*) FROM restaurant_delivery_orders d
            WHERE d.driver_id = dr.id
              AND d.status IN ('ACCEPTED','PREPARING','READY','OUT_FOR_DELIVERY')) AS currentOrders,
@@ -387,12 +582,14 @@ export class RestaurantDeliveryService {
         currentOrders: Number(r.currentOrders), completedOrders: Number(r.completedOrders),
         cashCollected, custody, cashSettled,
         balance: Math.round((cashCollected + custody - cashSettled) * 100) / 100,
+        maxOrdersPerShift: Number(r.maxOrdersPerShift ?? 0), commissionPerDelivery: major(r.commissionMinor),
       };
     });
   }
 
   public saveDriver(input: {
     id?: string; name: string; phone?: string; userId?: string | null; vehicle?: RestaurantDriverVehicle; isActive?: boolean;
+    maxOrdersPerShift?: number; commissionPerDelivery?: number;
   }): RestaurantDriver {
     const actor = this.requireAny(['restaurant.drivers.manage', 'restaurant.delivery.manage']);
     const name = input.name.trim();
@@ -421,15 +618,15 @@ export class RestaurantDeliveryService {
     if (id) {
       const row = this.requireDriver(id, actor);
       this.db.run(
-        `UPDATE restaurant_drivers SET name = ?, phone = ?, user_id = ?, vehicle = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [name, input.phone?.trim() || null, userId, vehicle, input.isActive === false ? 0 : 1, row.id]
+        `UPDATE restaurant_drivers SET name = ?, phone = ?, user_id = ?, vehicle = ?, is_active = ?, max_orders_per_shift = ?, commission_per_delivery_minor = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [name, input.phone?.trim() || null, userId, vehicle, input.isActive === false ? 0 : 1, Math.max(0, Math.round(Number(input.maxOrdersPerShift ?? 0))), minor(Math.max(0, Number(input.commissionPerDelivery ?? 0))), row.id]
       );
     } else {
       if (!userId) throw new Error('ربط السائق بحساب مستخدم نشط مطلوب عند إنشاء السائق.');
       id = `rdr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
-        `INSERT INTO restaurant_drivers (id, branch_id, name, phone, user_id, vehicle) VALUES (?, ?, ?, ?, ?, ?)`,
-        [id, this.branchAccess.getDefaultAccessibleBranchId(actor), name, input.phone?.trim() || null, userId, vehicle]
+        `INSERT INTO restaurant_drivers (id, branch_id, name, phone, user_id, vehicle, max_orders_per_shift, commission_per_delivery_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, this.branchAccess.getDefaultAccessibleBranchId(actor), name, input.phone?.trim() || null, userId, vehicle, Math.max(0, Math.round(Number(input.maxOrdersPerShift ?? 0))), minor(Math.max(0, Number(input.commissionPerDelivery ?? 0)))]
       );
     }
     return this.getDrivers().find((d) => d.id === id)!;
@@ -490,6 +687,10 @@ export class RestaurantDeliveryService {
     if (!['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY'].includes(row.status)) {
       throw new Error('لا يمكن تعيين أو تغيير المندوب في هذه الحالة.');
     }
+    const cap = this.getDrivers().find((d) => d.id === driverId);
+    if (cap && cap.maxOrdersPerShift > 0 && cap.currentOrders >= cap.maxOrdersPerShift) {
+      throw new Error(`المندوب ${cap.name} بلغ حمولته القصوى (${cap.maxOrdersPerShift} طلبات/وردية).`);
+    }
     this.db.run(
       `UPDATE restaurant_delivery_orders SET driver_id = ?, driver_name = ?, driver_phone = ?,
          status = CASE WHEN status = 'NEW' THEN 'ACCEPTED' ELSE status END,
@@ -537,7 +738,7 @@ export class RestaurantDeliveryService {
   }): RestaurantDriverSettlement {
     const actor = this.requireAny(['restaurant.delivery.settle', 'restaurant.delivery.manage']);
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
-    const scope = this.branchAccess.sqlScope('o.branch_id', branchId, actor);
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
     const delivered = this.db.query<{ c: number; total: number }>(
       `SELECT COUNT(*) AS c, COALESCE(SUM(o.delivery_fee_minor), 0) AS total
        FROM restaurant_delivery_orders d
@@ -561,12 +762,16 @@ export class RestaurantDeliveryService {
 
   public settleDriverSettlement(id: string): void {
     const actor = this.requireAny(['restaurant.delivery.settle', 'restaurant.delivery.manage']);
-    const row = this.db.query<{ id: string; branchId: string; status: string }>(
-      `SELECT id, branch_id AS branchId, status FROM restaurant_driver_settlements WHERE id = ?`, [id]
+    const row = this.db.query<{ id: string; branchId: string; status: string; driverName: string; periodFrom: string; periodTo: string; notes: string | null }>(
+      `SELECT id, branch_id AS branchId, status, driver_name AS driverName, period_from AS periodFrom, period_to AS periodTo, notes FROM restaurant_driver_settlements WHERE id = ?`, [id]
     )[0];
     if (!row) throw new Error('التسوية غير موجودة.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     if (row.status === 'SETTLED') throw new Error('التسوية مسددة بالفعل.');
+    const driver = this.getDrivers().find((d) => d.name === row.driverName);
+    if (driver && driver.balance > 0.005) throw new Error(`لا يمكن إغلاق التسوية: في ذمة المندوب ${driver.balance} غير مسوّاة (تحصيل/عهدة).`);
+    const failed = Number(this.db.query<{ c: number }>(`SELECT COUNT(*) AS c FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.driver_name = ? AND d.status = 'FAILED' AND date(d.created_at) BETWEEN date(?) AND date(?)`, [row.driverName, row.periodFrom, row.periodTo])[0]?.c ?? 0);
+    if (failed > 0 && !row.notes?.trim()) throw new Error(`توجد ${failed} تسليمات فاشلة في الفترة بلا تبرير موثق في ملاحظات التسوية.`);
     this.db.run(
       `UPDATE restaurant_driver_settlements SET status = 'SETTLED', settled_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [id]

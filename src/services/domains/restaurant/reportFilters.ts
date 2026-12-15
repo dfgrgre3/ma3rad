@@ -9,6 +9,10 @@ export interface RestaurantReportFilters {
   serviceMode?: string;
   /** Collection status of the order's posted invoices: PAID, PARTIAL or UNPAID. */
   paymentStatus?: string;
+  /** Advanced: restrict to these branches (always intersected with the actor's branch scope). */
+  branchIds?: string[];
+  waiterId?: string;
+  customerId?: string;
 }
 
 export const REPORT_CHANNELS = ['POS', 'QR'] as const;
@@ -41,5 +45,11 @@ export function reportFilterClauses(
     );
     params.push(pay);
   }
+  if (filters?.branchIds?.length) {
+    clauses.push(`${orderAlias}.branch_id IN (${filters.branchIds.map(() => '?').join(',')})`);
+    params.push(...filters.branchIds);
+  }
+  if (filters?.waiterId) { clauses.push(`${orderAlias}.waiter_id = ?`); params.push(filters.waiterId); }
+  if (filters?.customerId) { clauses.push(`${orderAlias}.customer_id = ?`); params.push(filters.customerId); }
   return { clauses, params };
 }

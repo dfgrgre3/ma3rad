@@ -12,6 +12,13 @@ import { RestaurantStaffService } from './RestaurantStaffService';
 export const RESTAURANT_SUPPLIER_CONTRACT_LAN_OPS = [
   'saveContract',
   'cancelContract',
+  'decideContract',
+  'renewContract',
+  'requestCancellation',
+  'addAttachment',
+  'addEvaluation',
+  'addIncident',
+  'resolveIncident',
 ] as const satisfies readonly (keyof RestaurantSupplierContractService)[];
 export type RoutedRestaurantSupplierContractService = {
   [K in keyof RestaurantSupplierContractService]: K extends typeof RESTAURANT_SUPPLIER_CONTRACT_LAN_OPS[number]
@@ -22,6 +29,7 @@ export const createRoutedRestaurantSupplierContractService = () => createRoutedB
 
 export const RESTAURANT_TASK_LAN_OPS = [
   'createTask',
+  'createFromTemplate',
   'addEvidence',
   'submitTask',
   'reviewTask',
@@ -29,6 +37,8 @@ export const RESTAURANT_TASK_LAN_OPS = [
   'cancelTask',
   'setChecklistItem',
   'generateRecurringTasks',
+  'reassignTask',
+  'escalateOverdueTasks',
 ] as const satisfies readonly (keyof RestaurantTaskService)[];
 export type RoutedRestaurantTaskService = {
   [K in keyof RestaurantTaskService]: K extends typeof RESTAURANT_TASK_LAN_OPS[number]
@@ -93,6 +103,10 @@ export const RESTAURANT_ALERTS_LAN_OPS = [
   'acknowledge',
   'assign',
   'close',
+  'saveRule',
+  'escalateAlert',
+  'autoEscalateOverdue',
+  'notifyAlert',
 ] as const satisfies readonly (keyof RestaurantAlertsService)[];
 export type RoutedRestaurantAlertsService = {
   [K in keyof RestaurantAlertsService]: K extends typeof RESTAURANT_ALERTS_LAN_OPS[number]

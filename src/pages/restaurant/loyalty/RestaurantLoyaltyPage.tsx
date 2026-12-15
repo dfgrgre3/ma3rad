@@ -36,7 +36,7 @@ const TIER_CLASS: Record<Tier, string> = {
 const tierOf = (balance: number, policy: RestaurantPolicySettings): Tier =>
   balance >= policy.loyaltyGoldAt ? 'GOLD' : balance >= policy.loyaltySilverAt ? 'SILVER' : 'BRONZE';
 
-type PointsForm = { customerId: string; points: number; type: 'EARN' | 'REDEEM' | 'ADJUST'; notes: string };
+type PointsForm = { customerId: string; points: number; type: 'EARN' | 'REDEEM' | 'ADJUST'; notes: string; approvalId: string };
 type StatusFilter = 'ALL' | 'ACTIVE' | 'FROZEN';
 
 export const RestaurantLoyaltyPage: React.FC = () => {
@@ -120,7 +120,7 @@ export const RestaurantLoyaltyPage: React.FC = () => {
   const applyPoints = async () => {
     if (!pointsForm) return;
     try {
-      await service.adjustPoints(pointsForm.customerId, pointsForm.points, pointsForm.type, pointsForm.notes || undefined);
+      await service.adjustPoints(pointsForm.customerId, pointsForm.points, pointsForm.type, pointsForm.notes || undefined, pointsForm.approvalId || undefined);
       toast.success('تم تحديث النقاط.');
       setPointsForm(null);
       load();
@@ -182,7 +182,7 @@ export const RestaurantLoyaltyPage: React.FC = () => {
       key: 'actions', header: '', render: (a) => (
         <div className="flex gap-1">
           <Button size="sm" variant="secondary" onClick={() => openAccount(a)}>السجل</Button>
-          <Button size="sm" variant="ghost" title="تعديل النقاط" onClick={() => setPointsForm({ customerId: a.customerId, points: 0, type: 'ADJUST', notes: '' })}><Plus className="h-3.5 w-3.5" /></Button>
+          <Button size="sm" variant="ghost" title="تعديل النقاط" onClick={() => setPointsForm({ customerId: a.customerId, points: 0, type: 'ADJUST', notes: '', approvalId: '' })}><Plus className="h-3.5 w-3.5" /></Button>
           <Button size="sm" variant="ghost" title={a.isFrozen ? 'تفعيل' : 'تجميد'} onClick={async () => {
             try { await service.setLoyaltyFrozen(a.customerId, !a.isFrozen); toast.success(a.isFrozen ? 'تم تفعيل الحساب.' : 'تم تجميد الحساب.'); load(); }
             catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
@@ -249,6 +249,25 @@ export const RestaurantLoyaltyPage: React.FC = () => {
         <Card><div className="text-[11px] text-muted">ذهبي / فضي</div><div className="text-xl font-extrabold">{tierCounts.GOLD} / {tierCounts.SILVER}</div></Card>
         <Card><div className="text-[11px] text-muted">برونزي</div><div className="text-xl font-extrabold">{tierCounts.BRONZE}</div></Card>
       </div>
+
+      {(() => {
+        try {
+          const econ = service.getProgramEconomics(policy.loyaltyRedeemValue);
+          const integ = service.getIntegrityReport();
+          const expiring = policy.loyaltyExpiryDays > 0 ? service.getExpiringSoon(policy.loyaltyExpiryDays, 7) : [];
+          const birthdays = service.getBirthdayCustomers(7);
+          const top = service.getTopCustomers(5);
+          return (
+            <Card className="space-y-2">
+              <div className="text-sm"><b>اقتصاد البرنامج:</b> صادر {econ.earnedPoints} • مستبدل {econ.redeemedPoints} بقيمة {econ.redeemedValue.toFixed(2)} • منتهٍ {econ.expiredPoints} • التزام قائم {econ.liability.toFixed(2)} • تكلفة المستبدل من إيراد عملاء الولاء: {econ.costPctOfLoyaltyRevenue == null ? '—' : `${econ.costPctOfLoyaltyRevenue}%`}</div>
+              <div className="text-sm">{integ.mismatches.length ? <span className="font-bold text-danger">سلامة الرصيد: ⛔ {integ.mismatches.length} حساب مخالف لدفتره (من {integ.checked}) — راجع السجل قبل أي تسوية.</span> : <span className="font-bold text-success">سلامة الرصيد: ✓ كل الأرصدة تطابق دفاترها ({integ.checked} حسابًا)</span>}</div>
+              {expiring.length > 0 && <div className="text-sm text-warning"><b>تنتهي نقاطهم خلال 7 أيام (أبلغهم):</b> {expiring.slice(0, 8).map((e) => `${e.customerName}: ${e.points} نقطة`).join(' · ')}</div>}
+              {birthdays.length > 0 && <div className="text-sm"><b>أعياد ميلاد قريبة (7 أيام):</b> {birthdays.map((b) => `${b.name} (بعد ${b.inDays} يوم)`).join(' · ')}</div>}
+              <div className="text-xs text-muted">الأعلى رصيدًا: {top.byValue.map((t) => `${t.name} (${t.points})`).join(' · ')} — الأكثر استبدالًا: {top.byRedemption.map((t) => `${t.name} (${t.redeemedPoints})`).join(' · ') || 'لا شيء بعد'}</div>
+            </Card>
+          );
+        } catch { return null; }
+      })()}
 
       <Card>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -383,6 +402,11 @@ export const RestaurantLoyaltyPage: React.FC = () => {
             <FormField label="ملاحظات">
               <input className="w-full rounded-lg border px-2 py-1.5" value={pointsForm.notes} onChange={(e) => setPointsForm({ ...pointsForm, notes: e.target.value })} />
             </FormField>
+            {pointsForm.type === 'ADJUST' && Math.abs(pointsForm.points) >= 5000 && (
+              <FormField label="رقم اعتماد التعديل الكبير (إن طلبته السياسة)" hint="التعديلات ≥5000 نقطة تُرسل للاعتماد عند تفعيل سياسة الموافقات">
+                <input className="w-full rounded-lg border px-2 py-1.5" value={pointsForm.approvalId} onChange={(e) => setPointsForm({ ...pointsForm, approvalId: e.target.value })} placeholder="apr_…" />
+              </FormField>
+            )}
           </div>
         )}
       </Modal>

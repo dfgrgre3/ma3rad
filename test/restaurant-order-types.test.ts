@@ -51,6 +51,11 @@ test('extended order types persist their detail fields and enforce required ones
   assert.equal(catering.typeDetails.scheduledAt, when);
 
   const curb = restaurant.createOrder({ ...base, serviceMode: 'CURBSIDE', typeDetails: { vehicleInfo: 'أ ب ج 123' } });
+  // Readiness may not bypass the kitchen cycle: READY is refused while lines are NEW.
+  assert.throws(() => restaurant.updateOrderDetails(curb.id, { typeDetails: { readyStatus: 'READY' } }), /قبل انتهاء تحضير/);
+  const curbItem = curb.items[0].id;
+  await restaurant.updateKitchenStatus(curbItem, 'PREPARING');
+  await restaurant.updateKitchenStatus(curbItem, 'READY');
   const updated = restaurant.updateOrderDetails(curb.id, { typeDetails: { readyStatus: 'READY' } });
   assert.equal(updated.typeDetails.vehicleInfo, 'أ ب ج 123');
   assert.equal(updated.typeDetails.readyStatus, 'READY');

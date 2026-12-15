@@ -46,9 +46,37 @@ export interface PrepBatch {
   labelPrintedAt: string | null;
   notes: string | null;
   /** Raw materials of the underlying production order (planned vs actually consumed). */
-  materials: Array<{ productName: string; plannedQty: number; consumedQty: number }>;
+  materials: Array<{ productId?: string; productName: string; plannedQty: number; consumedQty: number }>;
   /** Stock of the prepared product after production (all branch warehouses). */
   availableAfter: number | null;
+  bomId: string | null;
+  bomVersion: string | null;
+  storageTempC: number | null;
+  storageTempAt: string | null;
+  holdStatus: 'AVAILABLE' | 'HELD' | 'RECALLED';
+  recallReason: string | null;
+  recallAt: string | null;
+  recalledBy: string | null;
+  isExpired: boolean;
+  isBlocked: boolean;
+  /** Actual loss = planned − produced (includes logged waste + completion shortfall). */
+  actualLossQty: number;
+  actualLossPct: number;
+  /** Σ consumed × product cost ; unit cost = batchCost / produced. */
+  batchCost: number;
+  actualUnitCost: number | null;
+  materialLots: PrepMaterialLot[];
+}
+
+export interface PrepMaterialLot {
+  materialProductId: string;
+  materialProductName: string | null;
+  lotNumber: string | null;
+  expiryLotId: string | null;
+  productionDate: string | null;
+  expiryDate: string | null;
+  warehouseId: string | null;
+  allocatedQty: number;
 }
 
 export interface PrepPlanInput {
@@ -187,12 +215,31 @@ export class RestaurantPrepService {
     try {
       const o = this.mfg.runKitchenLink(() => this.mfg.getProductionOrder(row.orderId));
       orderNumber = o.orderNumber;
-      materials = o.materials.map((m) => ({ productName: m.productName ?? '', plannedQty: num(m.plannedQty), consumedQty: num(m.consumedQty) }));
+      materials = o.materials.map((m) => ({ productId: m.productId ?? undefined, productName: m.productName ?? '', plannedQty: num(m.plannedQty), consumedQty: num(m.consumedQty) }));
     } catch { /* manufacturing view permission may be missing — the batch still lists */ }
+    let materialLots: PrepMaterialLot[] = [];
+    try {
+      materialLots = this.db.query<any>(`SELECT material_product_id AS materialProductId, material_product_name AS materialProductName, lot_number AS lotNumber, expiry_lot_id AS expiryLotId, production_date AS productionDate, expiry_date AS expiryDate, warehouse_id AS warehouseId, allocated_qty AS allocatedQty FROM restaurant_prep_batch_material_lots WHERE batch_id = ? ORDER BY expiry_date IS NULL, expiry_date ASC`, [row.id]);
+    } catch { /* pre-438 db */ }
+    const batchCost = r4(materials.reduce((s, m) => {
+      const c = m.productId ? num(this.db.query<{ c: number }>(`SELECT COALESCE(cost_price,0) AS c FROM products WHERE id = ?`, [m.productId])[0]?.c) / 100 : 0;
+      return s + m.consumedQty * c;
+    }, 0));
+    const isExpired = row.status === 'COMPLETED' && row.expiresAt != null && Date.parse(row.expiresAt) < Date.now();
+    const holdStatus = (row.holdStatus ?? 'AVAILABLE') as PrepBatch['holdStatus'];
+    const actualLossQty = row.status === 'COMPLETED' ? r4(Math.max(0, num(row.plannedQty) - num(row.producedQty))) : num(row.wasteQty);
     return {
       ...row,
       orderNumber,
       materials,
+      materialLots,
+      holdStatus,
+      isExpired,
+      isBlocked: isExpired || holdStatus !== 'AVAILABLE' || row.status === 'CANCELLED',
+      actualLossQty,
+      actualLossPct: num(row.plannedQty) > 0 ? r4((actualLossQty / num(row.plannedQty)) * 100) : 0,
+      batchCost,
+      actualUnitCost: num(row.producedQty) > 0 ? r4(batchCost / num(row.producedQty)) : null,
       availableAfter: row.status === 'COMPLETED' ? this.stockOf(row.productId, row.branchId) : null,
     } as PrepBatch;
   }
@@ -210,7 +257,9 @@ export class RestaurantPrepService {
               p.base_unit AS unit, b.batch_no AS batchNo, b.planned_qty AS plannedQty, b.produced_qty AS producedQty,
               b.waste_qty AS wasteQty, b.waste_reason AS wasteReason, b.prepared_by AS preparedBy, b.plan_date AS planDate,
               b.shelf_life_hours AS shelfLifeHours, b.produced_at AS producedAt, b.expires_at AS expiresAt,
-              b.storage_location AS storageLocation, b.status, b.label_printed_at AS labelPrintedAt, b.notes
+              b.storage_location AS storageLocation, b.status, b.label_printed_at AS labelPrintedAt, b.notes,
+              b.bom_id AS bomId, b.bom_version AS bomVersion, b.storage_temp_c AS storageTempC, b.storage_temp_at AS storageTempAt,
+              COALESCE(b.hold_status,'AVAILABLE') AS holdStatus, b.recall_reason AS recallReason, b.recall_at AS recallAt, b.recalled_by AS recalledBy
        FROM restaurant_prep_batches b JOIN products p ON p.id = b.product_id
        WHERE ${clauses.join(' AND ')} ORDER BY b.plan_date DESC, b.created_at DESC LIMIT 300`,
       params,
@@ -266,15 +315,36 @@ export class RestaurantPrepService {
           throw error;
         }
       });
-      const seq = num(db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE plan_date = ? AND branch_id = ?`, [planDate, branchId])[0]?.n) + 1;
-      batchNo = `PRP-${planDate.replace(/-/g, '')}-${String(seq).padStart(3, '0')}`;
+      const prefix = `PRP-${planDate.replace(/-/g, '')}-`;
+      const maxSeq = Math.max(0, ...db.query<{ batchNo: string }>(`SELECT batch_no AS batchNo FROM restaurant_prep_batches WHERE batch_no LIKE ? AND branch_id = ?`, [`${prefix}%`, branchId]).map((r) => Number(String(r.batchNo).slice(prefix.length)) || 0));
+      batchNo = `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
+      if (db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE batch_no = ?`, [batchNo])[0]?.n) batchNo = `${batchNo}-${uuidv4().replace(/-/g, '').slice(0, 4).toUpperCase()}`;
       db.run(
         `INSERT INTO restaurant_prep_batches (id, branch_id, production_order_id, product_id, batch_no, planned_qty, prepared_by, plan_date,
-                                              shelf_life_hours, storage_location, status, notes, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PLANNED', ?, ?)`,
+                                              shelf_life_hours, storage_location, status, notes, created_by, bom_id, bom_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PLANNED', ?, ?, ?, ?)`,
         [id, branchId, released.id, input.productId, batchNo, qty, input.preparedBy?.trim() || null, planDate, shelf,
-         input.storageLocation?.trim() || null, input.notes?.trim() || null, actor.id],
+         input.storageLocation?.trim() || null, input.notes?.trim() || null, actor.id, bom.id, String((bom as any).version ?? '1')],
       );
+      // FEFO snapshot of raw-material expiry lots (oldest expiry first, non-expired, not quarantined).
+      const whIds = this.branchWarehouseIds(branchId);
+      for (const item of (bom.items ?? []) as any[]) {
+        const need = r4(qty * num(item.quantity) * (1 + num(item.wastePercent) / 100));
+        if (!(need > 0)) continue;
+        let left = need;
+        try {
+          const lots = db.query<any>(`SELECT id, lot_number AS lotNumber, expiry_date AS expiryDate, received_date AS receivedDate, warehouse_id AS warehouseId, quantity_remaining AS qtyRemaining FROM product_expiry_lots WHERE product_id = ? AND quantity_remaining > 0 AND expiry_date >= ? AND id NOT IN (SELECT lot_id FROM restaurant_lot_quarantine WHERE status IN ('HELD','DISPOSAL_PENDING')) ${whIds.length ? `AND (warehouse_id IS NULL OR warehouse_id IN (${whIds.map(() => '?').join(',')}))` : ''} ORDER BY expiry_date ASC, received_date ASC`, [item.componentProductId, localDateString(), ...whIds]);
+          for (const lot of lots) {
+            if (left <= 0) break;
+            const take = r4(Math.min(left, num(lot.qtyRemaining)));
+            if (take <= 0) continue;
+            db.run(`INSERT INTO restaurant_prep_batch_material_lots (id, batch_id, material_product_id, material_product_name, expiry_lot_id, lot_number, production_date, expiry_date, warehouse_id, allocated_qty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [`pbml_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, item.componentProductId, item.componentName ?? item.productName ?? null, lot.id, lot.lotNumber ?? null, lot.receivedDate ?? null, lot.expiryDate ?? null, lot.warehouseId ?? null, take]);
+            left = r4(left - take);
+          }
+        } catch { /* expiry lots table may be absent in minimal dbs */ }
+        if (left > 0) db.run(`INSERT INTO restaurant_prep_batch_material_lots (id, batch_id, material_product_id, material_product_name, allocated_qty) VALUES (?, ?, ?, ?, ?)`, [`pbml_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, item.componentProductId, item.componentName ?? item.productName ?? null, left]);
+      }
     });
     this.audit(actor, 'أمر تحضير', id, { batchNo, productId: input.productId, quantity: qty });
     return this.getBatches().find((b) => b.id === id)!;
@@ -282,6 +352,7 @@ export class RestaurantPrepService {
 
   public start(id: string): PrepBatch {
     const { row, actor } = this.getRow(id);
+    if ((row.hold_status ?? 'AVAILABLE') !== 'AVAILABLE') throw new Error('الدفعة محجوزة أو مسترجعة ولا يمكن بدؤها.');
     if (row.status !== 'PLANNED' && row.status !== 'PAUSED') throw new Error('يمكن بدء الدفعات المخططة أو استئناف الموقوفة فقط.');
     this.db.executeTransaction((db) => {
       if (row.status === 'PLANNED') this.mfg.runKitchenLink(() => this.mfg.startOrder(row.production_order_id));
@@ -323,9 +394,12 @@ export class RestaurantPrepService {
   public async complete(id: string, producedQty?: number, storageLocation?: string): Promise<PrepBatch> {
     const { row, actor } = this.getRow(id);
     if (row.status !== 'IN_PROGRESS') throw new Error('يمكن إكمال الدفعات الجارية فقط.');
+    if ((row.hold_status ?? 'AVAILABLE') !== 'AVAILABLE') throw new Error('الدفعة محجوزة أو مسترجعة ولا يمكن إكمالها.');
     const waste = num(row.waste_qty);
     const good = producedQty == null ? num(row.planned_qty) - waste : num(producedQty);
     if (!(good > 0)) throw new Error('الكمية المنتجة السليمة يجب أن تكون أكبر من صفر.');
+    if (good + waste > num(row.planned_qty) + 1e-9) throw new Error('المنتج السليم + الفاقد المسجل يتجاوز الكمية المخططة — راجع الكميات.');
+    const settledWaste = r4(Math.max(waste, num(row.planned_qty) - good));
     await this.db.executeDurableTransaction(async (db) => {
       await this.mfg.runKitchenLinkAsync(() => this.mfg.completeOrder(
         row.production_order_id, good, waste > 0 ? { rejectedQuantity: waste, notes: row.waste_reason ?? undefined } : undefined,
@@ -333,9 +407,9 @@ export class RestaurantPrepService {
       const now = new Date();
       const expires = row.shelf_life_hours ? new Date(now.getTime() + num(row.shelf_life_hours) * 3600 * 1000).toISOString() : null;
       db.run(
-        `UPDATE restaurant_prep_batches SET status = 'COMPLETED', produced_qty = ?, produced_at = ?, expires_at = ?,
+        `UPDATE restaurant_prep_batches SET status = 'COMPLETED', produced_qty = ?, waste_qty = ?, produced_at = ?, expires_at = ?,
                 storage_location = COALESCE(?, storage_location), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [good, now.toISOString(), expires, storageLocation?.trim() || null, id],
+        [good, settledWaste, now.toISOString(), expires, storageLocation?.trim() || null, id],
       );
     });
     this.audit(actor, 'إكمال تحضير', id, { batchNo: row.batch_no, produced: good, waste });
@@ -361,6 +435,53 @@ export class RestaurantPrepService {
     this.db.run(`UPDATE restaurant_prep_batches SET storage_location = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [location.trim(), id]);
     this.audit(actor, 'مكان تخزين تحضير', id, { batchNo: row.batch_no, location: location.trim() });
     return this.getBatches().find((b) => b.id === id)!;
+  }
+
+  /** درجة حرارة التخزين الحالية للدفعة. */
+  public recordStorageTemp(id: string, tempC: number): PrepBatch {
+    const { row, actor } = this.getRow(id);
+    if (row.status === 'CANCELLED') throw new Error('الدفعة ملغاة.');
+    if (!Number.isFinite(tempC) || tempC < -50 || tempC > 60) throw new Error('درجة الحرارة غير منطقية.');
+    this.db.run(`UPDATE restaurant_prep_batches SET storage_temp_c = ?, storage_temp_at = CURRENT_TIMESTAMP, storage_temp_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [tempC, actor.fullName, id]);
+    this.audit(actor, 'حرارة تخزين تحضير', id, { batchNo: row.batch_no, tempC });
+    return this.getBatches().find((b) => b.id === id)!;
+  }
+
+  /** حجز/فك حجز: المحجوزة لا تُستخدم ولا تُكمل. */
+  public setHold(id: string, held: boolean): PrepBatch {
+    const { row, actor } = this.getRow(id);
+    if ((row.hold_status ?? 'AVAILABLE') === 'RECALLED') throw new Error('الدفعة مسترجعة (Recall) ولا يمكن فك حجزها.');
+    this.db.run(`UPDATE restaurant_prep_batches SET hold_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [held ? 'HELD' : 'AVAILABLE', id]);
+    this.audit(actor, held ? 'حجز دفعة تحضير' : 'فك حجز دفعة تحضير', id, { batchNo: row.batch_no });
+    return this.getBatches().find((b) => b.id === id)!;
+  }
+
+  /** استرجاع غذائي Recall: يمنع الاستخدام نهائيًا ويوثّق السبب والمنفذ. */
+  public recall(id: string, reason: string): PrepBatch {
+    const { row, actor } = this.getRow(id);
+    if (row.status === 'CANCELLED') throw new Error('الدفعة ملغاة.');
+    if (!reason?.trim()) throw new Error('سبب الاسترجاع مطلوب.');
+    this.db.run(`UPDATE restaurant_prep_batches SET hold_status = 'RECALLED', recall_reason = ?, recall_at = CURRENT_TIMESTAMP, recalled_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [reason.trim(), actor.fullName, id]);
+    this.audit(actor, 'استرجاع دفعة تحضير Recall', id, { batchNo: row.batch_no, reason: reason.trim() });
+    return this.getBatches().find((b) => b.id === id)!;
+  }
+
+  /** منع استخدام دفعة منتهية/محجوزة/مسترجعة — بوابة استخدام لأي مستهلك آخر (POS/وصفات). */
+  public assertUsable(batchNoOrId: string): PrepBatch {
+    const b = this.getBatches({ search: batchNoOrId }).find((x) => x.id === batchNoOrId || x.batchNo === batchNoOrId) ?? this.getBatches().find((x) => x.id === batchNoOrId || x.batchNo === batchNoOrId);
+    if (!b) throw new Error('دفعة التحضير غير موجودة.');
+    if (b.status !== 'COMPLETED') throw new Error('الدفعة غير مكتملة وغير قابلة للاستخدام.');
+    if (b.holdStatus === 'RECALLED') throw new Error(`دفعة مسترجعة (Recall): ${b.recallReason ?? ''}`);
+    if (b.holdStatus === 'HELD') throw new Error('الدفعة محجوزة ولا يمكن استخدامها.');
+    if (b.isExpired) throw new Error('الدفعة منتهية الصلاحية ولا يمكن استخدامها.');
+    return b;
+  }
+
+  /** تتبع كامل: من الخام (FEFO lots) والوصفة حتى المنتج والهالك والتكلفة. */
+  public getTraceability(batchNoOrId: string): PrepBatch {
+    const b = this.getBatches().find((x) => x.id === batchNoOrId || x.batchNo === batchNoOrId);
+    if (!b) throw new Error('دفعة التحضير غير موجودة.');
+    return b;
   }
 
   public markLabelPrinted(id: string): void {

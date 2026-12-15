@@ -135,7 +135,9 @@ const REPLICA_PROTECTED_TABLES = [
   'restaurant_driver_settlements', 'restaurant_external_delivery_orders',
   // Restaurant supplier contracts, tasks and profit-leak detection: routed to the Host (see restaurantOpsLanOps.ts).
   'restaurant_supplier_contracts', 'restaurant_supplier_contract_prices', 'restaurant_tasks', 'restaurant_task_evidence',
-  'restaurant_profit_leak_alerts', 'restaurant_profit_leak_settings',
+  'restaurant_profit_leak_alerts', 'restaurant_profit_leak_settings', 'restaurant_saved_reports',
+  'restaurant_stock_policies', 'restaurant_stock_reserve_levels', 'restaurant_ingredient_substitutes',
+  'restaurant_scoped_settings', 'restaurant_settings_audit', 'restaurant_settings_backups', 'restaurant_integrations', 'restaurant_document_templates',
   // Item exclusions and per-invoice tax breakdown are written only inside Host-routed restaurant operations.
   'restaurant_menu_item_exclusions', 'restaurant_order_item_exclusions', 'restaurant_invoice_taxes',
   // Facility management: every writer is routed to the Host (see facilityLanOps.ts).

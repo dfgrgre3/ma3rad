@@ -6,6 +6,7 @@ import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
+import { LoadingState } from '../../../components/ui/StateViews';
 import { FacilityManagementService } from '../../../services/domains/operations/FacilityManagementService';
 import { createRoutedFacilityManagementService } from '../../../services/domains/operations/facilityLanOps';
 import { RestaurantEquipmentPanel } from './RestaurantEquipmentPanel';
@@ -26,6 +27,7 @@ const PRESETS: { title: string; description: string; days: number }[] = [
 export const RestaurantMaintenancePage: React.FC = () => {
   const toast = useToast();
   const service = useMemo(() => createRoutedFacilityManagementService(), []);
+  const [loading, setLoading] = useState(true);
   const [locations, setLocations] = useState<{ id: string; name: string; branchName: string }[]>([]);
   const [locationId, setLocationId] = useState('');
   const [existing, setExisting] = useState<{ title: string; nextDueDate: string; locationId: string }[]>([]);
@@ -38,7 +40,7 @@ export const RestaurantMaintenancePage: React.FC = () => {
       setExisting(service.getMaintenanceSchedules());
     } catch (e) {
       toast.error('تعذر تحميل بيانات الصيانة', e instanceof Error ? e.message : undefined);
-    }
+    } finally { setLoading(false); }
   }, [service, toast]);
   useEffect(() => { load(); }, [load]);
 
@@ -58,6 +60,7 @@ export const RestaurantMaintenancePage: React.FC = () => {
     } catch (e) { toast.error('تعذر إضافة الصيانة', e instanceof Error ? e.message : undefined); }
   };
 
+  if (loading) return <LoadingState />;
   return (
     <div className="space-y-4">
       <PageHeader title="الصيانة الدورية للمطعم"

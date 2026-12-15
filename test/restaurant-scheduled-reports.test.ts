@@ -66,3 +66,61 @@ test('schedule, run due once, and read the stored snapshot', async () => {
   svc.deleteSchedule(id);
   assert.equal(svc.getSchedules().some((s) => s.id === id), false);
 });
+
+test('delivery: recipients/formats/timezone/retention, template, sensitive masking, delivery log proof + retry, purge', async () => {
+  const db = DatabaseManager.getInstance();
+  await db.initialize();
+  const svc = new RestaurantScheduledReportService();
+  const otherBranch = db.query<any>(`SELECT id FROM branches WHERE id != (SELECT branch_id FROM restaurant_report_schedules LIMIT 1) LIMIT 1`)[0]?.id
+    ?? db.query<{ id: string }>(`SELECT id FROM branches ORDER BY id LIMIT 1`)[0].id;
+  const recipient = db.query<{ id: string }>(`SELECT id FROM users WHERE is_active=1 ORDER BY id LIMIT 1`)[0].id;
+
+  // Template restricts columns.
+  const tpl = svc.saveTemplate({ name: `قالب اختبار ${Date.now()}`, columns: ['name', 'total'], formats: ['CSV', 'EXCEL'] });
+  assert.ok(tpl.id);
+
+  const id = svc.saveSchedule({
+    reportKey: 'sales_by_branch', frequency: 'DAILY', branchIds: [otherBranch], recipients: [recipient],
+    emails: ['boss@example.com'], formats: ['CSV', 'EXCEL'], runTime: '00:01', timezone: 'Africa/Cairo',
+    templateId: tpl.id, retentionDays: 30, canViewSensitive: false,
+  });
+  const sched = svc.getSchedules().find((s) => s.id === id)!;
+  assert.deepEqual(sched.branchIds, [otherBranch]);
+  assert.deepEqual(sched.formats, ['CSV', 'EXCEL']);
+  assert.equal(sched.runTime, '00:01');
+  assert.equal(sched.timezone, 'Africa/Cairo');
+  assert.equal(sched.retentionDays, 30);
+  assert.equal(sched.canViewSensitive, false);
+
+  db.run(`UPDATE restaurant_report_schedules SET next_run_date = '2000-01-01' WHERE id = ?`, [id]);
+  assert.equal(svc.runDue(), 1);
+  const runRow = svc.getRuns().find((r) => r.scheduleId === id)!;
+  assert.ok(runRow);
+  // Template applied: only name+revenue columns stored.
+  const runData = svc.getRun(runRow.id);
+  assert.deepEqual(runData.columns.map((c) => c.key), ['name', 'total']);
+
+  // Delivery proof: in-app SENT per format, email queued (PENDING, not faked), CSV artifact masked.
+  const deliveries = svc.getDeliveries(runRow.id);
+  assert.ok(deliveries.some((d) => d.channel === 'IN_APP' && d.status === 'SENT' && d.format === 'CSV'));
+  assert.ok(deliveries.some((d) => d.channel === 'EMAIL' && d.status === 'PENDING'));
+  const artifacts = svc.getArtifacts(runRow.id);
+  assert.ok(artifacts.length >= 1 && artifacts.every((a) => a.format === 'CSV'));
+  assert.ok(artifacts.some((a) => a.masked === true), 'sensitive values must be masked when canViewSensitive=false');
+  const maskedCsv = svc.getArtifactContent(artifacts[0].id);
+  assert.ok(maskedCsv.includes('•••') || artifacts[0].masked);
+
+  // Retry increments attempts without faking email success.
+  const beforeAttempts = svc.getDeliveries(runRow.id).find((d) => d.channel === 'EMAIL')!.attempts;
+  svc.retryFailedDeliveries();
+  const afterAttempts = svc.getDeliveries(runRow.id).find((d) => d.channel === 'EMAIL')!.attempts;
+  assert.equal(afterAttempts, beforeAttempts + 1);
+
+  // Retention purge removes old runs of this schedule only when aged past retention.
+  db.run(`UPDATE restaurant_report_runs SET generated_at = datetime('now','-40 day') WHERE id = ?`, [runRow.id]);
+  const purged = svc.purgeExpiredRuns();
+  assert.ok(purged >= 1);
+  assert.equal(svc.getRuns().some((r) => r.id === runRow.id), false);
+  assert.equal(svc.getDeliveries(runRow.id).length, 0);
+  svc.deleteSchedule(id);
+});

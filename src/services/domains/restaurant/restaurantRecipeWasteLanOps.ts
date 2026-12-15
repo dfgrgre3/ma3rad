@@ -14,6 +14,7 @@ export const RESTAURANT_RECIPE_LAN_OPS = [
   'resetBranchToStandard',
   'deleteRecipe',
   'restoreConsumptions',
+  'restoreRecipeVersion',
 ] as const satisfies readonly (keyof RestaurantRecipeService)[];
 export type RoutedRestaurantRecipeService = {
   [K in keyof RestaurantRecipeService]: K extends typeof RESTAURANT_RECIPE_LAN_OPS[number]

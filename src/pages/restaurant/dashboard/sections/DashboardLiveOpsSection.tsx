@@ -7,10 +7,10 @@ interface Props {
 }
 
 export const DashboardLiveOpsSection: React.FC<Props> = ({ ctx }) => {
-  const { liveOps, navigate, tables, upcomingReservations } = ctx;
+  const { executive, liveOps, navigate, tables, upcomingReservations } = ctx;
   return (
     <>{(
-      <LiveOpsSection live={liveOps} tables={tables} upcomingReservations={upcomingReservations} onGo={navigate} />
+      <LiveOpsSection live={liveOps} tables={tables} upcomingReservations={upcomingReservations} stations={executive?.stations ?? []} onGo={navigate} />
     )}</>
   );
 };

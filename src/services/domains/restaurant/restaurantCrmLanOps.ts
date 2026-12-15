@@ -17,6 +17,9 @@ export const RESTAURANT_CRM_LAN_OPS = [
   'setRewardActive',
   'saveTier',
   'setTierActive',
+  'mergeCustomers',
+  'setMarketingConsent',
+  'logCampaign',
 ] as const satisfies readonly (keyof RestaurantCrmService)[];
 export type RoutedRestaurantCrmService = {
   [K in keyof RestaurantCrmService]: K extends typeof RESTAURANT_CRM_LAN_OPS[number]
@@ -38,6 +41,7 @@ export const RESTAURANT_ENGAGEMENT_LAN_OPS = [
   'deleteCoupon',
   'redeemCoupon',
   'saveFeedback',
+  'escalateBreaching',
   'respondToFeedback',
   'updateComplaint',
   'grantCompensation',

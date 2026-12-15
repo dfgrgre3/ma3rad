@@ -9,7 +9,7 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 
 const inputCls = 'w-full rounded-lg border bg-surface px-3 py-2 text-sm';
 const fmt = (v: string | null) => (v ? new Date(v).toLocaleDateString('ar-EG') : '—');
-type Tab = 'equipment' | 'calibration' | 'contracts' | 'spares';
+type Tab = 'equipment' | 'calibration' | 'contracts' | 'spares' | 'pm' | 'readings' | 'workorders' | 'file';
 
 /** Specialised equipment panel appended to the existing restaurant maintenance page. */
 export const RestaurantEquipmentPanel: React.FC = () => {
@@ -26,6 +26,12 @@ export const RestaurantEquipmentPanel: React.FC = () => {
   const [spares, setSpares] = useState<ReturnType<RestaurantEquipmentService['getSpareParts']>>([]);
   const [lowStock, setLowStock] = useState<ReturnType<RestaurantEquipmentService['getSpareParts']>>([]);
   const [form, setForm] = useState<Record<string, string>>({});
+  const [pmPlans, setPmPlans] = useState<ReturnType<RestaurantEquipmentService['getPmPlans']>>([]);
+  const [workOrders, setWorkOrders] = useState<ReturnType<RestaurantEquipmentService['getWorkOrders']>>([]);
+  const [alerts, setAlerts] = useState<ReturnType<RestaurantEquipmentService['getEquipmentAlerts']>>([]);
+  const [fileEqId, setFileEqId] = useState('');
+  const [eqFile, setEqFile] = useState<ReturnType<RestaurantEquipmentService['getEquipmentFile']> | null>(null);
+  const [failureAnalysis, setFailureAnalysis] = useState<ReturnType<RestaurantEquipmentService['getFailureAnalysis']>>([]);
 
   const load = useCallback(() => {
     try {
@@ -35,6 +41,10 @@ export const RestaurantEquipmentPanel: React.FC = () => {
       setContracts(service.getContracts());
       setSpares(service.getSpareParts());
       setLowStock(service.getLowStockSpareParts());
+      setPmPlans(service.getPmPlans());
+      setWorkOrders(service.getWorkOrders());
+      setAlerts(service.getEquipmentAlerts());
+      setFailureAnalysis(service.getFailureAnalysis());
     } catch (e) { toast.error('تعذر تحميل بيانات المعدات', e instanceof Error ? e.message : undefined); }
   }, [service, toast]);
   React.useEffect(() => { load(); }, [load]);
@@ -49,10 +59,15 @@ export const RestaurantEquipmentPanel: React.FC = () => {
 
   const tabs: Array<{ key: Tab; label: string; badge?: number }> = [
     { key: 'equipment', label: 'سجل المعدات' },
+    { key: 'pm', label: 'الصيانة الوقائية', badge: service.getDuePmPlans().length },
+    { key: 'readings', label: 'القراءات' },
+    { key: 'workorders', label: 'أوامر الصيانة' },
+    { key: 'file', label: 'الملف الفني والمالي' },
     { key: 'calibration', label: 'المعايرة', badge: overdue.length },
     { key: 'contracts', label: 'عقود الصيانة' },
     { key: 'spares', label: 'قطع الغيار', badge: lowStock.length },
   ];
+  const eqName = (id: string) => equipment.find((e) => e.id === id)?.name ?? id;
 
   return (
     <Card className="space-y-4 p-4">
@@ -69,20 +84,26 @@ export const RestaurantEquipmentPanel: React.FC = () => {
           <FormField label="النوع"><input className={inputCls} placeholder="تبريد، فرن، شفاط، غاز..." value={f('equipmentType')} onChange={(e) => set('equipmentType', e.target.value)} /></FormField>
           <FormField label="الموقع"><input className={inputCls} value={f('location')} onChange={(e) => set('location', e.target.value)} /></FormField>
           <FormField label="رقم المسلسل"><input className={inputCls} value={f('serialNumber')} onChange={(e) => set('serialNumber', e.target.value)} /></FormField>
-          <FormField label="الموديل"><input className={inputCls} value={f('model')} onChange={(e) => set('model', e.target.value)} /></FormField>
+          <FormField label="الماركة"><input className={inputCls} value={f('brand')} onChange={(e) => set('brand', e.target.value)} /></FormField>
+          <FormField label="الموديل/الطراز"><input className={inputCls} value={f('model')} onChange={(e) => set('model', e.target.value)} /></FormField>
+          <FormField label="المورد"><input className={inputCls} value={f('supplierName')} onChange={(e) => set('supplierName', e.target.value)} /></FormField>
+          <FormField label="القسم"><select className={inputCls} value={f('department', 'المطبخ')} onChange={(e) => set('department', e.target.value)}>{['المطبخ', 'التبريد', 'الصالة', 'التكييف', 'أخرى'].map((d) => <option key={d}>{d}</option>)}</select></FormField>
           <FormField label="تاريخ الشراء"><input type="date" className={inputCls} value={f('purchasedAt')} onChange={(e) => set('purchasedAt', e.target.value)} /></FormField>
+          <FormField label="انتهاء الضمان"><input type="date" className={inputCls} value={f('warrantyEnd')} onChange={(e) => set('warrantyEnd', e.target.value)} /></FormField>
+          <FormField label="تكلفة الشراء"><input type="number" step="0.01" className={inputCls} value={f('purchaseCost')} onChange={(e) => set('purchaseCost', e.target.value)} /></FormField>
           <FormField label="الحالة"><select className={inputCls} value={f('equipmentStatus', 'ACTIVE')} onChange={(e) => set('equipmentStatus', e.target.value)}><option value="ACTIVE">نشطة</option><option value="INACTIVE">غير نشطة</option><option value="REPAIR">قيد الإصلاح</option><option value="DISPOSED">مهملة</option></select></FormField>
           <FormField label="ملاحظات"><input className={inputCls} value={f('equipmentNotes')} onChange={(e) => set('equipmentNotes', e.target.value)} /></FormField>
           <div className="md:col-span-4 flex gap-2">
-            <Button size="sm" variant="primary" onClick={() => save(() => service.saveEquipment({ id: f('equipmentId') || undefined, name: f('name'), equipmentType: f('equipmentType'), location: f('location'), serialNumber: f('serialNumber'), model: f('model'), status: f('equipmentStatus', 'ACTIVE') as 'ACTIVE' | 'INACTIVE' | 'REPAIR' | 'DISPOSED', purchasedAt: f('purchasedAt'), notes: f('equipmentNotes') }))}>{f('equipmentId') ? 'حفظ تعديلات المعدة' : 'إضافة معدة'}</Button>
+            <Button size="sm" variant="primary" onClick={() => save(() => service.saveEquipment({ id: f('equipmentId') || undefined, name: f('name'), equipmentType: f('equipmentType'), location: f('location'), serialNumber: f('serialNumber'), model: f('model'), brand: f('brand'), supplierName: f('supplierName'), warrantyEnd: f('warrantyEnd'), department: f('department'), purchaseCost: f('purchaseCost') ? Number(f('purchaseCost')) : undefined, status: f('equipmentStatus', 'ACTIVE') as 'ACTIVE' | 'INACTIVE' | 'REPAIR' | 'DISPOSED', purchasedAt: f('purchasedAt'), notes: f('equipmentNotes') }))}>{f('equipmentId') ? 'حفظ تعديلات المعدة' : 'إضافة معدة'}</Button>
             {f('equipmentId') && <Button size="sm" variant="secondary" onClick={() => setForm({})}>إلغاء التعديل</Button>}
           </div>
         </div>}
+        {alerts.length > 0 && <p className="text-sm font-bold text-warning">{alerts.length} تنبيه: {alerts.map((a) => `${a.detail}${a.dueDate ? ` (${fmt(a.dueDate)})` : ''}`).join(' — ')}</p>}
         <SimpleTable
-          headers={['المعدة', 'النوع', 'الموقع', 'المسلسل', 'الحالة', 'الشراء', 'إجراء']}
+          headers={['المعدة', 'النوع', 'الماركة/الطراز', 'الفرع/القسم', 'الموقع', 'المسلسل', 'المورد', 'الضمان', 'الحالة', 'إجراء']}
           rows={equipment.map((e) => [
-            e.name, e.equipmentType, e.location ?? '—', e.serialNumber ?? '—', e.status, fmt(e.purchasedAt),
-            canConfig ? <Button key={e.id} size="sm" variant="secondary" onClick={() => setForm({ equipmentId: e.id, name: e.name, equipmentType: e.equipmentType, location: e.location ?? '', serialNumber: e.serialNumber ?? '', model: e.model ?? '', purchasedAt: e.purchasedAt ?? '', equipmentStatus: e.status, equipmentNotes: e.notes ?? '' })}>تعديل</Button> : '—',
+            e.name, e.equipmentType, `${e.brand ?? '—'} / ${e.model ?? '—'}`, `${e.branchId} / ${e.department ?? '—'}`, e.location ?? '—', e.serialNumber ?? '—', e.supplierName ?? '—', fmt(e.warrantyEnd), e.status,
+            canConfig ? <Button key={e.id} size="sm" variant="secondary" onClick={() => setForm({ equipmentId: e.id, name: e.name, equipmentType: e.equipmentType, location: e.location ?? '', serialNumber: e.serialNumber ?? '', model: e.model ?? '', brand: e.brand ?? '', supplierName: e.supplierName ?? '', warrantyEnd: e.warrantyEnd ?? '', department: e.department ?? '', purchaseCost: e.purchaseCost != null ? String(e.purchaseCost) : '', purchasedAt: e.purchasedAt ?? '', equipmentStatus: e.status, equipmentNotes: e.notes ?? '' })}>تعديل</Button> : '—',
           ])}
         />
       </>}
@@ -126,6 +147,77 @@ export const RestaurantEquipmentPanel: React.FC = () => {
         </div>}
         {lowStock.length > 0 && <p className="text-sm font-bold text-warning">{lowStock.length} قطع غيار تحتاج توريدًا.</p>}
         <SimpleTable headers={['القطعة', 'SKU', 'الكمية', 'الحد الأدنى', 'الوحدة', 'الموقع']} rows={spares.map((s) => [s.name, s.sku ?? '—', String(s.quantity), String(s.minQuantity), s.unit, s.location ?? '—'])} />
+      </>}
+
+      {tab === 'pm' && <>
+        {canConfig && <div className="grid gap-2 rounded-lg border p-3 md:grid-cols-5">
+          <FormField label="المعدة"><select className={inputCls} value={f('pmEquipmentId')} onChange={(e) => set('pmEquipmentId', e.target.value)}>{equipmentOptions}</select></FormField>
+          <FormField label="المهمة"><input className={inputCls} value={f('pmTitle')} onChange={(e) => set('pmTitle', e.target.value)} /></FormField>
+          <FormField label="الإيقاع"><select className={inputCls} value={f('pmCadence', 'MONTHLY')} onChange={(e) => set('pmCadence', e.target.value)}><option value="DAILY">يومي</option><option value="WEEKLY">أسبوعي</option><option value="MONTHLY">شهري</option><option value="CUSTOM">مخصص</option></select></FormField>
+          <FormField label="كل (أيام)"><input type="number" min={1} className={inputCls} value={f('pmInterval')} onChange={(e) => set('pmInterval', e.target.value)} /></FormField>
+          <FormField label="الاستحقاق التالي"><input type="date" className={inputCls} value={f('pmNextDue')} onChange={(e) => set('pmNextDue', e.target.value)} /></FormField>
+          <FormField label="المسؤول"><input className={inputCls} value={f('pmResponsible')} onChange={(e) => set('pmResponsible', e.target.value)} /></FormField>
+          <div className="md:col-span-5"><Button size="sm" variant="primary" disabled={!f('pmEquipmentId')} onClick={() => save(() => service.savePmPlan({ equipmentId: f('pmEquipmentId'), title: f('pmTitle'), cadence: f('pmCadence', 'MONTHLY') as any, intervalDays: f('pmInterval') ? Number(f('pmInterval')) : undefined, nextDueDate: f('pmNextDue') || undefined, responsible: f('pmResponsible') || undefined }))}>إضافة خطة وقائية</Button></div>
+        </div>}
+        <SimpleTable headers={['المعدة', 'المهمة', 'الإيقاع', 'كل (يوم)', 'التالي', 'المسؤول', 'إجراء']} rows={pmPlans.map((p) => [eqName(p.equipmentId), p.title, p.cadence, String(p.intervalDays), fmt(p.nextDueDate), p.responsible ?? '—',
+          canLog ? <Button key={p.id} size="sm" variant="secondary" onClick={() => save(() => service.completePmPlan(p.id, { responsible: f('pmResponsible') || undefined }))}>تنفيذ الآن</Button> : '—'])} />
+      </>}
+
+      {tab === 'readings' && <>
+        {canLog && <div className="grid gap-2 rounded-lg border p-3 md:grid-cols-5">
+          <FormField label="المعدة"><select className={inputCls} value={f('rdEquipmentId')} onChange={(e) => set('rdEquipmentId', e.target.value)}>{equipmentOptions}</select></FormField>
+          <FormField label="الحرارة (°م)"><input type="number" step="0.1" className={inputCls} value={f('rdTemp')} onChange={(e) => set('rdTemp', e.target.value)} /></FormField>
+          <FormField label="الضغط"><input type="number" step="0.01" className={inputCls} value={f('rdPressure')} onChange={(e) => set('rdPressure', e.target.value)} /></FormField>
+          <FormField label="ساعات التشغيل"><input type="number" step="0.1" className={inputCls} value={f('rdHours')} onChange={(e) => set('rdHours', e.target.value)} /></FormField>
+          <FormField label="ملاحظة"><input className={inputCls} value={f('rdNote')} onChange={(e) => set('rdNote', e.target.value)} /></FormField>
+          <div className="md:col-span-5"><Button size="sm" variant="primary" disabled={!f('rdEquipmentId')} onClick={() => save(() => service.addReading({ equipmentId: f('rdEquipmentId'), temperatureC: f('rdTemp') ? Number(f('rdTemp')) : undefined, pressure: f('rdPressure') ? Number(f('rdPressure')) : undefined, operatingHours: f('rdHours') ? Number(f('rdHours')) : undefined, note: f('rdNote') }))}>تسجيل قراءة</Button></div>
+        </div>}
+        <SimpleTable headers={['المعدة', 'الحرارة', 'الضغط', 'ساعات التشغيل', 'ملاحظة', 'التاريخ']} rows={equipment.flatMap((e) => service.getReadings(e.id)).slice(0, 100).map((r) => [eqName(r.equipmentId), r.temperatureC ?? '—', r.pressure ?? '—', r.operatingHours ?? '—', r.note ?? '—', fmt(r.recordedAt)])} />
+      </>}
+
+      {tab === 'workorders' && <>
+        {canLog && <div className="grid gap-2 rounded-lg border p-3 md:grid-cols-5">
+          <FormField label="المعدة"><select className={inputCls} value={f('woEquipmentId')} onChange={(e) => set('woEquipmentId', e.target.value)}>{equipmentOptions}</select></FormField>
+          <FormField label="النوع"><select className={inputCls} value={f('woType', 'CORRECTIVE')} onChange={(e) => set('woType', e.target.value)}><option value="EMERGENCY">طارئ</option><option value="CORRECTIVE">تصحيحي</option><option value="PREVENTIVE">وقائي</option></select></FormField>
+          <FormField label="العنوان"><input className={inputCls} value={f('woTitle')} onChange={(e) => set('woTitle', e.target.value)} /></FormField>
+          <FormField label="الأولوية"><select className={inputCls} value={f('woPriority', 'MEDIUM')} onChange={(e) => set('woPriority', e.target.value)}>{['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((p) => <option key={p}>{p}</option>)}</select></FormField>
+          <FormField label="الفني"><input className={inputCls} value={f('woTechnician')} onChange={(e) => set('woTechnician', e.target.value)} /></FormField>
+          <FormField label="المقاول"><input className={inputCls} value={f('woContractor')} onChange={(e) => set('woContractor', e.target.value)} /></FormField>
+          <FormField label="المسؤول"><input className={inputCls} value={f('woResponsible')} onChange={(e) => set('woResponsible', e.target.value)} /></FormField>
+          <FormField label="مهلة الحل SLA (ساعات)"><input type="number" min={0} className={inputCls} value={f('woResolveSla')} onChange={(e) => set('woResolveSla', e.target.value)} /></FormField>
+          <FormField label="الوصف"><input className={inputCls} value={f('woDesc')} onChange={(e) => set('woDesc', e.target.value)} /></FormField>
+          <div className="md:col-span-5"><Button size="sm" variant="primary" disabled={!f('woEquipmentId')} onClick={() => save(() => service.createWorkOrder({ equipmentId: f('woEquipmentId'), type: f('woType', 'CORRECTIVE') as any, title: f('woTitle'), description: f('woDesc'), priority: f('woPriority', 'MEDIUM'), technician: f('woTechnician'), contractor: f('woContractor'), responsible: f('woResponsible'), resolveSlaHours: f('woResolveSla') ? Number(f('woResolveSla')) : undefined }))}>فتح أمر صيانة</Button></div>
+        </div>}
+        <SimpleTable headers={['المعدة', 'العنوان', 'النوع', 'الأولوية', 'الحالة', 'الفني/المقاول', 'التكلفة', 'تعطل (د)', 'تأخير إنتاج (د)', 'SLA', 'إجراء']} rows={workOrders.map((w) => [eqName(w.equipmentId), w.title, w.type, w.priority, w.status, `${w.technician ?? '—'} / ${w.contractor ?? '—'}`, String(w.totalCost), w.downtimeMinutes ?? '—', String(w.productionDelayMinutes), w.slaBreached ? 'مخترق' : 'ضمن المهلة',
+          w.status === 'OPEN' ? <span key={w.id} className="flex gap-1"><Button size="sm" variant="secondary" onClick={() => save(() => service.startWorkOrder(w.id))}>بدء</Button><Button size="sm" variant="secondary" onClick={() => save(() => service.closeWorkOrder(w.id, { laborCost: f('woLabor') ? Number(f('woLabor')) : 0, rootCause: f('woRootCause') || undefined, productionDelayMinutes: f('woDelay') ? Number(f('woDelay')) : 0 }))}>إغلاق بتكلفة/سبب</Button></span>
+          : w.status === 'IN_PROGRESS' ? <Button key={w.id} size="sm" variant="secondary" onClick={() => save(() => service.closeWorkOrder(w.id, { laborCost: f('woLabor') ? Number(f('woLabor')) : 0, rootCause: f('woRootCause') || undefined, productionDelayMinutes: f('woDelay') ? Number(f('woDelay')) : 0 }))}>إغلاق</Button> : '—'])} />
+        {canLog && <div className="grid gap-2 rounded-lg border p-3 md:grid-cols-5">
+          <FormField label="تكلفة العمالة عند الإغلاق"><input type="number" step="0.01" className={inputCls} value={f('woLabor')} onChange={(e) => set('woLabor', e.target.value)} /></FormField>
+          <FormField label="سبب العطل"><input className={inputCls} value={f('woRootCause')} onChange={(e) => set('woRootCause', e.target.value)} /></FormField>
+          <FormField label="تأخير الإنتاج (دقائق)"><input type="number" step="0.1" className={inputCls} value={f('woDelay')} onChange={(e) => set('woDelay', e.target.value)} /></FormField>
+          <FormField label="قطعة غيار (لأمر مفتوح بالأعلى)"><input className={inputCls} value={f('woPartName')} onChange={(e) => set('woPartName', e.target.value)} /></FormField>
+          <FormField label="كمية×تكلفة القطعة"><span className="flex gap-1"><input type="number" className={inputCls} value={f('woPartQty')} onChange={(e) => set('woPartQty', e.target.value)} /><input type="number" step="0.01" className={inputCls} value={f('woPartCost')} onChange={(e) => set('woPartCost', e.target.value)} /></span></FormField>
+        </div>}
+      </>}
+
+      {tab === 'file' && <>
+        <div className="grid gap-2 md:grid-cols-3">
+          <FormField label="المعدة"><select className={inputCls} value={fileEqId} onChange={(e) => { setFileEqId(e.target.value); setEqFile(e.target.value ? service.getEquipmentFile(e.target.value) : null); }}>{equipmentOptions}</select></FormField>
+          <FormField label="صور/مرفقات (عنوان)"><input className={inputCls} value={f('attTitle')} onChange={(e) => set('attTitle', e.target.value)} /></FormField>
+          <FormField label="مرجع/رابط"><span className="flex gap-1"><input className={inputCls} value={f('attRef')} onChange={(e) => set('attRef', e.target.value)} /><select className={inputCls} value={f('attKind', 'FAULT_PHOTO')} onChange={(e) => set('attKind', e.target.value)}><option value="FAULT_PHOTO">صورة عطل</option><option value="REPAIR_PHOTO">صورة إصلاح</option><option value="DOCUMENT">مستند</option></select></span></FormField>
+        </div>
+        <Button size="sm" variant="secondary" disabled={!fileEqId} onClick={() => save(() => { service.addAttachment({ equipmentId: fileEqId, kind: f('attKind', 'FAULT_PHOTO') as any, title: f('attTitle'), reference: f('attRef') }); setEqFile(service.getEquipmentFile(fileEqId)); })}>توثيق مرفق</Button>
+        {eqFile && <div className="space-y-2 text-sm">
+          <p>إجمالي التكاليف: <b>{eqFile.totals.totalCost}</b> (قطع {eqFile.totals.partsCost} + عمالة {eqFile.totals.laborCost}) — تعطل: <b>{eqFile.totals.downtimeMinutes} دقيقة</b> — تأخير إنتاج مرتبط: <b>{eqFile.totals.productionDelayMinutes} دقيقة</b> — أوامر: {eqFile.totals.workOrders} (طارئة {eqFile.totals.emergencyWorkOrders}) — اختراقات SLA مفتوحة: {eqFile.totals.openSlaBreaches}</p>
+          <p>تحليل الأعطال المتكررة: {eqFile.failureAnalysis.map((fa) => `${fa.rootCause}: ×${fa.count} (متوسط تعطل ${fa.avgDowntimeMinutes ?? '—'}د)`).join(' — ') || 'لا أعطال مغلقة بعد'}</p>
+          <SimpleTable headers={['القراءة', 'الحرارة', 'الضغط', 'الساعات', 'التاريخ']} rows={eqFile.readings.slice(0, 20).map((r) => [r.note ?? '—', r.temperatureC ?? '—', r.pressure ?? '—', r.operatingHours ?? '—', fmt(r.recordedAt)])} />
+          <SimpleTable headers={['أمر الصيانة', 'الحالة', 'التكلفة', 'قطع', 'تعطل', 'سبب العطل']} rows={eqFile.workOrders.map((w) => [w.title, w.status, String(w.totalCost), w.parts.map((p) => `${p.name}×${p.quantity}`).join('، ') || '—', w.downtimeMinutes ?? '—', w.rootCause ?? '—'])} />
+          <SimpleTable headers={['المرفق', 'النوع', 'المرجع']} rows={eqFile.attachments.map((a) => [a.title, a.kind, a.reference])} />
+        </div>}
+        <div>
+          <b className="text-sm">الأعطال المتكررة على كل المعدات</b>
+          <SimpleTable headers={['المعدة', 'أعطال', 'طارئة', 'متوسط التعطل', 'التكلفة', 'الأسباب']} rows={failureAnalysis.map((fa) => [fa.equipmentName, String(fa.failures), String(fa.emergency), fa.avgDowntimeMinutes ?? '—', String(fa.totalCost), fa.byRootCause.map((c) => `${c.rootCause}×${c.count}`).join('، ')])} />
+        </div>
       </>}
     </Card>
   );

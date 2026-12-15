@@ -34,6 +34,16 @@ export const ProductBuilderModifiersTab: React.FC<TabProps> = ({ ctx }) => {
                   <FormField label="اختيارات مجانية"><input type="number" min={0} className="w-full rounded border px-2 py-1.5" value={group.freeSelectCount} onChange={(event) => patchGroup(groupIndex, { freeSelectCount: Number(event.target.value) })} /></FormField>
                 </div>
                 <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={group.isActive} onChange={(event) => patchGroup(groupIndex, { isActive: event.target.checked })} /> المجموعة مفعّلة في POS</label>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-bold">قنوات الخدمة (فارغ = كل القنوات):</span>
+                  {(['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER', 'QR'] as const).map((mode) => (
+                    <label key={mode} className="flex items-center gap-1">
+                      <input type="checkbox" checked={group.serviceModes.includes(mode)}
+                        onChange={(event) => patchGroup(groupIndex, { serviceModes: event.target.checked ? [...group.serviceModes, mode] : group.serviceModes.filter((m) => m !== mode) })} />
+                      {mode === 'DINE_IN' ? 'صالة' : mode === 'TAKEAWAY' ? 'سفري' : mode === 'DELIVERY' ? 'توصيل' : mode === 'COUNTER' ? 'كاونتر' : 'QR'}
+                    </label>
+                  ))}
+                </div>
                 {group.modifiers.map((modifier, modifierIndex) => (
                   <div key={modifier.id ?? `${groupIndex}-${modifierIndex}`} className="space-y-2 rounded-lg bg-surface-muted p-3">
                     <div className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_140px_40px]">
@@ -43,6 +53,19 @@ export const ProductBuilderModifiersTab: React.FC<TabProps> = ({ ctx }) => {
                     </div>
                     <div className="space-y-2 border-t pt-2">
                       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!!modifier.isDefault} onChange={(event) => patchModifier(groupIndex, modifierIndex, { isDefault: event.target.checked })} /> إضافة افتراضية (تُحدَّد تلقائياً في POS)</label>
+                      <div className="grid gap-2 md:grid-cols-2">
+                        <FormField label="أقصى مرات الاختيار في الطلب الواحد (فارغ = بلا حد)">
+                          <input type="number" min={1} className="w-full rounded border px-2 py-1.5" value={modifier.maxQuantity ?? ''}
+                            onChange={(event) => patchModifier(groupIndex, modifierIndex, { maxQuantity: event.target.value === '' ? null : Number(event.target.value) })} />
+                        </FormField>
+                        <FormField label="مجموعة فرعية عند الاختيار (تركيبة متداخلة)">
+                          <select className="w-full rounded border px-2 py-1.5" value={modifier.childGroupId ?? ''}
+                            onChange={(event) => patchModifier(groupIndex, modifierIndex, { childGroupId: event.target.value || null })}>
+                            <option value="">بدون مجموعة فرعية</option>
+                            {ctx.props.groups.filter((g) => g.id !== group.id).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                          </select>
+                        </FormField>
+                      </div>
                       <div className="flex items-center justify-between text-xs font-semibold">
                         <span>قواعد الاختيار (تعارض / يتطلب / حجم معيّن)</span>
                         <button type="button" className="text-primary" onClick={() => patchModifier(groupIndex, modifierIndex, { rules: [...(modifier.rules ?? []), { type: 'CONFLICT', targetName: '' }] })}>+ قاعدة</button>

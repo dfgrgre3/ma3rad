@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Armchair, UtensilsCrossed, Sparkles, Printer, CalendarCheck, ArrowLeftRight, Clock3, LayoutGrid, Move, Trash2, Save } from 'lucide-react';
+import { Armchair, UtensilsCrossed, Sparkles, Printer, CalendarCheck, ArrowLeftRight, Clock3, LayoutGrid, Move, Trash2, Save, BellRing, Play, Check } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -17,6 +17,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { fetchRestaurantRead, routeRestaurant } from '../../../services/domains/restaurant/restaurantLanOps';
+import { AuthService } from '../../../services/domains/auth/AuthService';
 import { getLanClientSnapshot, subscribeLanClient } from '../../../services/domains/lan/LanClientService';
 import {
   FLOOR_DECOR_DEFAULTS, FLOOR_DECOR_LABEL, loadFloorLayout, saveFloorLayout, loadTableRules, mergeViolation,
@@ -28,6 +29,38 @@ type Filter = 'ALL' | 'FREE' | 'OCCUPIED' | 'CLEANING' | 'BILL' | 'CLOSED' | 'MA
 const STATUS_LABEL: Record<Filter, string> = {
   ALL: 'الكل', FREE: 'فارغة', OCCUPIED: 'مشغولة', CLEANING: 'للتنظيف', BILL: 'طلبت الحساب', CLOSED: 'مغلقة', MANAGER: 'تحتاج مدير',
 };
+
+const FLOOR_SERVICE_TARGET_KEY = 'restaurant.floor.serviceTargetMinutes.v1';
+const DEFAULT_SERVICE_TARGET_MINUTES = 90;
+
+/** Service stages a table moves through, in order. */
+const SERVICE_STAGES = ['استقبال', 'طلب', 'تحضير', 'تقديم', 'طلب حساب', 'دفع', 'تنظيف'] as const;
+type ServiceStageKey = 'RECEPTION' | 'ORDER' | 'PREPARING' | 'SERVING' | 'BILL' | 'PAYMENT' | 'CLEANING';
+const STAGE_INDEX: Record<ServiceStageKey, number> = { RECEPTION: 0, ORDER: 1, PREPARING: 2, SERVING: 3, BILL: 4, PAYMENT: 5, CLEANING: 6 };
+
+/** Derive the current service stage from table flags + the open order's kitchen items. */
+function stageOf(t: RestaurantTable, order: RestaurantOrder | undefined): { key: ServiceStageKey; label: string } {
+  if (t.needsCleaning && !order) {
+    return { key: 'CLEANING', label: t.cleaningStartedAt ? 'جارٍ التنظيف' : 'بانتظار التنظيف' };
+  }
+  if (!order) return { key: 'RECEPTION', label: 'جاهزة للاستقبال' };
+  if (order.billRequested || t.billRequested) return { key: 'BILL', label: 'طلبت الحساب' };
+  const live = (order.items ?? []).filter((i) => i.kitchenStatus !== 'VOID');
+  const has = (s: string) => live.some((i) => i.kitchenStatus === s);
+  if (has('PREPARING') || (has('NEW') && (has('READY') || has('SERVED')))) return { key: 'PREPARING', label: 'قيد التحضير' };
+  if (has('READY') || has('SERVED')) return { key: 'SERVING', label: 'تقديم' };
+  return { key: 'ORDER', label: 'طلب مسجل' };
+}
+
+function minutesSince(iso: string, nowMs: number): number {
+  const ts = Date.parse(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`);
+  return Number.isFinite(ts) ? Math.max(0, Math.floor((nowMs - ts) / 60000)) : 0;
+}
+
+function clockTime(iso: string): string {
+  const ts = Date.parse(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`);
+  return Number.isFinite(ts) ? new Date(ts).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '—';
+}
 
 /** Elapsed time since `iso` in Arabic, e.g. "1 س 05 د". SQLite timestamps are UTC. */
 function elapsed(iso: string, now: number): string {
@@ -52,6 +85,13 @@ export const RestaurantFloorPage: React.FC = () => {
   const [now, setNow] = useState(() => Date.now());
   const [transferFrom, setTransferFrom] = useState<RestaurantTable | null>(null);
   const [transferTo, setTransferTo] = useState('');
+  const [floorStats, setFloorStats] = useState<ReturnType<RestaurantService['getFloorTodayStats']> | null>(null);
+  const [serviceTargetMin, setServiceTargetMin] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem(FLOOR_SERVICE_TARGET_KEY));
+      return Number.isFinite(v) && v >= 15 && v <= 480 ? v : DEFAULT_SERVICE_TARGET_MINUTES;
+    } catch { return DEFAULT_SERVICE_TARGET_MINUTES; }
+  });
 
   const can = usePermission();
   const canManageLayout = can('restaurant.manage');
@@ -192,6 +232,7 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
         sections: RestaurantSection[];
         orders: RestaurantOrder[];
         reservations: RestaurantReservation[];
+        stats?: ReturnType<RestaurantService['getFloorTodayStats']>;
       }>('restaurantRead.getFloorState', { date: localDateString() });
       if (remote) {
         setTables(remote.tables);
@@ -206,6 +247,8 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
           service.getReservations(localDateString()).filter((r) => r.tableId && (r.status === 'PENDING' || r.status === 'CONFIRMED')),
         );
       }
+      if (remote?.stats) setFloorStats(remote.stats);
+      else { try { setFloorStats(service.getFloorTodayStats(localDateString())); } catch { setFloorStats(null); } }
       setNow(Date.now());
     } catch (e: any) {
       toast.error('تعذر تحميل خريطة الصالة', e?.message);
@@ -272,6 +315,49 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
     openTotal: orders.filter((o) => o.tableId).reduce((s, o) => s + o.total, 0),
   }), [tables, orders]);
   const occupancyPct = counts.total ? Math.round((counts.occupied / counts.total) * 100) : 0;
+  const seatsOccupiedPct = useMemo(() => {
+    const totalSeats = tables.reduce((s, t) => s + (t.capacity || 0), 0);
+    const occupiedSeats = tables.filter((t) => t.occupied).reduce((s, t) => s + (t.capacity || 0), 0);
+    return { totalSeats, occupiedSeats, pct: totalSeats ? Math.round((occupiedSeats / totalSeats) * 100) : 0 };
+  }, [tables]);
+
+  /** Tables sitting longer than their service target (per-table rule overrides the global target), worst first. */
+  const overTarget = useMemo(() => tables.flatMap((t) => {
+    const o = orderByTable.get(t.id);
+    if (!o) return [];
+    const target = tableRules[t.id]?.maxStayMinutes ?? serviceTargetMin;
+    const mins = minutesSince(o.createdAt, now);
+    return mins > target ? [{ t, order: o, mins, over: mins - target, stage: stageOf(t, o) }] : [];
+  }).sort((a, b) => b.over - a.over), [tables, orderByTable, now, serviceTargetMin, tableRules]);
+
+  const assistanceTables = useMemo(
+    () => tables.filter((t) => t.assistanceRequestedAt),
+    [tables],
+  );
+
+  /** Per-section congestion: occupied tables and occupied seats. */
+  const sectionLoad = useMemo(() => {
+    const map = new Map<string, { name: string; total: number; occupied: number; seats: number; seatsBusy: number }>();
+    for (const t of tables) {
+      const name = t.sectionName ?? 'بدون قسم';
+      const e = map.get(name) ?? { name, total: 0, occupied: 0, seats: 0, seatsBusy: 0 };
+      e.total += 1; e.seats += t.capacity || 0;
+      if (t.occupied) { e.occupied += 1; e.seatsBusy += t.capacity || 0; }
+      map.set(name, e);
+    }
+    return [...map.values()];
+  }, [tables]);
+
+  /** Waiter load: occupied tables per responsible waiter. */
+  const waiterLoad = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of tables) {
+      if (!t.occupied) continue;
+      const name = t.waiterName ?? orderByTable.get(t.id)?.waiterName ?? 'بدون نادل';
+      map.set(name, (map.get(name) ?? 0) + 1);
+    }
+    return [...map.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+  }, [tables, orderByTable]);
 
   const tableColor = (t: RestaurantTable) => {
     if (t.tableState === 'CLOSED') return 'bg-surface-muted border-line text-muted opacity-70';
@@ -285,19 +371,44 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
   const openPos = (t: RestaurantTable) => navigate(`/restaurant/pos?mode=DINE_IN&table=${t.id}`);
 
   const markClean = async (t: RestaurantTable) => {
-    try { await routeRestaurant(service, 'setTableCleaning', t.id, false); toast.success(`تم تعليم الطاولة ${t.tableNumber} نظيفة`); load(); }
+    try { await routeRestaurant(service, 'finishTableCleaning', t.id); toast.success(`تم إنهاء تنظيف الطاولة ${t.tableNumber}`); load(); }
     catch (e: any) { toast.error('تعذر التحديث', e?.message); }
+  };
+
+  const startCleaning = async (t: RestaurantTable, assignee?: string) => {
+    try {
+      await routeRestaurant(service, 'startTableCleaning', t.id, assignee?.trim() || undefined);
+      toast.success(`بدأت عملية تنظيف الطاولة ${t.tableNumber}`); load();
+    } catch (e: any) { toast.error('تعذر بدء التنظيف', e?.message); }
+  };
+
+  const requestAssistance = async (t: RestaurantTable) => {
+    try { await routeRestaurant(service, 'requestTableAssistance', t.id); toast.success('تم تسجيل طلب المساعدة'); load(); }
+    catch (e: any) { toast.error('تعذر تسجيل طلب المساعدة', e?.message); }
+  };
+
+  const clearAssistance = async (t: RestaurantTable) => {
+    try { await routeRestaurant(service, 'clearTableAssistance', t.id); toast.success('تم تأكيد طلب المساعدة'); load(); }
+    catch (e: any) { toast.error('تعذر تحديث طلب المساعدة', e?.message); }
+  };
+
+  const changeServiceTarget = (value: string) => {
+    const v = Math.min(480, Math.max(15, Math.round(Number(value) || DEFAULT_SERVICE_TARGET_MINUTES)));
+    setServiceTargetMin(v);
+    try { localStorage.setItem(FLOOR_SERVICE_TARGET_KEY, String(v)); } catch { /* device-local preference */ }
   };
 
   const [detail, setDetail] = useState<RestaurantTable | null>(null);
   const [mergeFrom, setMergeFrom] = useState<RestaurantTable | null>(null);
   const [mergeWith, setMergeWith] = useState('');
   const [waiterDraft, setWaiterDraft] = useState('');
+  const [cleaningAssignee, setCleaningAssignee] = useState('');
 
   const detailOrder = detail ? orderByTable.get(detail.id) : undefined;
 
   useEffect(() => {
     setWaiterDraft(detail?.waiterName ?? detailOrder?.waiterName ?? '');
+    setCleaningAssignee(detail?.cleaningAssignee ?? AuthService.getCurrentUser()?.fullName ?? '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.id]);
 
@@ -312,7 +423,9 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
 
   const saveWaiter = async (t: RestaurantTable) => {
     try {
-      await routeRestaurant(service, 'setTableWaiter', t.id, waiterDraft.trim() || null);
+      const openOrder = orderByTable.get(t.id);
+      if (openOrder) await routeRestaurant(service, 'assignOrderWaiter', openOrder.id, waiterDraft.trim() || null);
+      else await routeRestaurant(service, 'setTableWaiter', t.id, waiterDraft.trim() || null);
       toast.success('تم تحديث النادل المسؤول');
       load();
     } catch (e: any) { toast.error('تعذر تحديث النادل', e?.message); }
@@ -368,6 +481,22 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
 
   const freeTargets =tables.filter((t) => !t.occupied && !t.needsCleaning && t.id !== transferFrom?.id && t.branchId === transferFrom?.branchId);
 
+  const detailStage = detail ? stageOf(detail, detailOrder) : null;
+  const detailReservation = detail ? nextReservationByTable.get(detail.id) : undefined;
+  const seatGroups = (() => {
+    if (!detailOrder) return [];
+    const map = new Map<string, { label: string; items: number; total: number }>();
+    for (const i of detailOrder.items ?? []) {
+      if (i.kitchenStatus === 'VOID') continue;
+      const label = i.seatNo != null ? `مقعد ${i.seatNo}` : 'بدون مقعد';
+      const e = map.get(label) ?? { label, items: 0, total: 0 };
+      e.items += 1; e.total += Number(i.lineTotal) || 0;
+      map.set(label, e);
+    }
+    return [...map.values()];
+  })();
+  const hasSeatOrdering = (detailOrder?.items ?? []).some((i) => i.seatNo != null);
+
   const doTransfer = async () => {
     if (!transferFrom || !transferTo) return;
     const order = orderByTable.get(transferFrom.id);
@@ -394,13 +523,17 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
               title="حالة الصالة" fileName="restaurant-floor"
               kpis={[{ label: 'الإشغال', value: `${occupancyPct}%` }, { label: 'مشغولة', value: counts.occupied }, { label: 'فارغة', value: counts.free }]}
               columns={[{ key: 'table', label: 'الطاولة' }, { key: 'section', label: 'القسم' }, { key: 'status', label: 'الحالة' },
-                { key: 'waiter', label: 'النادل' }, { key: 'since', label: 'مدة الإشغال' }, { key: 'total', label: 'الحساب الحالي', type: 'number' }]}
+                { key: 'stage', label: 'مرحلة الخدمة' }, { key: 'waiter', label: 'النادل' }, { key: 'guests', label: 'الضيوف' },
+                { key: 'since', label: 'مدة الإشغال' }, { key: 'total', label: 'الحساب الحالي', type: 'number' }, { key: 'assistance', label: 'طلب مساعدة' }]}
               rows={visible.map((t) => {
                 const o = orderByTable.get(t.id);
                 return {
                   table: t.label ?? `طاولة ${t.tableNumber}`, section: t.sectionName ?? 'بدون قسم',
                   status: t.tableState === 'CLOSED' ? STATUS_LABEL.CLOSED : t.tableState === 'MANAGER' ? STATUS_LABEL.MANAGER : t.billRequested ? STATUS_LABEL.BILL : t.needsCleaning ? STATUS_LABEL.CLEANING : t.occupied ? STATUS_LABEL.OCCUPIED : STATUS_LABEL.FREE,
-                  waiter: t.waiterName ?? o?.waiterName ?? '', since: o ? elapsed(o.createdAt, now) : '', total: o ? o.total : 0,
+                  stage: stageOf(t, o).label,
+                  waiter: t.waiterName ?? o?.waiterName ?? '', guests: o?.guestCount ?? '',
+                  since: o ? elapsed(o.createdAt, now) : '', total: o ? o.total : 0,
+                  assistance: t.assistanceRequestedAt ? elapsed(t.assistanceRequestedAt, now) : '',
                 };
               })}
             />
@@ -411,13 +544,59 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Card><div className="text-[11px] text-muted">نسبة الإشغال</div><div className="text-xl font-extrabold">{occupancyPct}%</div></Card>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+        <Card><div className="text-[11px] text-muted">نسبة الإشغال (طاولات)</div><div className="text-xl font-extrabold">{occupancyPct}%</div><div className="text-[10px] text-muted">مقاعد: {seatsOccupiedPct.occupiedSeats} / {seatsOccupiedPct.totalSeats} ({seatsOccupiedPct.pct}%)</div></Card>
         <Card><div className="text-[11px] text-muted">مشغولة / الكل</div><div className="text-xl font-extrabold text-danger">{counts.occupied} / {counts.total}</div></Card>
         <Card><div className="text-[11px] text-muted">فارغة</div><div className="text-xl font-extrabold text-success">{counts.free}</div></Card>
         <Card><div className="text-[11px] text-muted">طلبت الحساب / للتنظيف</div><div className="text-xl font-extrabold text-warning">{counts.bill} / {counts.cleaning}</div></Card>
         <Card><div className="text-[11px] text-muted">حسابات مفتوحة</div><div className="text-xl font-extrabold">{formatMoney(counts.openTotal)}</div></Card>
+        <Card><div className="text-[11px] text-muted">متوسط دوران الطاولة اليوم</div><div className="text-xl font-extrabold">{floorStats?.avgDwellMinutes == null ? '—' : `${floorStats.avgDwellMinutes} د`}</div><div className="text-[10px] text-muted">{floorStats ? `${floorStats.completedToday} طلب مفوتر اليوم` : ''}</div></Card>
+        <Card><div className="text-[11px] text-muted">متوسط انتظار أول صنف</div><div className="text-xl font-extrabold">{floorStats?.avgFirstReadyMinutes == null ? '—' : `${floorStats.avgFirstReadyMinutes} د`}</div><div className="text-[10px] text-muted">{floorStats ? `من ${floorStats.ordersWithTiming} طلب` : ''}</div></Card>
       </div>
+
+      {(overTarget.length > 0 || assistanceTables.length > 0 || sectionLoad.length > 1 || waiterLoad.length > 0) && (
+        <Card className="space-y-3 p-3">
+          {(overTarget.length > 0 || assistanceTables.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold text-danger">تنبيهات صالة:</span>
+              {assistanceTables.map((t) => (
+                <button key={`help-${t.id}`} type="button" onClick={() => setDetail(t)} className="flex animate-pulse items-center gap-1 rounded-full border border-danger-border bg-danger-soft px-2.5 py-1 text-[11px] font-bold text-danger">
+                  <BellRing size={12} /> مساعدة: {t.label ?? `طاولة ${t.tableNumber}`} منذ {t.assistanceRequestedAt ? elapsed(t.assistanceRequestedAt, now) : ''}
+                </button>
+              ))}
+              {overTarget.map(({ t, mins, over, stage }) => (
+                <button key={`over-${t.id}`} type="button" onClick={() => setDetail(t)} className="rounded-full border border-warning-border bg-warning-soft px-2.5 py-1 text-[11px] font-bold text-warning">
+                  تجاوزت زمن الخدمة: {t.label ?? `طاولة ${t.tableNumber}`} — {stage.label} — منذ {mins} د (تجاوز بـ {over} د)
+                </button>
+              ))}
+            </div>
+          )}
+          {sectionLoad.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold">ازدحام الأقسام:</span>
+              {sectionLoad.map((s) => {
+                const pctBusy = s.total ? Math.round((s.occupied / s.total) * 100) : 0;
+                return (
+                  <span key={s.name} className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold">
+                    {s.name}: {s.occupied}/{s.total} طاولة ({pctBusy}%) · {s.seatsBusy}/{s.seats} مقعد
+                    <span className="inline-block h-1.5 w-16 overflow-hidden rounded-full bg-surface-muted"><span className={`block h-full ${pctBusy >= 80 ? 'bg-danger' : pctBusy >= 50 ? 'bg-warning' : 'bg-success'}`} style={{ width: `${pctBusy}%` }} /></span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          {waiterLoad.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold">حمل النُّدل (طاولات مشغولة):</span>
+              {waiterLoad.slice(0, 5).map((w) => (
+                <span key={w.name} className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${w.count >= 4 ? 'border-danger-border bg-danger-soft text-danger' : ''}`}>
+                  {w.name}: {w.count}
+                </span>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <select className="rounded-lg border px-3 py-1.5 text-sm" value={sectionFilter} onChange={(e) => setSectionFilter(e.target.value)}>
@@ -434,6 +613,15 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
             {STATUS_LABEL[f]}
           </button>
         ))}
+        <label className="flex items-center gap-1.5 text-xs font-bold text-muted">
+          زمن خدمة مستهدف (د):
+          <input
+            type="number" min={15} max={480} step={5} className="w-16 rounded-lg border px-2 py-1 text-xs"
+            value={serviceTargetMin}
+            onChange={(e) => changeServiceTarget(e.target.value)}
+            aria-label="زمن الخدمة المستهدف بالدقائق"
+          />
+        </label>
         <div className="ms-auto flex items-center gap-1 rounded-full border bg-white p-0.5">
           <button
             onClick={() => setViewMode('GRID')}
@@ -502,9 +690,10 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
                 <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<Trash2 size={12} />} onClick={() => removeDecor(sectionName, sel.id)}>حذف</Button>
               </div>
             )}
+            <div className="overflow-x-auto rounded-xl border-2 border-dashed border-line bg-white">
             <div
               ref={(el) => { canvasRefs.current[sectionName] = el; }}
-              className="relative w-full overflow-hidden rounded-xl border-2 border-dashed border-line bg-white"
+              className="relative min-w-[640px] w-full"
               style={{
                 minHeight: 460, touchAction: 'none',
                 ...(editMode && snap ? { backgroundImage: 'radial-gradient(circle, #cbd5e1 1px, transparent 1px)', backgroundSize: '5% 5%' } : {}),
@@ -534,7 +723,9 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
                 const order = orderByTable.get(t.id);
                 const pos = positions[t.id]
                   ?? (t.posX != null && t.posY != null ? { x: t.posX, y: t.posY } : defaultPos(i));
-                const longStay = order ? (now - Date.parse(order.createdAt.includes('T') ? order.createdAt : `${order.createdAt.replace(' ', 'T')}Z`)) / 60000 > 90 : false;
+                const longStay = order ? minutesSince(order.createdAt, now) > serviceTargetMin : false;
+                const stage = stageOf(t, order);
+                const upcoming = !t.occupied ? nextReservationByTable.get(t.id) : undefined;
                 return (
                   <div
                     key={t.id}
@@ -552,16 +743,30 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
                   >
                     <div className="truncate text-sm font-bold">{t.label ?? `طاولة ${t.tableNumber}`}</div>
                     <div className="truncate text-[10px] opacity-80">
-                      {t.tableState === 'CLOSED' ? 'مغلقة' : t.tableState === 'MANAGER' ? 'تحتاج مدير' : t.billRequested ? 'طلبت الحساب' : t.occupied ? 'مشغولة' : t.needsCleaning ? 'للتنظيف' : `فارغة · ${t.capacity}`}
+                      {t.tableState === 'CLOSED' ? 'مغلقة' : t.tableState === 'MANAGER' ? 'تحتاج مدير' : t.billRequested ? 'طلبت الحساب' : t.occupied ? 'مشغولة' : t.needsCleaning ? stage.label : `فارغة · ${t.capacity} مقاعد`}
                     </div>
                     {order && (
-                      <div className={`text-[10px] font-extrabold ${longStay ? 'text-danger' : ''}`}>
-                        {formatMoney(order.total)} · {elapsed(order.createdAt, now)}
+                      <>
+                        <div className={`text-[10px] font-extrabold ${longStay ? 'text-danger' : ''}`}>
+                          {stage.label} · {formatMoney(order.total)} · {elapsed(order.createdAt, now)}
+                        </div>
+                        <div className="truncate text-[10px] opacity-80">
+                          {order.guestCount} أفراد{t.waiterName ?? order.waiterName ? ` · ${t.waiterName ?? order.waiterName}` : ''}
+                        </div>
+                      </>
+                    )}
+                    {t.assistanceRequestedAt && (
+                      <div className="animate-pulse text-[10px] font-extrabold text-danger">طلب مساعدة</div>
+                    )}
+                    {upcoming && (
+                      <div className={`truncate rounded px-1 text-[9px] ${isReservationSoon(upcoming, now) ? 'bg-accent font-bold text-white' : 'bg-white/60'}`}>
+                        حجز {upcoming.reservationTime ?? ''} — {upcoming.customerName}
                       </div>
                     )}
                   </div>
                 );
               })}
+            </div>
             </div>
           </Card>
           );
@@ -574,17 +779,22 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
               {items.map((t) => {
                 const order = orderByTable.get(t.id);
                 const upcoming = !t.occupied ? nextReservationByTable.get(t.id) : undefined;
+                const stage = stageOf(t, order);
+                const overTargetHere = order ? minutesSince(order.createdAt, now) > (tableRules[t.id]?.maxStayMinutes ?? serviceTargetMin) : false;
                 return (
                   <div key={t.id} role="button" tabIndex={0} onClick={() => setDetail(t)} onKeyDown={(e) => { if (e.key === 'Enter') setDetail(t); }}
-                    className={`cursor-pointer rounded-xl border-2 p-3 text-center ${tableColor(t)}`}>
+                    className={`cursor-pointer rounded-xl border-2 p-3 text-center ${tableColor(t)} ${overTargetHere ? 'ring-2 ring-danger' : ''}`}>
                     <div className="text-lg font-bold">{t.label ?? `طاولة ${t.tableNumber}`}</div>
                     <div className="text-[11px] opacity-80">
-                      {t.tableState === 'CLOSED' ? 'مغلقة' : t.tableState === 'MANAGER' ? '⚠ تحتاج تدخل المدير' : t.occupied ? `مشغولة${t.waiterName ? ` — ${t.waiterName}` : ''}` : t.needsCleaning ? 'للتنظيف' : `فارغة · ${t.capacity} مقاعد`}
+                      {t.tableState === 'CLOSED' ? 'مغلقة' : t.tableState === 'MANAGER' ? '⚠ تحتاج تدخل المدير' : t.occupied ? `مشغولة${t.waiterName ?? order?.waiterName ? ` — ${t.waiterName ?? order?.waiterName}` : ''}` : t.needsCleaning ? stage.label : `فارغة · ${t.capacity} مقاعد`}
                       {t.billRequested && <span className="block font-bold">⚠ طلبت الحساب</span>}
+                      {t.assistanceRequestedAt && <span className="block animate-pulse font-bold text-danger">طلب مساعدة منذ {elapsed(t.assistanceRequestedAt, now)}</span>}
+                      {overTargetHere && <span className="block font-bold text-danger">تجاوزت زمن الخدمة المستهدف ({serviceTargetMin} د)</span>}
                     </div>
+                    <div className="mt-1"><span className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-bold">{stage.label}</span></div>
                     {order && (
                       <div className="mt-1 space-y-0.5 text-[11px]">
-                        <div className="flex items-center justify-center gap-1"><Clock3 size={11} />{elapsed(order.createdAt, now)}{order.guestCount ? ` · ${order.guestCount} أفراد` : ''}</div>
+                        <div className="flex items-center justify-center gap-1"><Clock3 size={11} />جلست {clockTime(order.createdAt)} · {elapsed(order.createdAt, now)}{order.guestCount ? ` · ${order.guestCount} أفراد` : ''}</div>
                         <div className="font-extrabold">{formatMoney(order.total)}</div>
                       </div>
                     )}
@@ -605,8 +815,13 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
                       ) : (
                         <Button size="sm" variant="primary" onClick={() => openPos(t)}>فتح طاولة</Button>
                       )}
-                      {t.needsCleaning && (
-                        <Button size="sm" variant="secondary" leadingIcon={<Sparkles size={12} />} onClick={() => markClean(t)}>تم التنظيف</Button>
+                      {t.needsCleaning && !t.cleaningStartedAt && (
+                        <Button size="sm" variant="secondary" leadingIcon={<Play size={12} />} onClick={() => startCleaning(t)}>بدء التنظيف</Button>
+                      )}
+                      {t.needsCleaning && t.cleaningStartedAt && (
+                        <Button size="sm" variant="secondary" leadingIcon={<Check size={12} />} onClick={() => markClean(t)}>
+                          إنهاء التنظيف{t.cleaningAssignee ? ` (${t.cleaningAssignee})` : ''}
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -622,6 +837,9 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => { setStateTarget(detail); setNewState(detail.tableState); setStateReason(detail.stateReason ?? ''); }}>تغيير حالة الطاولة</Button>
             <Button variant="secondary" onClick={() => splitTable(detail)}>تقسيم الطاولة</Button>
+            {!detail.assistanceRequestedAt
+              ? <Button variant="ghost" leadingIcon={<BellRing size={13} />} disabled={!can('restaurant.orders.update')} onClick={() => requestAssistance(detail)}>طلب مساعدة النادل</Button>
+              : <Button variant="secondary" leadingIcon={<Check size={13} />} onClick={() => clearAssistance(detail)}>تأكيد طلب المساعدة</Button>}
             {detail.parentTableId && !detailOrder && <Button variant="ghost" onClick={() => unsplit(detail)}>إلغاء التقسيم</Button>}
             {detail.tableState === 'CLOSED' ? null : detailOrder ? (
               <>
@@ -669,8 +887,88 @@ const isReservationSoon = (res: RestaurantReservation | undefined, nowMs: number
             </div>
             <div><span className="text-muted">عدد الأشخاص: </span>{detailOrder?.guestCount ?? '—'}</div>
             <div><span className="text-muted">الوقت المنقضي: </span>{detailOrder ? elapsed(detailOrder.createdAt, now) : '—'}</div>
+            <div><span className="text-muted">وقت الجلوس: </span>{detailOrder ? clockTime(detailOrder.createdAt) : '—'}</div>
+            <div><span className="text-muted">مرحلة الخدمة: </span><b>{detailStage?.label ?? '—'}</b></div>
             <div><span className="text-muted">الطلب الحالي: </span>{detailOrder?.orderNumber ?? 'لا يوجد'}</div>
             <div><span className="text-muted">إجمالي الفاتورة: </span><b>{detailOrder ? formatMoney(detailOrder.total) : '—'}</b></div>
+
+            {detailStage && (detailOrder || detail.needsCleaning) && (
+              <div className="col-span-2">
+                <div className="mb-1 text-[11px] font-bold text-muted">مراحل الخدمة</div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {SERVICE_STAGES.map((label, idx) => {
+                    const cur = STAGE_INDEX[detailStage.key];
+                    return (
+                      <React.Fragment key={label}>
+                        {idx > 0 && <span className={idx <= cur ? 'text-success' : 'text-muted'}>←</span>}
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${idx === cur ? 'bg-[var(--cerami-primary)] text-white' : idx < cur ? 'bg-success-soft text-success' : 'bg-surface-muted text-muted'}`}>{label}</span>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {detail.assistanceRequestedAt && (
+              <div className="col-span-2 flex flex-wrap items-center gap-2 rounded bg-danger-soft p-2 text-danger">
+                <BellRing size={14} />
+                <span className="text-xs font-bold">طلب مساعدة منذ {elapsed(detail.assistanceRequestedAt, now)}</span>
+                <Button size="sm" variant="secondary" onClick={() => clearAssistance(detail)}>تأكيد الاستلام</Button>
+              </div>
+            )}
+
+            {detailReservation && (
+              <div className={`col-span-2 rounded p-2 text-xs ${isReservationSoon(detailReservation, now) ? 'bg-accent font-bold text-white' : 'bg-surface-muted'}`}>
+                حجز قادم: {detailReservation.customerName} — {detailReservation.reservationTime ?? ''} · {detailReservation.guestsCount} ضيوف
+                {detailReservation.phone ? ` · ${detailReservation.phone}` : ''}
+                <button type="button" className="ms-2 underline" onClick={() => navigate('/restaurant/reservations')}>الحجوزات</button>
+              </div>
+            )}
+
+            {hasSeatOrdering && seatGroups.length > 0 && (
+              <div className="col-span-2">
+                <div className="mb-1 text-[11px] font-bold text-muted">طلبات المقاعد</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {seatGroups.map((g) => (
+                    <span key={g.label} className="rounded-full border px-2 py-0.5 text-[11px] font-bold">
+                      {g.label}: {g.items} صنف — {formatMoney(g.total)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(detail.needsCleaning || detail.cleaningFinishedAt) && (
+              <div className="col-span-2 rounded border p-2">
+                <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
+                  <Sparkles size={13} />
+                  <b>التنظيف:</b>
+                  {detail.needsCleaning
+                    ? detail.cleaningStartedAt
+                      ? <span>جارٍ منذ {elapsed(detail.cleaningStartedAt, now)}{detail.cleaningAssignee ? ` بواسطة ${detail.cleaningAssignee}` : ''}{(() => {
+                          const sla = tableRules[detail.id]?.cleaningSlaMinutes;
+                          return sla && minutesSince(detail.cleaningStartedAt, now) > sla
+                            ? <span className="font-bold text-danger"> — تجاوز مهلة التنظيف ({sla} د)</span> : null;
+                        })()}</span>
+                      : <span>بانتظار التنظيف</span>
+                    : <span>آخر تنظيف انتهى {detail.cleaningFinishedAt ? clockTime(detail.cleaningFinishedAt) : ''}{detail.cleaningAssignee ? ` بواسطة ${detail.cleaningAssignee}` : ''}</span>}
+                </div>
+                {canAssignWaiter && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      className="min-w-0 flex-1 rounded-lg border px-2 py-1 text-sm"
+                      value={cleaningAssignee} onChange={(e) => setCleaningAssignee(e.target.value)}
+                      placeholder="المسؤول عن التنظيف" aria-label="المسؤول عن التنظيف"
+                    />
+                    {detail.needsCleaning && !detail.cleaningStartedAt
+                      ? <Button size="sm" variant="secondary" leadingIcon={<Play size={12} />} onClick={() => startCleaning(detail, cleaningAssignee)}>بدء التنظيف</Button>
+                      : detail.needsCleaning && detail.cleaningStartedAt
+                        ? <Button size="sm" variant="primary" leadingIcon={<Check size={12} />} onClick={() => markClean(detail)}>إنهاء التنظيف</Button>
+                        : null}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Modal>

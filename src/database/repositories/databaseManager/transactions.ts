@@ -125,6 +125,11 @@ export async function executeDurableTransaction<T>(
   host: DatabaseManager,
   callback: (db: DatabaseManager) => T | Promise<T>,
 ): Promise<T> {
+  // Nested durable calls (inside another transaction's callback) must run as
+  // savepoints directly: queueing them behind the outer transaction would
+  // deadlock, since the outer callback is awaiting the nested call.
+  const h = host as unknown as DatabaseManagerInternals;
+  if (h.transactionDepth > 0) return executeDurableTransactionImpl(host, callback);
   const result = durableTransactionQueue.then(
     () => executeDurableTransactionImpl(host, callback),
   );

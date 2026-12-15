@@ -8,14 +8,14 @@ import type { AlertSeverity, DashboardAlert } from '../../../services/domains/re
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import type { MenuCategory, MenuEngineeringItem } from '../../../services/domains/restaurant/MenuEngineeringService';
-import type { RestaurantCountVariance, RestaurantFeedbackSummary, RestaurantLiveOps, RestaurantStagnantItem, RestaurantStaffSales } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
+import type { RestaurantCountVariance, RestaurantFeedbackSummary, RestaurantKitchenStationLoad, RestaurantLiveOps, RestaurantStagnantItem, RestaurantStaffSales, RestaurantWasteSummary } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
 import type { RestaurantStaffMember } from '../../../services/domains/restaurant/RestaurantStaffService';
 import type { ExpiryLot } from '../../../services/domains/inventory/ExpiryService';
 import type { RestaurantDashboardLowStock } from '../../../services/domains/restaurant/RestaurantReportsService';
 import type { RestaurantReservation, RestaurantTable } from '../../../services/domains/restaurant/types';
 import { ItemGate } from './itemGate';
 import {
-  DASHBOARD_WIDGETS, DASHBOARD_ITEMS, type DashboardLayout, type DashboardLayoutStore, type DashboardWidgetId,
+  DASHBOARD_WIDGETS, DASHBOARD_ITEMS, DASHBOARD_ROLE_PRESETS, type DashboardLayout, type DashboardLayoutStore, type DashboardWidgetId,
 } from './dashboardLayout';
 
 const fmt = (n: number | null | undefined) =>
@@ -42,10 +42,13 @@ export const QuickActionsBar: React.FC<{ actions: QuickAction[]; onGo: (path: st
 
 export type { AlertSeverity, DashboardAlert };
 
-const SEVERITY_LABEL: Record<AlertSeverity, string> = { CRITICAL: 'حرج', WARNING: 'تحذير', INFO: 'معلومة' };
+const SEVERITY_LABEL: Record<AlertSeverity, string> = { CRITICAL: 'حرج', HIGH: 'مرتفع', MEDIUM: 'متوسط', WARNING: 'تحذير', LOW: 'منخفض', INFO: 'معلومة' };
 const SEVERITY_TONE: Record<AlertSeverity, string> = {
   CRITICAL: 'border-danger-border bg-danger-soft text-danger',
+  HIGH: 'border-danger-border bg-danger-soft text-danger',
+  MEDIUM: 'border-warning-border bg-warning-soft text-warning',
   WARNING: 'border-warning-border bg-warning-soft text-warning',
+  LOW: 'border-border bg-surface-muted',
   INFO: 'border-border bg-surface-muted',
 };
 
@@ -104,8 +107,9 @@ export const LiveOpsSection: React.FC<{
   live: RestaurantLiveOps | null;
   tables: RestaurantTable[];
   upcomingReservations: RestaurantReservation[];
+  stations?: RestaurantKitchenStationLoad[];
   onGo: (path: string) => void;
-}> = ({ live, tables, upcomingReservations, onGo }) => {
+}> = ({ live, tables, upcomingReservations, stations = [], onGo }) => {
   const occupied = tables.filter((t) => t.occupied).length;
   const available = tables.filter((t) => !t.occupied && !t.needsCleaning).length;
   return (
@@ -123,6 +127,23 @@ export const LiveOpsSection: React.FC<{
         <LiveStat id="live.available" label="طاولات متاحة" value={available} hint="جاهزة للاستقبال" tone="success" onClick={() => onGo('/restaurant/floor')} />
         <LiveStat id="live.reservations" label="حجوزات قادمة" value={upcomingReservations.length} hint={upcomingReservations[0] ? `التالي ${upcomingReservations[0].reservationTime ?? '—'} · ${upcomingReservations[0].customerName}` : 'لا حجوزات متبقية اليوم'} onClick={() => onGo('/restaurant/reservations')} />
       </div>
+      <ItemGate id="live.stations">
+        {stations.length > 0 && (
+          <div className="mt-3">
+            <div className="mb-1.5 text-[11px] font-extrabold text-muted">المحطات المزدحمة الآن (أصناف قيد التنفيذ)</div>
+            <div className="flex flex-wrap gap-2">
+              {stations.slice(0, 3).map((s) => (
+                <button
+                  key={s.stationId} type="button" onClick={() => onGo('/restaurant/kitchen')}
+                  className="rounded-full border px-3 py-1 text-[11px] font-bold transition hover:border-[var(--win-accent)]"
+                >
+                  {s.name}: {s.activeItems} صنف{s.lateItems > 0 ? <span className="text-danger"> ({s.lateItems} متأخر)</span> : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </ItemGate>
     </Card>
   );
 };
@@ -211,10 +232,11 @@ export const InventorySection: React.FC<{
   pendingRequests: number | null;
   stagnant: RestaurantStagnantItem[] | null;
   countVariances: RestaurantCountVariance[] | null;
+  waste?: RestaurantWasteSummary | null;
   canViewInventory: boolean;
   canPurchase: boolean;
   onGo: (path: string) => void;
-}> = ({ lowStock, expiryLots, pendingRequests, stagnant, countVariances, canViewInventory, canPurchase, onGo }) => {
+}> = ({ lowStock, expiryLots, pendingRequests, stagnant, countVariances, waste = null, canViewInventory, canPurchase, onGo }) => {
   const expired = (expiryLots ?? []).filter((l) => l.isExpired);
   const expiring = (expiryLots ?? []).filter((l) => l.isExpiringSoon);
   const out = lowStock.filter((s) => s.available <= 0);
@@ -228,7 +250,7 @@ export const InventorySection: React.FC<{
           {canPurchase && <Button size="sm" variant="secondary" onClick={() => onGo('/purchases/requests')}>إنشاء طلب شراء</Button>}
         </div>
       </div>
-      <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-7">
+      <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
         <ItemGate id="inv.pending">{pendingRequests !== null && (
           <button type="button" onClick={() => onGo('/purchases/requests')} className="rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]">
             <div className="text-[11px] font-semibold text-muted">طلبات شراء معلقة</div>
@@ -243,31 +265,38 @@ export const InventorySection: React.FC<{
           </button>
         )}</ItemGate>
         <ItemGate id="inv.stagnant">{stagnant && (
-          <div className="rounded-xl border p-3" title={stagnant.slice(0, 3).map((x) => `${x.name} (${x.daysIdle} يوم)`).join('، ')}>
+          <button type="button" onClick={() => onGo('/inventory')} className="rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]" title={stagnant.slice(0, 3).map((x) => `${x.name} (${x.daysIdle} يوم)`).join('، ')}>
             <div className="text-[11px] font-semibold text-muted">راكدة {STAGNANT_DAYS} يومًا+</div>
             <div className="text-xl font-extrabold">{stagnant.length}</div>
-          </div>
+          </button>
+        )}</ItemGate>
+        <ItemGate id="inv.waste">{waste && (
+          <button type="button" onClick={() => onGo('/restaurant/waste')} className="rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]" title={`${waste.records} سجل هالك معتمد في الفترة`}>
+            <div className="text-[11px] font-semibold text-muted">الهالك المعتمد</div>
+            <div className="text-xl font-extrabold">{fmt(waste.value)}</div>
+            <div className="text-[10px] text-muted">{waste.records} سجل</div>
+          </button>
         )}</ItemGate>
         {expiryLots && (
           <>
-<ItemGate id="inv.expired">            <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-danger" title={expired.slice(0, 3).map((l) => l.productName).join('، ')}>
+<ItemGate id="inv.expired">            <button type="button" onClick={() => onGo('/inventory')} className="rounded-xl border border-danger-border bg-danger-soft p-3 text-right text-danger transition hover:border-[var(--win-accent)]" title={expired.slice(0, 3).map((l) => l.productName).join('، ')}>
               <div className="text-[11px] font-semibold">دفعات منتهية الصلاحية</div>
               <div className="text-xl font-extrabold">{expired.length}</div>
-            </div></ItemGate>
-<ItemGate id="inv.expiring">            <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-warning" title={expiring.slice(0, 3).map((l) => `${l.productName} (${l.daysToExpiry} يوم)`).join('، ')}>
+            </button></ItemGate>
+<ItemGate id="inv.expiring">            <button type="button" onClick={() => onGo('/inventory')} className="rounded-xl border border-warning-border bg-warning-soft p-3 text-right text-warning transition hover:border-[var(--win-accent)]" title={expiring.slice(0, 3).map((l) => `${l.productName} (${l.daysToExpiry} يوم)`).join('، ')}>
               <div className="text-[11px] font-semibold">قريبة من الانتهاء</div>
               <div className="text-xl font-extrabold">{expiring.length}</div>
-            </div></ItemGate>
+            </button></ItemGate>
           </>
         )}
-<ItemGate id="inv.out">        <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-danger">
+<ItemGate id="inv.out">        <button type="button" onClick={() => onGo('/inventory')} className="rounded-xl border border-danger-border bg-danger-soft p-3 text-right text-danger transition hover:border-[var(--win-accent)]">
           <div className="text-[11px] font-semibold">مواد نفدت</div>
           <div className="text-xl font-extrabold">{out.length}</div>
-        </div></ItemGate>
-<ItemGate id="inv.low">        <div className="rounded-xl border border-warning-border bg-warning-soft p-3 text-warning">
+        </button></ItemGate>
+<ItemGate id="inv.low">        <button type="button" onClick={() => onGo('/inventory')} className="rounded-xl border border-warning-border bg-warning-soft p-3 text-right text-warning transition hover:border-[var(--win-accent)]">
           <div className="text-[11px] font-semibold">وصلت لحد إعادة الطلب</div>
           <div className="text-xl font-extrabold">{low.length}</div>
-        </div></ItemGate>
+        </button></ItemGate>
       </div>
 <ItemGate id="inv.table">
       {lowStock.length === 0 ? (
@@ -312,6 +341,10 @@ export interface WorkforceSummary {
   present: RestaurantStaffMember[];
   late: RestaurantStaffMember[];
   absent: RestaurantStaffMember[];
+  /** Scheduled (non-rest) staff today. */
+  scheduled: number;
+  /** Scheduled staff who actually checked in. */
+  scheduledPresent: number;
 }
 
 export const summarizeWorkforce = (staff: RestaurantStaffMember[], nowHHmm: string): WorkforceSummary => {
@@ -325,7 +358,8 @@ export const summarizeWorkforce = (staff: RestaurantStaffMember[], nowHHmm: stri
     if (status === 'LEAVE') return false;
     return !!s.scheduleStartTime && s.scheduleStartTime <= nowHHmm;
   });
-  return { present, late, absent };
+  const scheduledPresent = scheduled.filter((s) => s.checkInAt).length;
+  return { present, late, absent, scheduled: scheduled.length, scheduledPresent };
 };
 
 export const StaffSection: React.FC<{
@@ -334,8 +368,10 @@ export const StaffSection: React.FC<{
   sales: RestaurantStaffSales[];
   salesError: string | null;
   feedback: RestaurantFeedbackSummary | null;
+  laborCost?: number | null;
+  laborPct?: number | null;
   onGo: (path: string) => void;
-}> = ({ workforce, workforceError, sales, salesError, feedback, onGo }) => {
+}> = ({ workforce, workforceError, sales, salesError, feedback, laborCost = null, laborPct = null, onGo }) => {
   const names = (list: RestaurantStaffMember[]) => list.slice(0, 4).map((s) => s.name).join('، ');
   return (
     <Card className="p-4">
@@ -353,14 +389,39 @@ export const StaffSection: React.FC<{
             ['متأخرون عن الحضور', workforce.late, 'text-warning'],
             ['غائبون', workforce.absent, 'text-danger'],
           ] as const).map(([label, list, tone]) => (
-            <div key={label} className="rounded-xl border p-3">
+            <button key={label} type="button" onClick={() => onGo('/restaurant/staff')} className="rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]">
               <div className="text-[11px] font-semibold text-muted">{label}</div>
               <div className={`text-xl font-extrabold ${tone}`}>{list.length}</div>
               {list.length > 0 && <div className="mt-0.5 truncate text-[10px] text-muted" title={list.map((s) => s.name).join('، ')}>{names(list)}</div>}
-            </div>
+            </button>
           ))}
         </div>
       )}
+      {workforce && workforce.scheduled > 0 && (
+        <div className="mb-3">
+          <ItemGate id="staff.coverage">
+            <button type="button" onClick={() => onGo('/restaurant/staff')} className="w-full rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-muted">
+                <span>التغطية التشغيلية اليوم</span>
+                <span>{fmt(Math.round((workforce.scheduledPresent / workforce.scheduled) * 1000) / 10)}%</span>
+              </div>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-muted">
+                <div className="h-full rounded-full bg-success" style={{ width: `${Math.min(100, Math.round((workforce.scheduledPresent / workforce.scheduled) * 100))}%` }} />
+              </div>
+              <div className="mt-1 text-[10px] text-muted">حضر {workforce.scheduledPresent} من {workforce.scheduled} مجدول — الفجوة تعني ضغطاً على الوردية الحالية.</div>
+            </button>
+          </ItemGate>
+        </div>
+      )}
+      <ItemGate id="staff.labor">
+        {laborCost != null && (
+          <button type="button" onClick={() => onGo('/restaurant/branch-comparison')} className="mb-3 block w-full rounded-xl border p-3 text-right transition hover:border-[var(--win-accent)]">
+            <span className="text-[11px] font-semibold text-muted">تكلفة العمالة في الفترة: </span>
+            <span className="text-sm font-extrabold">{fmt(laborCost)}</span>
+            {laborPct != null && <span className="text-[11px] text-muted"> ({fmt(laborPct)}% من صافي المبيعات · رواتب معتمدة)</span>}
+          </button>
+        )}
+      </ItemGate>
 </ItemGate>
 <ItemGate id="staff.feedback">
       {feedback && (
@@ -452,6 +513,14 @@ export const CustomizePanel: React.FC<{
         <Button size="sm" variant="ghost" onClick={onClose}>إغلاق</Button>
       </div>
       {fromRole && <p className="text-[11px] text-muted">تستخدم حالياً تخطيط دورك الافتراضي؛ أي تعديل يُحفظ كتخطيط خاص بك.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-bold text-muted">تخطيط جاهز حسب الدور:</span>
+        {DASHBOARD_ROLE_PRESETS.map((p) => (
+          <Button key={p.key} size="sm" variant="secondary" onClick={() => onChange({ ...layout, name: `تخطيط ${p.label}`, order: [...new Set([...p.order, ...layout.order])], hidden: [...p.hidden] })}>
+            {p.label}
+          </Button>
+        ))}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <select className="rounded-lg border px-2 py-1.5 text-xs" value={layout.id} onChange={(e) => onSelect(e.target.value)} aria-label="اختيار التخطيط">
           {store.layouts.map((l) => <option key={l.id} value={l.id}>{l.name}{store.defaultId === l.id ? ' (افتراضي)' : ''}</option>)}

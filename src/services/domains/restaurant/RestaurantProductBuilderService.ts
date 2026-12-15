@@ -13,6 +13,7 @@ export interface RestaurantBuilderIngredient {
   quantity: number;
   unit?: string | null;
   wastePercent?: number;
+  yieldPercent?: number;
   notes?: string;
 }
 
@@ -23,6 +24,8 @@ export interface RestaurantBuilderModifier {
   sortOrder: number;
   isDefault?: boolean;
   rules?: ModifierRule[];
+  maxQuantity?: number | null;
+  childGroupId?: string | null;
   recipeItems: RestaurantBuilderIngredient[];
 }
 
@@ -35,6 +38,7 @@ export interface RestaurantBuilderModifierGroup {
   freeSelectCount: number;
   sortOrder: number;
   isActive: boolean;
+  serviceModes?: RestaurantServiceMode[] | null;
   modifiers: RestaurantBuilderModifier[];
 }
 
@@ -62,6 +66,7 @@ export interface RestaurantProductBuilderInput {
     serviceModes?: RestaurantServiceMode[];
     price: number;
     description: string;
+    descriptionEn?: string;
     imagePath: string;
     spiceLevel: number | null;
     allergens: string;
@@ -98,6 +103,7 @@ export interface RestaurantProductBuilderInput {
     deductStock: boolean;
     yieldQuantity: number;
     yieldUnit: string;
+    packagingCost?: number;
     notes: string;
     items: RestaurantBuilderIngredient[];
     sizePlans: Array<{
@@ -255,6 +261,7 @@ export class RestaurantProductBuilderService {
         freeSelectCount: group.freeSelectCount,
         sortOrder: group.sortOrder ?? index,
         isActive: group.isActive,
+        serviceModes: group.serviceModes ?? null,
       });
       const keptModifierIds = new Set<string>();
       for (const [modifierIndex, modifier] of group.modifiers.entries()) {
@@ -268,6 +275,8 @@ export class RestaurantProductBuilderService {
           sortOrder: modifier.sortOrder ?? modifierIndex,
           isDefault: modifier.isDefault ?? false,
           rules: modifier.rules ?? [],
+          maxQuantity: modifier.maxQuantity ?? null,
+          childGroupId: modifier.childGroupId ?? null,
         });
         keptModifierIds.add(savedModifier.id);
         this.menu.saveModifierRecipeItems(savedModifier.id, modifier.recipeItems);
@@ -288,6 +297,7 @@ export class RestaurantProductBuilderService {
       publicationStatus: input.menu.publicationStatus,
       unitPrice: input.menu.price,
       description: input.menu.description,
+      descriptionEn: input.menu.descriptionEn,
       imagePath: input.menu.imagePath,
       spiceLevel: input.menu.spiceLevel,
       allergens: input.menu.allergens,
@@ -339,6 +349,7 @@ export class RestaurantProductBuilderService {
         yieldUnit: input.recipe.yieldUnit,
         notes: input.recipe.notes,
         deductStock: input.recipe.deductStock,
+        packagingCost: input.recipe.packagingCost,
         items: input.recipe.items,
       });
       if (savedSizes.length > 0) {

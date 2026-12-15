@@ -13,10 +13,12 @@ import { LoadingState } from '../../../components/ui/StateViews';
 import {
   RestaurantIntelligenceService,
   type ProfitRow, type PriceSuggestion, type StockForecastRow, type StaffRow, type StationRow, type StaffWeights, DEFAULT_STAFF_WEIGHTS, type WaitStats, type DemandForecast, type DemandHour,
+  type ItemDemandRow, type IngredientNeedRow, type PrepSuggestion, type StockoutTodayRow, type CustomerBehavior, type PriceSimulation, type CostSimulationRow, type AnomalyRow, type IntelRecommendation, type ForecastAccuracy,
 } from '../../../services/domains/restaurant/RestaurantIntelligenceService';
+import { createRoutedRestaurantIntelligenceService } from '../../../services/domains/restaurant/restaurantIntelligenceLanOps';
 
 const num = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
-type Tab = 'profit' | 'pricing' | 'stock' | 'staff' | 'wait' | 'demand';
+type Tab = 'profit' | 'pricing' | 'stock' | 'staff' | 'wait' | 'demand' | 'forecast' | 'customers' | 'simulate' | 'anomalies' | 'recommendations';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'profit', label: 'ربحية الطاولات والقنوات' },
   { id: 'pricing', label: 'اقتراح الأسعار' },
@@ -24,6 +26,11 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'staff', label: 'أداء الطاقم والمطبخ' },
   { id: 'wait', label: 'أوقات الانتظار' },
   { id: 'demand', label: 'ضغط المطعم والعمالة' },
+  { id: 'forecast', label: 'توقع الطلب والتحضير' },
+  { id: 'customers', label: 'سلوك العميل' },
+  { id: 'simulate', label: 'محاكاة السعر والتكلفة' },
+  { id: 'anomalies', label: 'الانحرافات' },
+  { id: 'recommendations', label: 'التوصيات وقياس النتائج' },
 ];
 const levelClass = { CRITICAL: 'text-danger', WARNING: 'text-warning', OK: 'text-success' } as const;
 const levelLabel = { CRITICAL: 'حرج', WARNING: 'تنبيه', OK: 'آمن' } as const;
@@ -49,6 +56,23 @@ export const RestaurantIntelligencePage: React.FC = () => {
   const [wait, setWait] = useState<WaitStats | null>(null);
   const [demand, setDemand] = useState<DemandForecast | null>(null);
   const [staff, setStaff] = useState<{ waiters: StaffRow[]; stations: StationRow[] }>({ waiters: [], stations: [] });
+  const routed = useMemo(() => createRoutedRestaurantIntelligenceService(), []);
+  const [itemFc, setItemFc] = useState<ItemDemandRow[]>([]);
+  const [ingNeeds, setIngNeeds] = useState<IngredientNeedRow[]>([]);
+  const [prepSug, setPrepSug] = useState<PrepSuggestion[]>([]);
+  const [stockout, setStockout] = useState<StockoutTodayRow[]>([]);
+  const [custBeh, setCustBeh] = useState<CustomerBehavior | null>(null);
+  const [simItemId, setSimItemId] = useState('');
+  const [simPrice, setSimPrice] = useState('');
+  const [simElasticity, setSimElasticity] = useState(-0.8);
+  const [priceSim, setPriceSim] = useState<PriceSimulation | null>(null);
+  const [costPct, setCostPct] = useState(10);
+  const [costSim, setCostSim] = useState<CostSimulationRow[]>([]);
+  const [anomalies, setAnomalies] = useState<AnomalyRow[]>([]);
+  const [recommendations, setRecommendations] = useState<IntelRecommendation[]>([]);
+  const [accuracy, setAccuracy] = useState<ForecastAccuracy[]>([]);
+  const [snapshotDate, setSnapshotDate] = useState(() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); });
+  const [accuracyDate, setAccuracyDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const [prevProfit, setPrevProfit] = useState<{ revenue: number; profit: number } | null>(null);
   useEffect(() => {
@@ -74,7 +98,12 @@ export const RestaurantIntelligencePage: React.FC = () => {
       else if (tab === 'stock') setStock(service.stockForecast(windowDays, br));
       else if (tab === 'staff') setStaff(service.staffPerformance(from, to, br, weights));
       else if (tab === 'wait') setWait(service.waitTimes(from, to, 20, br));
-      else setDemand(service.demandForecast(weekday, 8, perStaff, br));
+      else if (tab === 'demand') setDemand(service.demandForecast(weekday, 8, perStaff, br));
+      else if (tab === 'forecast') { setItemFc(service.itemDemandForecast(br, weekday)); setIngNeeds(service.ingredientNeedForecast(br, 7, weekday)); setPrepSug(service.prepSuggestions(br)); setStockout(service.stockoutToday(br)); }
+      else if (tab === 'customers') setCustBeh(service.customerBehavior(from, to, br));
+      else if (tab === 'simulate') { setCostSim(service.simulateCostIncrease(costPct, br)); if (simItemId && simPrice) { try { setPriceSim(service.simulatePriceChange(simItemId, Number(simPrice), simElasticity, br)); } catch { setPriceSim(null); } } }
+      else if (tab === 'anomalies') setAnomalies(service.detectAnomalies(br));
+      else if (tab === 'recommendations') { setRecommendations(service.getRecommendations()); }
     } catch (e) {
       toast.error('تعذر تحميل التحليلات', e instanceof Error ? e.message : undefined);
     } finally { setLoading(false); }
@@ -139,6 +168,63 @@ export const RestaurantIntelligencePage: React.FC = () => {
     { key: 'gp', header: 'المجدول / الفجوة', render: (r) => r.scheduled === null ? <span className="text-muted">لا جدول منشور</span> : <span className={r.gap! < 0 ? 'font-bold text-danger' : 'text-success'}>{r.scheduled} ({r.gap! > 0 ? '+' : ''}{r.gap})</span> },
     { key: 'l', header: 'الضغط', render: (r) => <span className={`font-bold ${demandClass[r.level]}`}>{demandLabel[r.level]}</span> },
     { key: 'bar', header: '', render: (r) => <div className="h-2 w-32 rounded bg-surface-muted"><div className="h-2 rounded bg-primary" style={{ width: `${Math.min(100, (r.expectedOrders / Math.max(...(demand?.hours.map((h) => h.expectedOrders) ?? [1]), 1)) * 100)}%` }} /></div> },
+  ];
+  const confCell = (c: number) => <span className={c >= 70 ? 'font-bold text-success' : c >= 40 ? 'font-bold text-warning' : 'font-bold text-danger'}>{c}%</span>;
+  const factorsCell = (f: string[]) => <span className="block max-w-[420px] whitespace-normal text-xs text-muted">{f.join(' • ')}</span>;
+  const itemFcCols: DataTableColumn<ItemDemandRow>[] = [
+    { key: 'n', header: 'الصنف', render: (r) => <span className="font-medium">{r.name}</span> },
+    { key: 'd', header: 'متوقع/يوم', render: (r) => num.format(r.dailyExpected) },
+    { key: 'p', header: 'ذروة', render: (r) => r.peakHour !== null ? `${String(r.peakHour).padStart(2, '0')}:00` : '—' },
+    { key: 't', header: 'الاتجاه', render: (r) => r.trendPct === null ? '—' : <span className={r.trendPct >= 0 ? 'text-success' : 'text-danger'}>{r.trendPct > 0 ? '+' : ''}{num.format(r.trendPct)}%</span> },
+    { key: 'c', header: 'الثقة', render: (r) => confCell(r.confidence) },
+    { key: 'f', header: 'عوامل التوقع', render: (r) => factorsCell(r.factors) },
+  ];
+  const ingCols: DataTableColumn<IngredientNeedRow>[] = [
+    { key: 'n', header: 'المكون', render: (r) => <span className="font-medium">{r.name}</span> },
+    { key: 'need', header: 'الحاجة (7 أيام)', render: (r) => num.format(r.needQty) },
+    { key: 'av', header: 'المتاح', render: (r) => num.format(r.available) },
+    { key: 'o', header: 'كمية الاقتراح للطلب', render: (r) => r.suggestedOrderQty > 0 ? <b>{num.format(r.suggestedOrderQty)}</b> : '—' },
+    { key: 'c', header: 'الثقة', render: (r) => confCell(r.confidence) },
+  ];
+  const prepCols: DataTableColumn<PrepSuggestion>[] = [
+    { key: 'n', header: 'الصنف', render: (r) => <span className="font-medium">{r.name}</span> },
+    { key: 'e', header: 'متوقع اليوم', render: (r) => num.format(r.expectedToday) },
+    { key: 's', header: 'بِيع اليوم', render: (r) => num.format(r.soldToday) },
+    { key: 'p', header: 'كمية التحضير المقترحة', render: (r) => <b>{num.format(r.suggestedPrepQty)}</b> },
+    { key: 'c', header: 'الثقة', render: (r) => confCell(r.confidence) },
+    { key: 'f', header: 'العوامل', render: (r) => factorsCell(r.factors) },
+  ];
+  const stockoutCols: DataTableColumn<StockoutTodayRow>[] = [
+    { key: 'n', header: 'المكون', render: (r) => <span className="font-medium text-danger">{r.name}</span> },
+    { key: 'av', header: 'المتاح', render: (r) => num.format(r.available) },
+    { key: 'u', header: 'استهلاك اليوم المتوقع', render: (r) => num.format(r.expectedTodayUsage) },
+    { key: 'sh', header: 'العجز المتوقع', render: (r) => num.format(r.shortageQty) },
+    { key: 'a', header: 'الإجراء', render: (r) => r.action },
+  ];
+  const costSimCols: DataTableColumn<CostSimulationRow>[] = [
+    { key: 'n', header: 'الصنف', render: (r) => <span className="font-medium">{r.name}</span> },
+    { key: 'p', header: 'السعر', render: (r) => num.format(r.price) },
+    { key: 'c', header: 'التكلفة', render: (r) => num.format(r.cost) },
+    { key: 'nc', header: 'التكلفة بعد الزيادة', render: (r) => <b>{num.format(r.newCost)}</b> },
+    { key: 'm', header: 'الهامش قبل/بعد', render: (r) => <span className={r.newMarginPct < 0 ? 'font-bold text-danger' : 'text-warning'}>{num.format(r.marginPct)}% ← {num.format(r.newMarginPct)}%</span> },
+  ];
+  const anomalyCols: DataTableColumn<AnomalyRow>[] = [
+    { key: 'd', header: 'التاريخ', render: (r) => r.date },
+    { key: 'm', header: 'المؤشر', render: (r) => r.metric },
+    { key: 'v', header: 'القيمة', render: (r) => <b>{num.format(r.value)}</b> },
+    { key: 'mean', header: 'المتوسط', render: (r) => num.format(r.mean) },
+    { key: 'z', header: 'انحراف', render: (r) => <span className="font-bold text-danger">{r.zScore > 0 ? '+' : ''}{num.format(r.zScore)} ({r.direction === 'HIGH' ? 'مرتفع غير طبيعي' : 'منخفض غير طبيعي'})</span> },
+    { key: 'f', header: 'العوامل', render: (r) => factorsCell(r.factors) },
+  ];
+  const recCols: DataTableColumn<IntelRecommendation>[] = [
+    { key: 't', header: 'التوصية', render: (r) => <span className="font-medium">{r.title}</span> },
+    { key: 'd', header: 'الإجراء المقترح', render: (r) => r.detail },
+    { key: 'b', header: 'أساس البيانات', render: (r) => factorsCell(r.basis) },
+    { key: 'c', header: 'الثقة', render: (r) => confCell(r.confidence) },
+    { key: 's', header: 'الحالة', render: (r) => ({ OPEN: 'مفتوحة', APPLIED: 'مطبقة', DISMISSED: 'متجاهلة', MEASURED: 'قِيست نتيجتها' } as Record<string, string>)[r.status] ?? r.status },
+    { key: 'o', header: 'النتيجة المقاسة', render: (r) => r.outcome ? factorsCell([String((r.outcome as any).verdict ?? ''), `أساس: ${JSON.stringify(r.baseline)} ← حالي: ${JSON.stringify(r.outcome)}`]) : '—' },
+    { key: 'a', header: 'إجراء', render: (r) => r.status === 'OPEN' ? <span className="flex gap-1"><Button variant="secondary" onClick={async () => { try { await routed.applyRecommendation(r.id); toast.success('طُبقت التوصية'); load(); } catch (e) { toast.error('تعذر التطبيق', e instanceof Error ? e.message : undefined); } }}>تطبيق</Button><Button variant="secondary" onClick={async () => { try { await routed.dismissRecommendation(r.id); load(); } catch (e) { toast.error('تعذر', e instanceof Error ? e.message : undefined); } }}>تجاهل</Button></span>
+      : r.status === 'APPLIED' ? <Button variant="secondary" onClick={async () => { try { await routed.measureRecommendationOutcome(r.id); toast.success('قِيست النتيجة'); load(); } catch (e) { toast.error('تعذر القياس', e instanceof Error ? e.message : undefined); } }}>قياس النتيجة</Button> : null },
   ];
   const canExport = ExportService.canExport('restaurant.reports.export');
   const handleExport = () => {
@@ -223,6 +309,56 @@ export const RestaurantIntelligencePage: React.FC = () => {
             {tab === 'demand' && demand && (<div className="space-y-3">
               <p className="text-sm text-muted">متوسط {demand.weeksUsed} يوم {DAYS[demand.weekday]} خلال آخر 8 أسابيع.{demand.peakHour !== null && ` ساعة الذروة: ${String(demand.peakHour).padStart(2, '0')}:00.`}</p>
               <DataTable ariaLabel="توقع الضغط" columns={demandCols} rows={demand.hours} rowKey={(r) => String(r.hour)} emptyTitle="لا توجد بيانات" emptyDescription="لا يوجد تاريخ طلبات كافٍ لهذا اليوم." />
+            </div>)}
+            {tab === 'forecast' && (<div className="space-y-6">
+              <div><h3 className="mb-2 font-bold">أصناف ستنفد قبل نهاية اليوم — إجراء فوري</h3>
+                <DataTable ariaLabel="نفاد اليوم" columns={stockoutCols} rows={stockout} rowKey={(r) => r.productId} emptyTitle="لا نفاد متوقع اليوم" emptyDescription="كل المكونات تكفي استهلاك اليوم المتوقع." /></div>
+              <div><h3 className="mb-2 font-bold">توقع الطلب لكل صنف وساعة (يوم {DAYS[weekday]})</h3>
+                <DataTable ariaLabel="توقع الأصناف" columns={itemFcCols} rows={itemFc} rowKey={(r) => r.menuItemId} emptyTitle="لا توجد بيانات" emptyDescription="لا توجد مبيعات حديثة كافية." /></div>
+              <div><h3 className="mb-2 font-bold">اقتراح كميات التحضير لليوم</h3>
+                <DataTable ariaLabel="التحضير" columns={prepCols} rows={prepSug} rowKey={(r) => r.menuItemId} emptyTitle="لا اقتراحات" emptyDescription="لا توقعات لليوم." /></div>
+              <div><h3 className="mb-2 font-bold">احتياج المكونات (7 أيام) والكمية المقترح طلبها</h3>
+                <DataTable ariaLabel="احتياج المكونات" columns={ingCols} rows={ingNeeds} rowKey={(r) => r.productId} emptyTitle="لا احتياج" emptyDescription="لا توجد وصفات/توقعات كافية." /></div>
+            </div>)}
+            {tab === 'customers' && custBeh && (<div className="space-y-4 text-sm">
+              <div className="grid gap-3 sm:grid-cols-4">
+                <Card className="p-3">عملاء متكررون<div className="text-lg font-bold">{num.format(custBeh.repeatRatePct)}%</div><div className="text-xs text-muted">{custBeh.repeatCustomers} من {custBeh.distinctCustomers} عميل</div></Card>
+                <Card className="p-3">متوسط الفاتورة<div className="text-lg font-bold">{num.format(custBeh.avgTicket)}</div></Card>
+                <Card className="p-3">أصناف/طلب<div className="text-lg font-bold">{num.format(custBeh.avgItemsPerOrder)}</div></Card>
+                <Card className="p-3">ساعة الشراء الغالبة<div className="text-lg font-bold">{custBeh.peakHour !== null ? `${String(custBeh.peakHour).padStart(2, '0')}:00` : '—'}</div><div className="text-xs text-muted">ثقة {custBeh.confidence}%</div></Card>
+              </div>
+              <p className="text-muted">{custBeh.factors.join(' • ')}</p>
+              <div><h3 className="mb-2 font-bold">الأصناف الأكثر شراءً</h3>
+                <DataTable ariaLabel="أصناف العملاء" columns={[{ key: 'n', header: 'الصنف', render: (r: CustomerBehavior['topItems'][number]) => r.name }, { key: 'q', header: 'الكمية', render: (r: CustomerBehavior['topItems'][number]) => num.format(r.qty) }]} rows={custBeh.topItems} rowKey={(r) => r.name} emptyTitle="لا بيانات" emptyDescription="لا طلبات مرتبطة بعملاء." /></div>
+              <div><h3 className="mb-2 font-bold">القنوات وأنماط الشراء</h3>
+                <DataTable ariaLabel="قنوات العملاء" columns={[{ key: 'l', header: 'القناة', render: (r: CustomerBehavior['byChannelMode'][number]) => r.label }, { key: 'o', header: 'الطلبات', render: (r: CustomerBehavior['byChannelMode'][number]) => num.format(r.orders) }, { key: 'rev', header: 'الإيراد', render: (r: CustomerBehavior['byChannelMode'][number]) => num.format(r.revenue) }]} rows={custBeh.byChannelMode} rowKey={(r) => r.label} emptyTitle="لا بيانات" emptyDescription="" /></div>
+            </div>)}
+            {tab === 'simulate' && (<div className="space-y-6">
+              <div className="flex flex-wrap items-end gap-3">
+                <FormField label="الصنف (للمحاكاة)"><select className={input} value={simItemId} onChange={(e) => setSimItemId(e.target.value)}><option value="">اختر…</option>{prices.length ? prices.map((p) => <option key={p.menuItemId} value={p.menuItemId}>{p.name}</option>) : itemFc.map((p) => <option key={p.menuItemId} value={p.menuItemId}>{p.name}</option>)}</select></FormField>
+                <FormField label="السعر الجديد"><input type="number" min={0} step="0.01" className={`${input} w-28`} value={simPrice} onChange={(e) => setSimPrice(e.target.value)} /></FormField>
+                <FormField label="مرونة الطلب"><input type="number" step="0.1" className={`${input} w-24`} value={simElasticity} onChange={(e) => setSimElasticity(Number(e.target.value) || 0)} /></FormField>
+                <Button variant="primary" onClick={load}>محاكاة السعر</Button>
+                <FormField label="زيادة تكلفة المواد %"><input type="number" min={0} step="0.5" className={`${input} w-24`} value={costPct} onChange={(e) => setCostPct(Number(e.target.value) || 0)} /></FormField>
+                <Button variant="secondary" onClick={load}>محاكاة التكلفة</Button>
+              </div>
+              {priceSim && <div className="rounded-lg border p-3 text-sm">محاكاة «{priceSim.name}»: {priceSim.currentPrice} ← <b>{priceSim.newPrice}</b> — الكمية اليومية {priceSim.currentDailyQty} ← {priceSim.expectedDailyQty} — الربح اليومي {num.format(priceSim.currentDailyProfit)} ← <b>{num.format(priceSim.simulatedDailyProfit)}</b> ({priceSim.profitDeltaPct !== null ? `${priceSim.profitDeltaPct > 0 ? '+' : ''}${num.format(priceSim.profitDeltaPct)}%` : '—'})<div className="mt-1 text-xs text-muted">{priceSim.factors.join(' • ')}</div></div>}
+              <DataTable ariaLabel="محاكاة التكلفة" columns={costSimCols} rows={costSim} rowKey={(r) => r.menuItemId} emptyTitle="لا بيانات" emptyDescription="اضغط «محاكاة التكلفة» بعد إدخال النسبة." />
+            </div>)}
+            {tab === 'anomalies' && (<div className="space-y-3">
+              <p className="text-sm text-muted">انحرافات يومية بدرجة z ≥ 2 مقابل متوسط آخر 30 يوم (طلبات/إيراد/خصومات/إلغاءات).</p>
+              <DataTable ariaLabel="الانحرافات" columns={anomalyCols} rows={anomalies} rowKey={(r) => `${r.date}-${r.metric}`} emptyTitle="لا انحرافات غير طبيعية" emptyDescription="كل المؤشرات ضمن النطاق المعتاد." />
+            </div>)}
+            {tab === 'recommendations' && (<div className="space-y-4">
+              <div className="flex flex-wrap items-end gap-3">
+                <Button variant="primary" onClick={async () => { try { await routed.generateRecommendations(branchId || undefined); toast.success('وُلدت التوصيات'); load(); } catch (e) { toast.error('تعذر التوليد', e instanceof Error ? e.message : undefined); } }}>توليد توصيات جديدة</Button>
+                <FormField label="تاريخ لقطة التوقع"><input type="date" className={input} value={snapshotDate} onChange={(e) => setSnapshotDate(e.target.value)} /></FormField>
+                <Button variant="secondary" onClick={async () => { try { const n = await routed.takeForecastSnapshot(snapshotDate, branchId || undefined); toast.success(`حُفظت ${n} نقطة توقع`); } catch (e) { toast.error('تعذر اللقطة', e instanceof Error ? e.message : undefined); } }}>حفظ لقطة توقع</Button>
+                <FormField label="قياس دقة تاريخ"><input type="date" className={input} value={accuracyDate} onChange={(e) => setAccuracyDate(e.target.value)} /></FormField>
+                <Button variant="secondary" onClick={() => { try { setAccuracy(service.measureForecastAccuracy(accuracyDate, branchId || undefined)); } catch (e) { toast.error('تعذر القياس', e instanceof Error ? e.message : undefined); } }}>قياس الدقة</Button>
+              </div>
+              {accuracy.map((a) => <div key={a.kind} className="text-sm">دقة توقع {a.kind === 'ORDERS_HOURLY' ? 'الطلبات بالساعة' : 'الأصناف'} ({a.targetDate}): متوسط خطأ مطلق <b>{a.mapePct !== null ? `${num.format(a.mapePct)}%` : '—'}</b> على {a.points} نقطة — {a.rows.slice(0, 5).map((r) => `${r.label}: توقع ${num.format(r.predicted)} / فعلي ${num.format(r.actual)}`).join(' • ')}</div>)}
+              <DataTable ariaLabel="التوصيات" columns={recCols} rows={recommendations} rowKey={(r) => r.id} emptyTitle="لا توصيات" emptyDescription="اضغط «توليد توصيات جديدة»." />
             </div>)}
           </>
         )}

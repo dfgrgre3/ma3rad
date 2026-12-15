@@ -56,6 +56,14 @@ export interface RestaurantTable {
   posY: number | null;
   waiterName: string | null;
   needsCleaning: boolean;
+  /** When the current/last cleaning started (null while waiting to be cleaned). */
+  cleaningStartedAt: string | null;
+  /** Person responsible for the current/last cleaning. */
+  cleaningAssignee: string | null;
+  /** When the last cleaning finished. */
+  cleaningFinishedAt: string | null;
+  /** When the waiter raised a help call from this table (null = none). */
+  assistanceRequestedAt: string | null;
   isActive: boolean;
   occupied: boolean;
   billRequested: boolean;
@@ -108,6 +116,10 @@ export interface RestaurantModifier {
   /** Pre-selected when the item opens in the POS. */
   isDefault?: boolean;
   rules?: ModifierRule[];
+  /** Max times this option may be selected on one line (null = unlimited). */
+  maxQuantity?: number | null;
+  /** Nested child group offered when this option is selected (combo-style). */
+  childGroupId?: string | null;
   id: string;
   groupId: string;
   name: string;
@@ -133,6 +145,8 @@ export interface RestaurantModifierGroup {
   maxSelect: number;
   /** The first N selections in this group are free of charge (0 = none). */
   freeSelectCount: number;
+  /** Service modes this group is offered in (null/empty = all modes). */
+  serviceModes?: RestaurantServiceMode[] | null;
   sortOrder: number;
   isActive: boolean;
   modifiers: RestaurantModifier[];
@@ -204,6 +218,7 @@ export interface RestaurantMenuItem {
   menuCategoryId: string | null;
   categoryName: string | null;
   description: string | null;
+  descriptionEn?: string | null;
   unitPrice: number;
   imagePath: string | null;
   spiceLevel: number | null;
@@ -348,6 +363,65 @@ export interface CreateRestaurantOrderInput {
   items: RestaurantOrderItemInput[];
 }
 
+/** An OPEN order whose current kitchen stage has not advanced within the threshold. */
+export interface RestaurantStuckOrder {
+  orderId: string;
+  orderNumber: string;
+  stage: 'NEW' | 'PREPARING' | 'READY' | 'SERVED';
+  /** Minutes since the order entered its current stage. */
+  ageMin: number;
+  /** Why it is stuck (derived from the stage), in Arabic for the UI. */
+  reason: string;
+  /** Functional source of the stall (kitchen / floor / cashier). */
+  source: string;
+  /** Delay reason recorded by staff, when one exists. */
+  delayReason: string | null;
+  waiterName: string | null;
+  tableNumber: number | null;
+  customerName: string;
+  total: number;
+  createdAt: string;
+}
+
+/** Invoice/payment/stock/approval linkage behind one order (orders-center detail). */
+export interface RestaurantOrderFinancials {
+  invoices: Array<{
+    id: string; invoiceNumber: string; date: string; total: number; paid: number;
+    remaining: number; returned: number; paymentType: string; paymentStatus: string;
+  }>;
+  payments: Array<{ invoiceNumber: string; method: string; amount: number; reference: string | null; createdAt: string | null }>;
+  consumptions: Array<{ status: string; count: number; error: string | null }>;
+  approvals: Array<{ id: string; title: string; status: string; requesterName: string | null; decidedByName: string | null; createdAt: string }>;
+}
+
+/** One occupancy episode of a table (an order seated there), for the table history view. */
+export interface RestaurantTableHistoryEntry {
+  orderId: string;
+  orderNumber: string;
+  channel: string;
+  status: RestaurantOrderStatus;
+  seatedAt: string;
+  endedAt: string;
+  /** Minutes seated (creation → billing/cancellation, or → now while open). */
+  dwellMin: number;
+  total: number;
+  guestCount: number;
+  waiterName: string | null;
+}
+
+export interface RestaurantTableHistory {
+  summary: {
+    totalOrders: number;
+    billedCount: number;
+    cancelledCount: number;
+    qrOrders: number;
+    lastQrOrderAt: string | null;
+    avgDwellMin: number | null;
+    todayOrders: number;
+  };
+  orders: RestaurantTableHistoryEntry[];
+}
+
 export interface RestaurantReservation {
   id: string;
   branchId: string;
@@ -386,6 +460,9 @@ export interface RestaurantDeliveryZone {
   minOrder: number;
   etaMinutes: number;
   branchIds: string[];
+  includedKm: number;
+  feePerKm: number;
+  serviceRadiusKm: number;
 }
 
 export type RestaurantDriverVehicle = 'MOTORCYCLE' | 'CAR' | 'BICYCLE' | 'OTHER';
@@ -408,6 +485,8 @@ export interface RestaurantDriver {
   cashSettled: number;
   /** المتبقي في ذمة المندوب = التحصيل + العهدة − ما تم توريده. */
   balance: number;
+  maxOrdersPerShift: number;
+  commissionPerDelivery: number;
 }
 
 export interface RestaurantDeliveryItem { name: string; quantity: number; }
@@ -433,6 +512,17 @@ export interface RestaurantDeliveryOrder {
   locationLat: number | null;
   locationLng: number | null;
   items: RestaurantDeliveryItem[];
+  distanceKm: number | null;
+  proofType: string | null;
+  proofRef: string | null;
+  trackingToken: string | null;
+  platformName: string | null;
+  driverLocationAt: string | null;
+  pickupCode: string | null;
+  acceptedAt: string | null;
+  outAt: string | null;
+  pickupVerifiedAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface RestaurantDriverSettlement {
@@ -529,6 +619,10 @@ export interface RestaurantCoupon {
   /** Number of redemptions and total discount cost for reports. */
   redemptionCount?: number;
   discountCost?: number;
+  /** Campaign budget cap (major units, null = unlimited) and stacking priority (higher applied first). */
+  budget?: number | null;
+  priority?: number;
+  campaignName?: string | null;
 }
 
 export interface RestaurantFeedback {
@@ -557,6 +651,14 @@ export interface RestaurantFeedback {
   cleanlinessRating: number | null;
   assignedTo: string | null;
   employeeId: string | null;
+  priority: string;
+  severity: string;
+  slaDueAt: string | null;
+  escalatedAt: string | null;
+  rootCause: string | null;
+  sourceChannel: string;
+  /** Derived: complaint past SLA and not resolved/closed. */
+  slaBreached?: boolean;
 }
 
 export type RestaurantComplaintCategory = 'FOOD_QUALITY' | 'SERVICE' | 'DELAY' | 'CLEANLINESS' | 'WRONG_ORDER' | 'PRICE' | 'OTHER';

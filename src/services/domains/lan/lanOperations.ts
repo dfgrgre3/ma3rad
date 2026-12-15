@@ -25,6 +25,10 @@ import { RESTAURANT_PREP_PLAN_LAN_OPS } from '../restaurant/restaurantPrepPlanLa
 import { RestaurantPrepPlanService } from '../restaurant/RestaurantPrepPlanService';
 import { RESTAURANT_SCHEDULED_REPORT_LAN_OPS } from '../restaurant/restaurantScheduledReportLanOps';
 import { RestaurantScheduledReportService } from '../restaurant/RestaurantScheduledReportService';
+import { RestaurantUnifiedReportsService } from '../restaurant/RestaurantUnifiedReportsService';
+import { RESTAURANT_UNIFIED_REPORTS_LAN_OPS } from '../restaurant/restaurantUnifiedReportsLanOps';
+import { RestaurantScopedSettingsService } from '../restaurant/RestaurantScopedSettingsService';
+import { RESTAURANT_SCOPED_SETTINGS_LAN_OPS } from '../restaurant/restaurantScopedSettingsLanOps';
 import { RESTAURANT_NUTRITION_LAN_OPS } from '../restaurant/restaurantNutritionLanOps';
 import { RESTAURANT_PREP_LAN_OPS } from '../restaurant/restaurantPrepLanOps';
 import { RestaurantPrepService } from '../restaurant/RestaurantPrepService';
@@ -37,6 +41,8 @@ import { RESTAURANT_FOOD_SAFETY_LAN_OPS } from '../restaurant/restaurantFoodSafe
 import { RESTAURANT_EQUIPMENT_LAN_OPS } from '../restaurant/restaurantEquipmentLanOps';
 import { RestaurantFoodSafetyService } from '../restaurant/RestaurantFoodSafetyService';
 import { RestaurantEquipmentService } from '../restaurant/RestaurantEquipmentService';
+import { RestaurantIntelligenceService } from '../restaurant/RestaurantIntelligenceService';
+import { RESTAURANT_INTELLIGENCE_LAN_OPS } from '../restaurant/restaurantIntelligenceLanOps';
 import { RestaurantHaccpService } from '../restaurant/RestaurantHaccpService';
 import { RESTAURANT_STOCK_CONTROL_LAN_OPS } from '../restaurant/restaurantStockControlLanOps';
 import { RestaurantStockControlService } from '../restaurant/RestaurantStockControlService';
@@ -330,7 +336,7 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_LAN_OPS) {
     // updateKitchenStatus/voidOrderItem await the recipe-production link (durable manufacturing calls);
     // reservation writes await the cashier deposit-movement durable path.
-    if (method === 'updateKitchenStatus' || method === 'voidOrderItem' || method === 'saveReservation' || method === 'updateReservationStatus' || method === 'refundReservationDeposit' || method === 'issueGiftCard' || method === 'cancelGiftCard' || method === 'setGiftCardFrozen') {
+    if (method === 'updateKitchenStatus' || method === 'voidOrderItem' || method === 'saveReservation' || method === 'updateReservationStatus' || method === 'refundReservationDeposit' || method === 'issueGiftCard' || method === 'cancelGiftCard' || method === 'setGiftCardFrozen' || method === 'reloadGiftCard' || method === 'transferGiftCard') {
       asyncForward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
     } else {
       forward(`restaurant.${method}`, 'restaurant_order', () => new RestaurantService(), method);
@@ -489,6 +495,8 @@ export function registerSalesLanOperations(): void {
   for (const method of MENU_ENGINEERING_LAN_OPS) forward(`menuEngineering.${method}`, 'restaurant_menu', () => new MenuEngineeringService(), method);
   for (const method of RESTAURANT_RECIPE_LAN_OPS) forward(`restaurantRecipes.${method}`, 'restaurant_recipe', () => new RestaurantRecipeService(), method);
   for (const method of RESTAURANT_SCHEDULED_REPORT_LAN_OPS) forward(`restaurantScheduledReport.${method}`, 'restaurant_scheduled_report', () => new RestaurantScheduledReportService(), method);
+  for (const method of RESTAURANT_UNIFIED_REPORTS_LAN_OPS) forward(`restaurantUnifiedReports.${method}`, 'restaurant_saved_reports', () => new RestaurantUnifiedReportsService(), method);
+  for (const method of RESTAURANT_SCOPED_SETTINGS_LAN_OPS) forward(`restaurantScopedSettings.${method}`, 'restaurant_scoped_settings', () => new RestaurantScopedSettingsService(), method);
   for (const method of RESTAURANT_PREP_PLAN_LAN_OPS) {
     if (method === 'createPurchaseRequest') {
       asyncForward(`restaurantPrepPlan.${method}`, 'restaurant_prep_plan', () => new RestaurantPrepPlanService(), method);
@@ -502,6 +510,7 @@ export function registerSalesLanOperations(): void {
   for (const method of RESTAURANT_HACCP_LAN_OPS) forward(`restaurantHaccp.${method}`, 'restaurant_haccp', () => new RestaurantHaccpService(), method);
   for (const method of RESTAURANT_FOOD_SAFETY_LAN_OPS) forward(`restaurantFoodSafety.${method}`, 'restaurant_haccp', () => new RestaurantFoodSafetyService(), method);
   for (const method of RESTAURANT_EQUIPMENT_LAN_OPS) forward(`restaurantEquipment.${method}`, 'restaurant_haccp', () => new RestaurantEquipmentService(), method);
+  for (const method of RESTAURANT_INTELLIGENCE_LAN_OPS) forward(`restaurantIntelligence.${method}`, 'restaurant_intelligence', () => new RestaurantIntelligenceService(), method);
   for (const method of RESTAURANT_STOCK_CONTROL_LAN_OPS) {
     if (method === 'approveCount') {
       asyncForward(`restaurantStockControl.${method}`, 'restaurant_stock_control', () => new RestaurantStockControlService(), method);
@@ -714,15 +723,22 @@ export function registerSnapshotOperation(): void {
 export function registerRestaurantReadOperations(): void {
   const getKdsSnapshot = () => {
     const menuSvc = new RestaurantMenuService();
+    const allItems = menuSvc.getMenuItems({ includeHidden: true });
     const prepByMenuItem = Object.fromEntries(
-      menuSvc.getMenuItems({ includeHidden: true })
+      allItems
         .filter((m) => m.prepMinutes && m.prepMinutes > 0)
         .map((m) => [m.id, m.prepMinutes as number]),
+    );
+    const allergensByMenuItem = Object.fromEntries(
+      allItems
+        .filter((m) => (m.allergens?.trim().length ?? 0) > 0)
+        .map((m) => [m.id, m.allergens as string]),
     );
     return {
       orders: new RestaurantService().getOpenOrders(),
       stations: menuSvc.getStations().filter((s) => s.isActive),
       prepByMenuItem,
+      allergensByMenuItem,
     };
   };
   query('restaurantRead.getOpenOrders', () => new RestaurantService().getOpenOrders());
@@ -735,6 +751,7 @@ export function registerRestaurantReadOperations(): void {
     sections: ReturnType<RestaurantService['getSections']>;
     orders: ReturnType<RestaurantService['getOpenOrders']>;
     reservations: ReturnType<RestaurantService['getReservations']>;
+    stats: ReturnType<RestaurantService['getFloorTodayStats']>;
   }>('restaurantRead.getFloorState', (args) => {
     const svc = new RestaurantService();
     const date = typeof args?.date === 'string' && args.date ? args.date : localDateString();
@@ -743,6 +760,7 @@ export function registerRestaurantReadOperations(): void {
       sections: svc.getSections().filter((s) => s.isActive),
       orders: svc.getOpenOrders(),
       reservations: svc.getReservations(date).filter((r) => r.tableId && (r.status === 'PENDING' || r.status === 'CONFIRMED')),
+      stats: svc.getFloorTodayStats(date),
     };
   });
 }

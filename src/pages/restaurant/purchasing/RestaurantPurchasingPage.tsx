@@ -8,7 +8,7 @@ import { DataTable, type DataTableColumn } from '../../../components/ui/DataTabl
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
-import type { ReorderSuggestion } from '../../../services/domains/restaurant/RestaurantPurchasingService';
+import type { PrepNeed, PurchasingCycleSummary, ReorderSuggestion } from '../../../services/domains/restaurant/RestaurantPurchasingService';
 import { createRoutedRestaurantPurchasingService } from '../../../services/domains/restaurant/restaurantPurchasingLanOps';
 import { RestaurantSupplierContractService, type QuoteVsContractRow } from '../../../services/domains/restaurant/RestaurantSupplierContractService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
@@ -46,6 +46,8 @@ export const RestaurantPurchasingPage: React.FC = () => {
   const [rfqId, setRfqId] = useState('');
   const [quotes, setQuotes] = useState<QuoteVsContractRow[]>([]);
   const [selected, setSelected] = useState<Record<string, string>>({});
+  const [cycle, setCycle] = useState<PurchasingCycleSummary | null>(null);
+  const [prepNeeds, setPrepNeeds] = useState<PrepNeed[]>([]);
 
   const load = () => {
     setLoading(true);
@@ -54,6 +56,8 @@ export const RestaurantPurchasingPage: React.FC = () => {
       setRows(list);
       setWarehouses(inventory.getAllWarehouses());
       try { setRfqs(contracts.getRfqs()); } catch { setRfqs([]); }
+      try { setCycle(service.getCycleSummary()); } catch { setCycle(null); }
+      try { setPrepNeeds(service.getPrepNeeds()); } catch { setPrepNeeds([]); }
       setSelected(Object.fromEntries(list.filter((s) => !s.openRequestNumber).map((s) => [key(s), String(s.suggestedQty)])));
     } catch (e: any) { toast.error('تعذر تحميل الاقتراحات', e?.message); }
     finally { setLoading(false); }
@@ -97,7 +101,9 @@ export const RestaurantPurchasingPage: React.FC = () => {
     { key: 'a', header: 'المتاح', render: (s) => s.available },
     { key: 'm', header: 'الحد الأدنى', render: (s) => s.minLevel || '—' },
     { key: 'u', header: 'استهلاك يومي', render: (s) => s.avgDailyUsage || '—' },
-    { key: 'c', header: 'يكفي لـ', render: (s) => (s.coverDays == null ? '—' : `${s.coverDays} يوم`) },
+    { key: 'c', header: 'يكفي لـ / النفاد المتوقع', render: (s) => (s.coverDays == null ? '—' : `${s.coverDays} يوم${s.expectedStockoutDate ? ` (حوالي ${s.expectedStockoutDate})` : ''}`) },
+    { key: 'oo', header: 'تحت الطلب', render: (s) => s.onOrderQty ? s.onOrderQty : '—' },
+    { key: 'prep', header: 'احتياج التحضير', render: (s) => s.prepNeededQty ? <span className="text-warning font-bold">{s.prepNeededQty}</span> : '—' },
     {
       key: 'r', header: 'السبب', render: (s) => (
         <span className={`rounded-full px-2 py-0.5 text-xs ${s.reason === 'STOCKOUT_FORECAST' ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>
@@ -122,7 +128,7 @@ export const RestaurantPurchasingPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-6" dir="rtl">
-      <PageHeader title="مشتريات المطعم" description="طلب شراء تلقائي عند الوصول للحد الأدنى أو توقع نفاد الخامات، ثم متابعة الدورة: موافقة ← عروض أسعار ← أمر شراء ← استلام ← فاتورة ← سداد"
+      <PageHeader title="مشتريات المطعم" description="دورة شراء متكاملة من الاحتياج: إعادة طلب تلقائي مرتبط باستهلاك 14 يومًا واحتياجات دفعات التحضير وتاريخ النفاد المتوقع ← موافقة ← RFQ ومقارنة موردين بالعقد ← أمر شراء بتأكيد المورد ← استلام كامل/جزئي ورفض غير المطابق ← مطابقة ثلاثية وتكلفة وصول ← مرتجعات وتقييم موردين وسداد"
         actions={(
           <div className="flex gap-2">
             <Button variant="secondary" leadingIcon={<RefreshCw size={16} />} onClick={load}>تحديث</Button>
@@ -140,6 +146,26 @@ export const RestaurantPurchasingPage: React.FC = () => {
         <StatCard label="مغطاة بطلبات مفتوحة" value={rows.length - pending.length} icon={<ClipboardList size={18} />} />
         <StatCard label="تكلفة تقديرية للمحدد" value={currency.format(cost)} icon={<ShoppingBag size={18} />} />
       </div>
+
+      {cycle && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <StatCard label="طلبات بانتظار الاعتماد" value={String(cycle.pendingRequests)} tone={cycle.pendingRequests ? 'warning' : 'success'} />
+          <StatCard label="عروض أسعار مفتوحة (RFQ)" value={String(cycle.openRfqs + cycle.approvedRequests)} hint={`معتمدة بلا أمر: ${cycle.approvedRequests}`} tone="default" />
+          <StatCard label="أوامر بانتظار تأكيد المورد" value={String(cycle.ordersAwaitingConfirmation)} hint={`مؤكدة: ${cycle.confirmedOrders} • جزئية: ${cycle.partialOrders}`} tone="default" />
+          <StatCard label="أوامر متأخرة التوريد" value={String(cycle.overdueOrders)} tone={cycle.overdueOrders ? 'danger' : 'success'} />
+        </div>
+      )}
+
+      {prepNeeds.length > 0 && (
+        <Card className="p-4">
+          <div className="mb-2 text-sm font-semibold">احتياجات خطة التحضير المفتوحة (مواد خام متبقية: مخطط − مستهلك)</div>
+          <table className="w-full text-xs">
+            <thead><tr className="text-muted"><th className="p-1 text-start">الخامة</th><th className="p-1 text-start">المخزن المقترح</th><th className="p-1 text-start">المتبقي المطلوب</th><th className="p-1 text-start">دفعات التحضير</th></tr></thead>
+            <tbody>{prepNeeds.map((p, i) => <tr key={i} className="border-t"><td className="p-1 font-medium">{p.productName}</td><td className="p-1">{p.warehouseName ?? '—'}</td><td className="p-1 font-bold">{p.remainingQty}</td><td className="p-1 text-muted">{p.batchNumbers.join('، ')}</td></tr>)}</tbody>
+          </table>
+          <p className="mt-2 text-[11px] text-muted">تُدمج احتياجات التحضير تلقائيًا في الكمية المقترحة لاقتراحات إعادة الطلب أعلاه (تُسند مرة واحدة لمخزن الفرع الأول).</p>
+        </Card>
+      )}
 
       <Card className="p-3">
         <div className="mb-1 text-sm font-semibold">دورة المشتريات</div>

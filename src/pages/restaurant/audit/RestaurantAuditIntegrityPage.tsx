@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ShieldCheck, ShieldAlert, RefreshCw, Search, ChevronDown, ChevronUp, Fingerprint } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, RefreshCw, Search, ChevronDown, ChevronUp, Fingerprint, Printer, Archive } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -12,7 +12,12 @@ import {
   RestaurantAuditIntegrityService,
   type AuditIntegrityEntry,
   type AuditIntegrityReport,
+  type AuditRetentionInfo,
+  type AuditTrailStats,
+  type AuditVerificationRecord,
 } from '../../../services/domains/restaurant/RestaurantAuditIntegrityService';
+import { buildExportHtml, printHtml } from '../../../utils/export/export';
+import { RestaurantExportBar, RESTAURANT_EXPORT_PERMISSION } from '../shared/RestaurantExportBar';
 
 const time = (value: string) => {
   const date = new Date(value);
@@ -42,6 +47,9 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
   const [report, setReport] = useState<AuditIntegrityReport | null>(null);
   const [appendOnly, setAppendOnly] = useState<boolean | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [retention, setRetention] = useState<AuditRetentionInfo | null>(null);
+  const [stats, setStats] = useState<AuditTrailStats | null>(null);
+  const [lastCheck, setLastCheck] = useState<AuditVerificationRecord | null>(null);
   const [filters, setFilters] = useState({ module: 'RESTAURANT', search: '', dateFrom: '', dateTo: '' });
 
   const load = useCallback(() => {
@@ -55,6 +63,11 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
         limit: 500,
       }));
       setAppendOnly(service.isAppendOnlyEnforced());
+      try {
+        setRetention(service.getRetentionInfo());
+        setStats(service.getTrailStats());
+        setLastCheck(service.getLastVerification());
+      } catch { /* retention/stats need audit.view — entries above already gated */ }
     } catch (e) {
       toast.error('تعذر تحميل سجل الرقابة', e instanceof Error ? e.message : undefined);
     } finally {
@@ -66,8 +79,9 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
 
   const verify = () => {
     try {
-      const result = service.verifyChain();
+      const result = service.verifyAndRecord();
       setReport(result);
+      setLastCheck(service.getLastVerification());
       if (result.healthy) toast.success(`السلسلة سليمة — تم فحص ${result.checked} سجلاً`);
       else toast.warning(`تم اكتشاف ${result.issues.length} مخالفة في السجل`);
     } catch (e) {
@@ -75,11 +89,41 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
     }
   };
 
+  const exportColumns = [
+    { key: 'time', label: 'الوقت' }, { key: 'user', label: 'المستخدم' }, { key: 'action', label: 'الإجراء' },
+    { key: 'branch', label: 'الفرع' }, { key: 'device', label: 'الجهاز' }, { key: 'ip', label: 'عنوان الاتصال' },
+    { key: 'record', label: 'السجل' }, { key: 'status', label: 'الحالة' }, { key: 'reason', label: 'السبب' },
+    { key: 'evidence', label: 'الدليل/المرفق' }, { key: 'hash', label: 'البصمة' },
+  ];
+  const exportRows = (list: AuditIntegrityEntry[]) => list.map((r) => ({
+    time: r.createdAt, user: r.userName, action: r.action, branch: r.branchName ?? r.branchId ?? '',
+    device: r.deviceCode ?? '', ip: r.ipAddress ?? '', record: r.recordId ?? '', status: r.status,
+    reason: r.reason ?? '', evidence: r.evidenceName ?? '', hash: r.recordHash ?? '',
+  }));
+
+  const printReport = () => {
+    try {
+      printHtml(buildExportHtml({
+        title: 'تقرير تدقيق — سجل العمليات وسلامة السلسلة',
+        subtitle: `${filters.dateFrom || 'البداية'} → ${filters.dateTo || 'اليوم'}`,
+        columns: exportColumns, rows: exportRows(entries), permission: RESTAURANT_EXPORT_PERMISSION,
+        kpis: [
+          { label: 'إجمالي السجلات', value: String(stats?.total ?? entries.length) },
+          { label: 'الحماية من التعديل', value: appendOnly ? 'مفعّلة' : 'غير مفعّلة' },
+          { label: 'سلامة السلسلة', value: report ? (report.healthy ? 'سليمة' : `${report.issues.length} مخالفة`) : (lastCheck ? (lastCheck.healthy ? 'سليمة' : `${lastCheck.issues} مخالفة`) : 'لم يُفحص') },
+          { label: 'أيام الاحتفاظ', value: String(retention?.retentionDays ?? '—') },
+        ],
+      } as any));
+    } catch (e) {
+      toast.error('تعذرت الطباعة', e instanceof Error ? e.message : undefined);
+    }
+  };
+
   const columns: DataTableColumn<AuditIntegrityEntry>[] = [
     { key: 'time', header: 'الوقت', render: (r) => <span className="text-xs">{time(r.createdAt)}</span> },
     { key: 'actor', header: 'المستخدم', render: (r) => <span className="font-medium">{r.userName}</span> },
     { key: 'action', header: 'الإجراء', render: (r) => r.action },
-    { key: 'branch', header: 'الفرع', render: (r) => <span className="text-xs">{r.branchId ?? '—'}</span> },
+    { key: 'branch', header: 'الفرع', render: (r) => <span className="text-xs">{r.branchName ?? r.branchId ?? '—'}</span> },
     { key: 'device', header: 'الجهاز', render: (r) => <span className="font-mono text-xs">{r.deviceCode ?? '—'}</span> },
     { key: 'record', header: 'السجل', render: (r) => <span className="font-mono text-xs">{r.recordId ?? '—'}</span> },
     { key: 'hash', header: 'البصمة', render: (r) => (
@@ -99,6 +143,12 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
       <PageHeader
         title="رقابة سجل المطعم"
         description="كل تعديل وإلغاء وخصم واعتماد موثّق بزمنه وهوية من نفّذه والقيم قبل وبعد، بسلسلة تجزئة تمنع التلاعب."
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            <RestaurantExportBar title="سجل التدقيق" fileName="restaurant-audit-trail" columns={exportColumns} rows={exportRows(entries)} />
+            <Button variant="secondary" leadingIcon={<Printer size={16} />} onClick={printReport} disabled={entries.length === 0}>طباعة تقرير المراجعة</Button>
+          </div>
+        )}
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -113,8 +163,36 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
           value={report ? (report.healthy ? 'سليمة' : `${report.issues.length} مخالفة`) : 'لم يُفحص بعد'}
           tone={report ? (report.healthy ? 'success' : 'danger') : 'warning'}
         />
-        <StatCard label="آخر فحص" value={report ? time(report.checkedAt) : '—'} tone="default" />
+        <StatCard label="آخر فحص" value={report ? time(report.checkedAt) : lastCheck ? time(lastCheck.checkedAt) : '—'} tone={lastCheck && !lastCheck.healthy ? 'danger' : 'default'} />
       </div>
+
+      {retention && (
+        <Card className="space-y-2 p-4">
+          <div className="flex items-center gap-2 font-bold"><Archive size={16} /> سياسة الاحتفاظ والأرشفة</div>
+          <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
+            <div>أيام الاحتفاظ قبل الأرشفة: <b>{retention.retentionDays}</b></div>
+            <div>إجمالي السجلات: <b>{retention.totalEntries}</b>{stats ? <span className="text-muted"> (اليوم {stats.today} · فاشلة {stats.failed} · موافقات/رفض {stats.approvals})</span> : null}</div>
+            <div>أقدم سجل: <b>{retention.oldestEntryAt ? time(retention.oldestEntryAt) : '—'}</b></div>
+            <div>سجلات مؤرشفة: <b>{retention.archivedRecords}</b> في {retention.archives.length} أرشيف</div>
+          </div>
+          {retention.archives.length > 0 ? (
+            <ul className="space-y-1 text-xs">
+              {retention.archives.map((a) => (
+                <li key={a.id} className="flex flex-wrap items-center gap-2 rounded bg-surface-muted p-2">
+                  <span className="font-mono">{a.archiveName}</span>
+                  <span>{a.dateFrom} ← {a.dateTo}</span>
+                  <span>{a.recordCount} سجل</span>
+                  <span className="rounded-full bg-surface px-2 py-0.5">{a.status}</span>
+                  {a.checkpointHash && <span className="font-mono" title={a.checkpointHash}>نقطة سلسلة: {a.checkpointHash.slice(0, 10)}…</span>}
+                  {a.checksumSha256 && <span className="font-mono" title={a.checksumSha256}>SHA: {a.checksumSha256.slice(0, 10)}…</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-muted">لا أرشيفات احتفاظ مسجلة بعد — تُنشأ الأرشيفات المشفرة عند تجاوز السجلات فترة الاحتفاظ، وتبقى نقطة السلسلة موثقة للتحقق.</p>
+          )}
+        </Card>
+      )}
 
       {report && !report.healthy && (
         <Card className="border-danger p-4">
@@ -199,6 +277,10 @@ export const RestaurantAuditIntegrityPage: React.FC = () => {
                 <div className="space-y-1 text-xs">
                   <div>المصدر: {r.source}</div>
                   <div>الحالة: {r.status}</div>
+                  <div>عنوان الاتصال: {r.ipAddress ?? '—'}</div>
+                  <div>الصفحة: {r.page ?? '—'}</div>
+                  {r.reason && <div>السبب: {r.reason}</div>}
+                  {r.evidenceName && <div>الدليل/المرفق: {r.evidenceName}</div>}
                   <div className="break-all">البصمة السابقة: {r.prevHash ?? '—'}</div>
                   <div className="break-all">البصمة: {r.recordHash ?? '—'}</div>
                 </div>

@@ -4,7 +4,14 @@ type MenuItem = {
   id: string;
   name: string;
   description?: string | null;
+  descriptionEn?: string | null;
   price: number;
+  imageUrl?: string | null;
+  nutrition?: {
+    servingSize: string | null; calories: number | null; proteinG: number | null; carbsG: number | null;
+    fatG: number | null; saturatedFatG: number | null; sugarG: number | null; fiberG: number | null; sodiumMg: number | null;
+    allergens: string[]; crossContamination: string | null;
+  } | null;
   modifierGroups?: Array<{
     id: string;
     name: string;
@@ -17,6 +24,7 @@ type MenuItem = {
 type Category = { id: string; name: string; items: MenuItem[] };
 type Menu = {
   restaurantName: string;
+  branding?: { name: string; logoUrl: string | null; primaryColor: string; phone: string | null; address: string | null };
   tableLabel?: string;
   categories: Category[];
   modes?: Array<'TAKEAWAY' | 'DELIVERY'>;
@@ -24,6 +32,11 @@ type Menu = {
   open?: boolean;
   hours?: string;
 };
+const STR = {
+  ar: { search: 'ابحث في المنيو…', all: 'الكل', cart: 'السلة', send: 'إرسال الطلب', total: 'الإجمالي', add: 'إضافة', track: 'تتبع الطلب', promo: 'كود الخصم', schedule: 'وقت الاستلام/التوصيل', saveAddr: 'حفظ العنوان', savedAddr: 'عناوين محفوظة', reorder: 'إعادة الطلب', rate: 'قيّم طلبك', contact: 'تواصل مع المطعم', recommended: 'يكمل وجبتك', avoidAllergen: 'تجنّب حساسية', calories: 'سعرة', protein: 'بروتين' },
+  en: { search: 'Search menu…', all: 'All', cart: 'Cart', send: 'Place order', total: 'Total', add: 'Add', track: 'Track order', promo: 'Coupon code', schedule: 'Pickup/delivery time', saveAddr: 'Save address', savedAddr: 'Saved addresses', reorder: 'Reorder', rate: 'Rate your order', contact: 'Contact restaurant', recommended: 'Complete your meal', avoidAllergen: 'Avoid allergen', calories: 'kcal', protein: 'protein' },
+} as const;
+type Lang = keyof typeof STR;
 type CartLine = {
   menuItemId: string;
   name: string;
@@ -71,6 +84,48 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
   const [cartOpen, setCartOpen] = useState(false);
   const [paymentProvider, setPaymentProvider] = useState<'CARD' | 'WALLET' | 'CASH'>('CARD');
   const [trackingRef, setTrackingRef] = useState('');
+  const [lang, setLang] = useState<Lang>(() => { try { return (localStorage.getItem('public-lang') as Lang) || 'ar'; } catch { return 'ar'; } });
+  const t = STR[lang];
+  const [search, setSearch] = useState('');
+  const [avoidAllergen, setAvoidAllergen] = useState('');
+  const [promo, setPromo] = useState('');
+  const [scheduledFor, setScheduledFor] = useState('');
+  const [addresses, setAddresses] = useState<Array<{ id: string; label: string | null; address: string; zone: string | null }>>([]);
+  const [savedOrders, setSavedOrders] = useState<Array<{ ref: string; at: string; items: CartLine[] }>>(() => {
+    try { return JSON.parse(localStorage.getItem(`public-orders-${mode}-${token ?? ''}`) || '[]'); } catch { return []; }
+  });
+  const [rating, setRating] = useState(0);
+  const [requestId, setRequestId] = useState(() => Math.random().toString(36).slice(2) + Date.now().toString(36));
+  const cartKey = `public-cart-${mode}-${token ?? ''}`;
+  useEffect(() => { try { localStorage.setItem('public-lang', lang); } catch { /* ignore */ } }, [lang]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(cartKey);
+      if (raw) setCart(JSON.parse(raw));
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { try { localStorage.setItem(cartKey, JSON.stringify(cart)); } catch { /* ignore */ } }, [cart, cartKey]);
+  useEffect(() => {
+    if (mode !== 'ONLINE' || phone.replace(/\D/g, '').length < 8) return;
+    let alive = true;
+    api<Array<{ id: string; label: string | null; address: string; zone: string | null }>>(`/api/o/addresses?phone=${encodeURIComponent(phone)}`)
+      .then((list) => { if (alive) setAddresses(list); }).catch(() => { /* optional */ });
+    return () => { alive = false; };
+  }, [phone, mode]);
+  // Live tracking: poll status while an order is in flight.
+  useEffect(() => {
+    if (!trackingRef) return;
+    const tick = async () => {
+      try {
+        if (mode === 'QR' && token) { const r = await api<{ status: string; amount: number }>(`/api/m/${token}/orders/${encodeURIComponent(trackingRef)}/pay`); setOrderStatus(r.status === 'PAID' ? `مدفوع — ${money(r.amount)}` : `قيد الدفع — ${money(r.amount)}`); }
+        else if (mode === 'ONLINE') { const s = await api<{ stage: string; total: number }>(`/api/o/orders/${encodeURIComponent(trackingRef)}`); setOrderStatus(`حالة الطلب: ${s.stage} — ${money(s.total)}`); }
+      } catch { /* keep last status */ }
+    };
+    void tick();
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void tick(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [trackingRef, mode, token]);
 
   useEffect(() => {
     let alive = true;
@@ -119,6 +174,23 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
     () => menu?.categories.find((category) => category.id === categoryId) ?? menu?.categories[0],
     [categoryId, menu]
   );
+  const allergenOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const c of menu?.categories ?? []) for (const i of c.items) for (const a of i.nutrition?.allergens ?? []) s.add(a);
+    return [...s];
+  }, [menu]);
+  const nameOf = (item: MenuItem) => lang === 'en' ? item.name : item.name;
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (activeCategory?.items ?? []).filter((i) =>
+      (!q || i.name.toLowerCase().includes(q) || (i.description ?? '').toLowerCase().includes(q))
+      && (!avoidAllergen || !(i.nutrition?.allergens ?? []).includes(avoidAllergen)));
+  }, [activeCategory, search, avoidAllergen]);
+  const recommendations = useMemo(() => {
+    if (!cart.length || !menu) return [];
+    const inCart = new Set(cart.map((l) => l.menuItemId));
+    return menu.categories.flatMap((c) => c.items).filter((i) => !inCart.has(i.id)).slice(0, 6);
+  }, [cart, menu]);
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
   const cartTotal = cart.reduce((sum, line) => sum + line.price * line.quantity, 0);
 
@@ -203,11 +275,11 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
       } else if (mode === 'KIOSK') {
         result = await api('/api/k/orders', { method: 'POST', body: JSON.stringify({ items, guestName }) });
       } else if (mode === 'QR' && token) {
-        result = await api(`/api/m/${token}/orders`, { method: 'POST', body: JSON.stringify({ items, guestName, guestCount }) });
+        result = await api(`/api/m/${token}/orders`, { method: 'POST', body: JSON.stringify({ items, guestName, guestCount, couponCode: promo || undefined, clientRequestId: requestId }) });
       } else if (mode === 'ONLINE') {
         const created = await api<{ orderNumber?: string; ref: string }>('/api/o/orders', {
           method: 'POST',
-          body: JSON.stringify({ items, mode: onlineMode, customerName: guestName, phone, address: onlineMode === 'DELIVERY' ? address : undefined, zone: onlineMode === 'DELIVERY' ? zone : undefined }),
+          body: JSON.stringify({ items, mode: onlineMode, customerName: guestName, phone, address: onlineMode === 'DELIVERY' ? address : undefined, zone: onlineMode === 'DELIVERY' ? zone : undefined, couponCode: promo || undefined, scheduledFor: scheduledFor || undefined, clientRequestId: requestId }),
         });
         result = { orderNumber: created.ref || created.orderNumber || '' };
       } else {
@@ -216,7 +288,13 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
       setOrderStatus(`تم إنشاء الطلب ${result.orderNumber}`);
       setTrackingRef(result.orderNumber);
       setCartOpen(false);
+      setSavedOrders((prev) => {
+        const next = [{ ref: result.orderNumber, at: new Date().toISOString(), items: cart }, ...prev.filter((o) => o.ref !== result.orderNumber)].slice(0, 20);
+        try { localStorage.setItem(`public-orders-${mode}-${token ?? ''}`, JSON.stringify(next)); } catch { /* ignore */ }
+        return next;
+      });
       setCart([]);
+      setRequestId(Math.random().toString(36).slice(2) + Date.now().toString(36));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إرسال الطلب.');
     } finally {
@@ -311,9 +389,19 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
   }
 
   return (
-    <main className="min-h-screen bg-slate-50 pb-24 text-slate-900" dir="rtl">
-      <header className="sticky top-0 z-10 bg-teal-700 px-4 py-4 text-white shadow">
-        <h1 className="text-lg font-black">{menu?.restaurantName ?? 'المطعم'} — {mode === 'WAITER' ? 'تطبيق النادل' : mode === 'KIOSK' ? 'كشك الطلب الذاتي' : mode === 'QR' ? menu?.tableLabel : 'الطلب أونلاين'}</h1>
+    <main className="min-h-screen bg-slate-50 pb-24 text-slate-900" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+      <header className="sticky top-0 z-10 px-4 py-4 text-white shadow" style={{ background: menu?.branding?.primaryColor || '#0f766e' }}>
+        <div className="flex items-center gap-3">
+          {menu?.branding?.logoUrl && <img src={menu.branding.logoUrl} alt="" className="h-10 w-10 rounded-full bg-white object-contain p-1" loading="lazy" />}
+          <h1 className="text-lg font-black flex-1">{menu?.branding?.name ?? menu?.restaurantName ?? 'المطعم'} — {mode === 'WAITER' ? 'تطبيق النادل' : mode === 'KIOSK' ? 'كشك الطلب الذاتي' : mode === 'QR' ? menu?.tableLabel : 'الطلب أونلاين'}</h1>
+          <button type="button" className="rounded-full border border-white/50 px-2 py-1 text-xs font-bold" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{lang === 'ar' ? 'EN' : 'عربي'}</button>
+        </div>
+        {(menu?.branding?.phone || menu?.branding?.address) && (
+          <p className="mt-1 text-xs opacity-90">
+            {menu.branding?.phone && <a href={`tel:${menu.branding.phone}`} className="underline">{t.contact}: <span dir="ltr">{menu.branding.phone}</span></a>}
+            {menu.branding?.address && <span> • {menu.branding.address}</span>}
+          </p>
+        )}
       </header>
 
       <div className="mx-auto max-w-5xl p-3">
@@ -360,33 +448,103 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
                     {menu.zones.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
                   </select>
                 ) : null}
+                {addresses.length > 0 && (
+                  <>
+                    <label className="text-xs font-bold">{t.savedAddr}</label>
+                    <div className="flex flex-wrap gap-1">{addresses.map((a) => (
+                      <button key={a.id} type="button" className="rounded-full border border-slate-300 px-2 py-1 text-xs" onClick={() => { setAddress(a.address); setZone(a.zone ?? ''); }}>{a.label ?? a.address}</button>
+                    ))}</div>
+                  </>
+                )}
+                <button type="button" className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-50" disabled={phone.replace(/\D/g, '').length < 8 || address.trim().length < 5} onClick={async () => { try { await api('/api/o/addresses', { method: 'POST', body: JSON.stringify({ phone, address, zone }) }); setOrderStatus(t.saveAddr + ' ✓'); } catch (e) { setError(e instanceof Error ? e.message : 'تعذر حفظ العنوان'); } }}>{t.saveAddr}</button>
               </>
             )}
+            <input className="rounded-xl border border-slate-300 px-3 py-2" placeholder={t.promo} value={promo} onChange={(e) => setPromo(e.target.value)} />
+            <label className="text-xs font-bold">{t.schedule}<input type="datetime-local" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)} /></label>
           </div>
         )}
 
         {menu && (
           <>
+            <div className="mb-3 flex flex-wrap gap-2">
+              <input className="min-w-40 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" placeholder={t.search} value={search} onChange={(e) => setSearch(e.target.value)} />
+              {allergenOptions.length > 0 && (
+                <select className="rounded-xl border border-slate-300 bg-white px-2 py-2 text-sm" value={avoidAllergen} onChange={(e) => setAvoidAllergen(e.target.value)}>
+                  <option value="">{t.avoidAllergen}…</option>
+                  {allergenOptions.map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              )}
+            </div>
             <div className="mb-3 flex gap-2 overflow-x-auto">
               {menu.categories.map((category) => (
-                <button key={category.id} type="button" onClick={() => setCategoryId(category.id)} className={`whitespace-nowrap rounded-full px-4 py-2 text-sm ${categoryId === category.id ? 'bg-teal-700 text-white' : 'border border-slate-300 bg-white'}`}>
+                <button key={category.id} type="button" onClick={() => setCategoryId(category.id)} className={`whitespace-nowrap rounded-full px-4 py-2 text-sm ${categoryId === category.id ? 'text-white' : 'border border-slate-300 bg-white'}`} style={categoryId === category.id ? { background: menu.branding?.primaryColor || '#0f766e' } : undefined}>
                   {category.name}
                 </button>
               ))}
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {activeCategory?.items.map((item) => (
-                <button key={item.id} type="button" onClick={() => addItem(item)} className="rounded-2xl border border-slate-200 bg-white p-3 text-right shadow-sm">
-                  <b className="block text-sm">{item.name}</b>
-                  {item.description && <span className="mt-1 block line-clamp-2 text-xs text-slate-500">{item.description}</span>}
-                  <span className="mt-2 block font-black text-teal-700">{money(item.price)}</span>
+              {filteredItems.map((item) => (
+                <button key={item.id} type="button" onClick={() => addItem(item)} className="overflow-hidden rounded-2xl border border-slate-200 bg-white text-right shadow-sm">
+                  {item.imageUrl && <img src={item.imageUrl} alt={item.name} loading="lazy" className="h-28 w-full object-cover" />}
+                  <span className="block p-3">
+                    <b className="block text-sm">{item.name}</b>
+                    {item.description && <span className="mt-1 block line-clamp-2 text-xs text-slate-500">{item.description}</span>}
+                    {item.nutrition && (
+                      <span className="mt-1 block text-[11px] text-slate-500">
+                        {item.nutrition.calories != null && `${item.nutrition.calories} ${t.calories} `}
+                        {item.nutrition.proteinG != null && `• ${t.protein} ${item.nutrition.proteinG}g`}
+                        {item.nutrition.allergens.length > 0 && <span className="block text-red-600">⚠ {item.nutrition.allergens.join('، ')}</span>}
+                      </span>
+                    )}
+                    <span className="mt-2 block font-black text-teal-700">{money(item.price)}</span>
+                  </span>
                 </button>
               ))}
             </div>
+            {!filteredItems.length && <p className="py-6 text-center text-sm text-slate-500">لا توجد أصناف مطابقة للبحث/الفلتر — جرّب كلمة أخرى أو غيّر الفئة</p>}
+            {menu.categories.every((c) => c.items.length === 0) && <p className="py-6 text-center text-sm text-slate-500">لا توجد أصناف متاحة حاليًا في المنيو — عاود المحاولة لاحقًا</p>}
+            {recommendations.length > 0 && (
+              <div className="mt-4">
+                <h3 className="mb-2 text-sm font-black">{t.recommended}</h3>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {recommendations.map((item) => (
+                    <button key={item.id} type="button" onClick={() => addItem(item)} className="min-w-36 rounded-2xl border border-slate-200 bg-white p-3 text-right shadow-sm">
+                      {item.imageUrl && <img src={item.imageUrl} alt="" loading="lazy" className="mb-2 h-20 w-full rounded-xl object-cover" />}
+                      <b className="block text-xs">{item.name}</b>
+                      <span className="mt-1 block font-black text-teal-700">{money(item.price)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
         {error && <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {orderStatus && <p className="mt-3 rounded-xl bg-teal-50 p-3 text-sm font-bold text-teal-800">{orderStatus}</p>}
+        {mode === 'QR' && trackingRef && (
+          <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+            <b>{t.rate}</b>
+            <div className="mt-1 flex gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button key={n} type="button" className={`text-xl ${rating >= n ? 'text-amber-500' : 'text-slate-300'}`} onClick={async () => { setRating(n); try { await api(`/api/m/${token}/feedback`, { method: 'POST', body: JSON.stringify({ orderNumber: trackingRef, rating: n }) }); setOrderStatus('شكرًا! تم حفظ تقييمك.'); } catch (e) { setError(e instanceof Error ? e.message : 'تعذر حفظ التقييم'); } }}>★</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {savedOrders.length > 0 && (
+          <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3">
+            <h3 className="mb-1 text-sm font-black">طلباتي السابقة</h3>
+            {savedOrders.map((o) => (
+              <div key={o.ref} className="flex items-center justify-between border-b py-1 text-xs last:border-0">
+                <span>{o.ref} — {o.at.slice(0, 10)} ({o.items.reduce((a, l) => a + l.quantity, 0)} صنف)</span>
+                <span className="flex gap-1">
+                  <button type="button" className="rounded-full border border-slate-300 px-2 py-1 font-bold" onClick={() => { setTrackingRef(o.ref); }}>{t.track}</button>
+                  <button type="button" className="rounded-full border border-teal-600 px-2 py-1 font-bold text-teal-700" onClick={() => setCart(o.items)}>{t.reorder}</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         {trackingRef && (mode === 'QR' || mode === 'ONLINE') && (
           <button
             type="button"
@@ -428,6 +586,16 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
               <div>
                 <h2 className="text-lg font-black">{selectedItem.name}</h2>
                 <p className="mt-1 text-sm font-bold text-teal-700">{money(selectedItem.price)}</p>
+                {selectedItem.imageUrl && <img src={selectedItem.imageUrl} alt="" loading="lazy" className="mt-2 h-40 w-full rounded-2xl object-cover" />}
+                {selectedItem.nutrition && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    {selectedItem.nutrition.servingSize && `${selectedItem.nutrition.servingSize} • `}
+                    {selectedItem.nutrition.calories != null && `${selectedItem.nutrition.calories} ${t.calories} • `}
+                    {selectedItem.nutrition.proteinG != null && `${t.protein} ${selectedItem.nutrition.proteinG}g`}
+                    {selectedItem.nutrition.allergens.length > 0 && <span className="block text-red-600">⚠ {selectedItem.nutrition.allergens.join('، ')}</span>}
+                    {selectedItem.nutrition.crossContamination && <span className="block text-red-600">⚠ {selectedItem.nutrition.crossContamination}</span>}
+                  </p>
+                )}
               </div>
               <button type="button" className="rounded-full border border-slate-300 px-3 py-1 text-sm" onClick={() => setSelectedItem(null)}>إغلاق</button>
             </div>
@@ -499,6 +667,7 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
                 </div>
               </div>
             ))}
+            {mode === 'QR' && <input className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" placeholder={t.promo} value={promo} onChange={(e) => setPromo(e.target.value)} />}
             <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-4">
               <b>الإجمالي</b>
               <b className="text-lg text-teal-700">{money(cartTotal)}</b>

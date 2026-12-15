@@ -1035,10 +1035,16 @@ export function useRestaurantPos() {
     const mod = group.modifiers.find((m) => m.id === modId);
     if (!mod) return;
     const current = modalMods[group.id] ?? [];
-    const deselect = current.includes(modId);
+    const occurrences = current.filter((id) => id === modId).length;
+    const repeatable = !!mod.maxQuantity && mod.maxQuantity > 1;
+    const deselect = current.includes(modId) && !repeatable;
     if (!deselect) {
       const reason = blockedReason(mod, selectedOptions(modalMods), sizeName);
       if (reason) { toast.warning(`«${mod.name}» غير متاح`, reason); return; }
+      if (mod.maxQuantity && occurrences >= mod.maxQuantity) {
+        toast.warning(`وصلت للحد الأقصى`, `«${mod.name}» بحد أقصى ${mod.maxQuantity} مرة في الطلب.`);
+        return;
+      }
     }
     const nextGroup = deselect
       ? current.filter((m) => m !== modId)
@@ -1063,6 +1069,33 @@ export function useRestaurantPos() {
     setModalMods(next);
   }, [itemModal, groups, modalMods, modalSizeId, toast]);
 
+  /** Remove one occurrence of a repeatable modifier (maxQuantity > 1 stepper). */
+  const decrementModalMod = useCallback((group: RestaurantModifierGroup, modId: string) => {
+    const current = modalMods[group.id] ?? [];
+    const at = current.lastIndexOf(modId);
+    if (at < 0) return;
+    setModalMods((prev) => {
+      const nextGroup = (prev[group.id] ?? []).filter((_, i) => i !== at);
+      let next = { ...prev, [group.id]: nextGroup };
+      // Options requiring the removed one go with it (same cascade as toggle-off).
+      let changed = true;
+      while (changed) {
+        changed = false;
+        const names = new Set(
+          Object.entries(next).flatMap(([gid, ids]) => ids.map((id) => groups.find((g) => g.id === gid)?.modifiers.find((m) => m.id === id)?.name).filter((n): n is string => !!n)),
+        );
+        for (const g of groups) {
+          const keep = (next[g.id] ?? []).filter((id) => {
+            const m = g.modifiers.find((x) => x.id === id);
+            return !(m && (m.rules ?? []).some((r) => r.type === 'REQUIRES' && r.targetName && !names.has(r.targetName)));
+          });
+          if (keep.length !== (next[g.id] ?? []).length) { next = { ...next, [g.id]: keep }; changed = true; }
+        }
+      }
+      return next;
+    });
+  }, [modalMods, groups]);
+
   /** Why a modifier cannot be picked right now (rules vs. current size / selection), or null. */
   const modifierBlockedReason = useCallback((group: RestaurantModifierGroup, modId: string): string | null => {
     if (!itemModal) return null;
@@ -1074,10 +1107,21 @@ export function useRestaurantPos() {
     return blockedReason(mod, selected, itemModal.item.sizes.find((z) => z.id === modalSizeId)?.name ?? null);
   }, [itemModal, groups, modalMods, modalSizeId]);
 
-  const modalGroups = useMemo(
-    () => (itemModal ? groupsForItem(itemModal.item, groups) : []),
-    [itemModal, groups]
-  );
+  const modalGroups = useMemo(() => {
+    if (!itemModal) return [];
+    const modeOk = (g: RestaurantModifierGroup) => !g.serviceModes?.length || g.serviceModes.includes(draft.mode);
+    const base = groupsForItem(itemModal.item, groups).filter(modeOk);
+    // Nested (combo) groups: surface a child group once its parent option is selected.
+    const selectedModIds = new Set(Object.values(modalMods).flat());
+    const childIds = new Set<string>();
+    for (const g of base) {
+      for (const m of g.modifiers) {
+        if (selectedModIds.has(m.id) && m.childGroupId) childIds.add(m.childGroupId);
+      }
+    }
+    const children = groups.filter((g) => childIds.has(g.id) && g.isActive && modeOk(g) && !base.some((b) => b.id === g.id));
+    return [...base, ...children];
+  }, [itemModal, groups, draft.mode, modalMods]);
 
   const modalPreview = useMemo(() => {
     if (!itemModal) return { modifiers: [] as PosModifierSelection[], unitPrice: 0, total: 0 };
@@ -2075,9 +2119,14 @@ export function useRestaurantPos() {
 
   const assignWaiter = useCallback(async (waiterName: string) => {
     const tableId = order?.tableId ?? (draft.tableId || null);
-    if (!tableId) { toast.error('اختر طاولة أولاً لتعيين النادل'); return; }
+    if (!tableId && !order) { toast.error('اختر طاولة أولاً لتعيين النادل'); return; }
     try {
-      await routeRestaurant(restaurant, 'setTableWaiter', tableId, waiterName.trim() || null);
+      if (order) {
+        // Order-level assignment: sets waiter attribution and mirrors the name onto its table.
+        await routeRestaurant(restaurant, 'assignOrderWaiter', order.id, waiterName.trim() || null);
+      } else if (tableId) {
+        await routeRestaurant(restaurant, 'setTableWaiter', tableId, waiterName.trim() || null);
+      }
       if (order) {
         const refreshed = restaurant.getOrder(order.id);
         if (refreshed) setOrder(refreshed);
@@ -2086,6 +2135,16 @@ export function useRestaurantPos() {
       toast.success(waiterName.trim() ? 'تم تعيين النادل' : 'تم إلغاء تعيين النادل');
     } catch (e: any) { toast.error(e?.message); }
   }, [order, draft.tableId, restaurant, toast]);
+
+  /** Move the current OPEN order to another branch (permission + stock revalidated server-side). */
+  const transferOrderToBranch = useCallback(async (branchId: string) => {
+    if (!order || !branchId || branchId === order.branchId) return;
+    try {
+      await routeRestaurant(restaurant, 'assignOrderToBranch', order.id, branchId);
+      toast.success('تم نقل الطلب إلى الفرع المستهدف');
+      newOrder();
+    } catch (e: any) { toast.error(e?.message); }
+  }, [order, restaurant, toast, newOrder]);
 
   const mergeWithTable = useCallback(async (targetTableId: string) => {
     if (!order) { toast.error('لا يوجد طلب مفتوح لدمجه'); return; }
@@ -2536,11 +2595,11 @@ export function useRestaurantPos() {
     reprintTypeSlips, setItemGroup, sendGroup, setItemMeta, sendSingleLine, moveItemToOrder, changeItemPriceNow, duplicateCartLine, duplicateOrderItem, getOrderAudit, getOpenPaid, getCancelledOrders, reopenOrderNow,
     itemModal, setItemModal, modalQty, setModalQty, modalNotes, setModalNotes, modalExclusions, setModalExclusions,
     modalSeat, setModalSeat, modalDiscount, setModalDiscount, modalPrice, setModalPrice, modalSizeId, selectModalSize,
-    modalMods, modalGroups, modalPreview, toggleModalMod, openItemModal, openOrderItemEdit, openCartLineEdit, confirmItemModal,
+    modalMods, modalGroups, modalPreview, toggleModalMod, decrementModalMod, openItemModal, openOrderItemEdit, openCartLineEdit, confirmItemModal,
     addCartLine, updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, fireHeldToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder, refreshOrder,
     changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, voidTarget, setVoidTarget, submitVoidItem, editSentItemNotes,
-    offlineOrders, offlineBillings, requestBillNow, saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
+    offlineOrders, offlineBillings, requestBillNow, saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, transferOrderToBranch, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
     defaultPrepMinutes, tablePickerOpen, setTablePickerOpen, restaurant, refreshFloor, setOrderFees, recalcOrder,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts,

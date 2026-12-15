@@ -18,6 +18,7 @@ interface PosItemModalProps {
   groups: RestaurantModifierGroup[];
   selectedMods: Record<string, string[]>;
   onToggleMod: (group: RestaurantModifierGroup, modId: string) => void;
+  onDecrementMod?: (group: RestaurantModifierGroup, modId: string) => void;
   selectedSizeId: string;
   onSize: (sizeId: string) => void;
   quantity: number;
@@ -280,8 +281,22 @@ export const PosItemModal: React.FC<PosItemModalProps> = (props) => {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {g.modifiers.filter((m) => m.isActive).map((m) => {
-                    const selected = (props.selectedMods[g.id] ?? []).includes(m.id);
+                    const count = (props.selectedMods[g.id] ?? []).filter((id) => id === m.id).length;
+                    const selected = count > 0;
                     const blocked = props.blockedReason(g, m.id);
+                    const repeatable = !!m.maxQuantity && m.maxQuantity > 1;
+                    if (repeatable) {
+                      return (
+                        <span key={m.id} className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 text-xs font-bold transition ${blocked ? 'cursor-not-allowed border-line bg-surface-sunken text-[var(--cerami-muted)] opacity-60' : selected ? 'border-primary bg-primary text-white' : 'border-line bg-surface text-ink'}`}>
+                          <button type="button" aria-label={`تقليل ${m.name}`} disabled={!selected} onClick={() => props.onDecrementMod?.(g, m.id)} className="rounded px-1 disabled:opacity-40">−</button>
+                          <button type="button" onClick={() => props.onToggleMod(g, m.id)} aria-pressed={selected} aria-disabled={!!blocked} title={blocked ?? undefined} className="px-1">
+                            {m.name}{m.priceMinor > 0 ? ` (+${fmt(m.priceMinor / 100)})` : ''}{count > 0 ? ` ×${count}` : ''}{m.isDefault ? ' ★' : ''}
+                          </button>
+                          <button type="button" aria-label={`زيادة ${m.name}`} disabled={!!blocked || (m.maxQuantity != null && count >= m.maxQuantity)} onClick={() => props.onToggleMod(g, m.id)} className="rounded px-1 disabled:opacity-40">+</button>
+                          {blocked && <span className="block w-full text-[9px] font-normal">{blocked}</span>}
+                        </span>
+                      );
+                    }
                     return (
                       <button
                         key={m.id}

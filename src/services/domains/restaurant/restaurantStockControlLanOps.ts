@@ -8,6 +8,8 @@ export const RESTAURANT_STOCK_CONTROL_LAN_OPS = [
   'disposeLot',
   'createCount',
   'saveCountLines',
+  'saveSecondCount',
+  'sweepExpiredLots',
   'submitCount',
   'approveCount',
   'rejectCount',

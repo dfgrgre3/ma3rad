@@ -43,12 +43,12 @@ export const RestaurantPosPage: React.FC = () => {
     openOrders, heldOrders, pendingOpen, setPendingOpen,
     itemModal, setItemModal, modalQty, setModalQty, modalNotes, setModalNotes,
     modalSeat, setModalSeat, modalDiscount, setModalDiscount, modalPrice, setModalPrice,
-    modalMods, modalGroups, modalPreview, toggleModalMod, openItemModal,
+    modalMods, modalGroups, modalPreview, toggleModalMod, decrementModalMod, openItemModal,
     openOrderItemEdit, openCartLineEdit, confirmItemModal,
     updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder,
     changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, voidTarget, setVoidTarget, submitVoidItem, editSentItemNotes,
-    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
+    saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, transferOrderToBranch, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
     tablePickerOpen, setTablePickerOpen,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, paymentRefs, setPaymentRefs, terminalConfirmed, setTerminalConfirmed, splitAmounts, setSplitAmounts, setSplitBillMode,
@@ -397,6 +397,7 @@ export const RestaurantPosPage: React.FC = () => {
         groups={modalGroups}
         selectedMods={modalMods}
         onToggleMod={toggleModalMod}
+        onDecrementMod={decrementModalMod}
         selectedSizeId={vm.modalSizeId}
         onSize={vm.selectModalSize}
         quantity={modalQty}
@@ -496,7 +497,7 @@ export const RestaurantPosPage: React.FC = () => {
       />
 
       <PosItemActionModal action={itemAction} currentOrderId={order?.id ?? null} openOrders={openOrders} onMove={vm.moveItemToOrder} onPrice={vm.changeItemPriceNow} onClose={() => setItemAction(null)} />
-      <PosOrderDetailsModal open={detailsOpen} order={order} paidAmount={orderPaid} getAudit={vm.getOrderAudit} onClose={() => setDetailsOpen(false)} />
+      <PosOrderDetailsModal open={detailsOpen} order={order} paidAmount={orderPaid} getAudit={vm.getOrderAudit} branches={branches} onTransferBranch={(branchId) => void transferOrderToBranch(branchId)} onClose={() => setDetailsOpen(false)} />
 
       <PosPendingModal
         open={pendingOpen}

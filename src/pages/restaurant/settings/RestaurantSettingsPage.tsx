@@ -4,6 +4,7 @@ import { printStationTest } from '../../../services/domains/restaurant/kitchenTi
 import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { Settings, Plus, Pencil, Trash2, ChefHat, Clock3, Receipt, Coins, CalendarDays, Gift, ShieldAlert, ExternalLink, Printer } from 'lucide-react';
 import { TaxRulesCard } from './TaxRulesCard';
+import { ScopedSettingsSection } from './ScopedSettingsSection';
 import { DiscountPolicyCard } from './DiscountPolicyCard';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -244,6 +245,8 @@ export const RestaurantSettingsPage: React.FC = () => {
       <RestaurantTabStrip group="settings" />
       <PageHeader title="إعدادات المطعم" description="محطات التحضير وأنماط الخدمة والقيم الافتراضية"
         actions={<Button variant="primary" loading={busy} onClick={saveSettings}>حفظ الإعدادات</Button>} />
+
+      <ScopedSettingsSection />
 
       <Card className="p-4">
         <div className="mb-1 flex items-center justify-between gap-3">

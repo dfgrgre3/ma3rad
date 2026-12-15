@@ -74,6 +74,21 @@ export const RestaurantItem360Page: React.FC = () => {
             <StatCard label="نسبة الهامش" value={report.cost.marginPct == null ? '—' : `${nf.format(report.cost.marginPct)}%`} tone="warning" />
           </div>
           <Card className="p-4">
+            <h3 className="mb-2 font-semibold">تعريف الصنف وتصنيفه</h3>
+            <p className="text-sm">{report.productName} {report.definition.sku ? `(${report.definition.sku})` : ''} • التصنيف: {report.definition.categoryName ?? report.definition.itemClass ?? '—'} • الوحدة: {report.definition.unit ?? '—'} • الحالة: {report.definition.isActive ? 'نشط' : 'غير نشط'}</p>
+            <p className="text-sm text-muted">سعر القائمة الحالي: {report.definition.menuPrice == null ? '—' : nf.format(report.definition.menuPrice)} • القنوات: {report.definition.channels ?? 'الكل'} • محطة التحضير: {report.definition.prepStation ?? '—'} • زمن التحضير المخطط: {report.definition.plannedPrepMinutes == null ? '—' : `${report.definition.plannedPrepMinutes} د`}</p>
+            {report.definition.allergens.length > 0 && <p className="text-sm text-warning">مسببات حساسية: {report.definition.allergens.join('، ')}</p>}
+            {report.definition.unavailableReason && <p className="text-sm font-bold text-danger">غير متاح حاليًا (86): {report.definition.unavailableReason}</p>}
+            <p className="text-sm">المخزون: {nf.format(report.stock.onHand)} (متاح {nf.format(report.stock.available)}، محجوز {nf.format(report.stock.reserved)}) في {report.stock.warehouses} مخزن</p>
+            <p className="text-sm">الهالك المعتمد: {nf.format(report.waste.quantity)} ({report.waste.wastePct == null ? '—' : `${nf.format(report.waste.wastePct)}%`}) بقيمة {nf.format(report.waste.value)}</p>
+            <p className="text-sm">التحضير الفعلي: {report.prep.actualAvgMinutes == null ? '—' : `${nf.format(report.prep.actualAvgMinutes)} د (متوسط)`}{report.prep.stationPerformance.length ? ` • المحطات: ${report.prep.stationPerformance.map((s) => `${s.station}: ${nf.format(s.avgMinutes)} د ×${s.orders}`).join(' · ')}` : ''}</p>
+            <p className="text-sm">تقييم العملاء: {report.feedback.avgRating == null ? 'لا تقييمات' : `${nf.format(report.feedback.avgRating)}/5 (${report.feedback.count})`} • شكاوى مرتبطة: {report.feedback.complaints}</p>
+            <p className="text-sm text-muted">أيام بلا بيع في الفترة: {report.availability.zeroSaleDays} من {report.availability.periodDays} يوم</p>
+            {report.nutrition && <p className="text-sm text-muted">غذائيًا لكل حصة ({report.nutrition.servingSize ?? '—'}): {report.nutrition.calories ?? '—'} سعرة • بروتين {report.nutrition.proteinG ?? '—'} • كربوهيدرات {report.nutrition.carbsG ?? '—'} • دهون {report.nutrition.fatG ?? '—'} • سكر {report.nutrition.sugarG ?? '—'} • صوديوم {report.nutrition.sodiumMg ?? '—'} • ألياف {report.nutrition.fiberG ?? '—'}</p>}
+            {report.previousPeriod && <p className="text-sm">مقارنة بالفترة السابقة: الكمية {nf.format(report.previousPeriod.quantity)} ({report.previousPeriod.qtyChangePct == null ? '—' : `${nf.format(report.previousPeriod.qtyChangePct)}%`}) • الإيراد {nf.format(report.previousPeriod.revenue)} ({report.previousPeriod.revenueChangePct == null ? '—' : `${nf.format(report.previousPeriod.revenueChangePct)}%`})</p>}
+            {report.suggestions.length > 0 && <div className="mt-2 rounded bg-warning-soft p-2"><h4 className="text-sm font-semibold text-warning">اقتراحات التحسين</h4><ul className="list-disc ps-5 text-sm">{report.suggestions.map((s, i) => <li key={i}>{s}</li>)}</ul></div>}
+          </Card>
+          <Card className="p-4">
             <h3 className="mb-2 font-semibold">المبيعات اليومية</h3>
             {report.daily.length === 0 ? <div className="text-sm text-muted">لا مبيعات في الفترة.</div> : (
               <div className="space-y-1">
@@ -101,6 +116,25 @@ export const RestaurantItem360Page: React.FC = () => {
               </table>
             )}
           </Card>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <Card className="p-4">
+              <h3 className="mb-2 font-semibold">المبيعات حسب الفرع والقناة والساعة</h3>
+              {report.byBranch.length === 0 ? <p className="text-sm text-muted">لا مبيعات.</p> : report.byBranch.map((b) => (
+                <p key={b.branchName} className="text-sm">• {b.branchName}: {nf.format(b.quantity)} قطعة • {nf.format(b.revenue)} • {b.orders} طلب</p>
+              ))}
+              {report.byChannel.map((c) => <p key={c.channel} className="text-sm text-muted">قناة {c.channel}: {nf.format(c.quantity)} • {nf.format(c.revenue)}</p>)}
+              {report.byHour.length > 0 && <p className="mt-2 text-xs text-muted">حسب الساعة: {report.byHour.map((h) => `${String(h.hour).padStart(2, '0')}:00 ×${nf.format(h.quantity)}`).join(' · ')}</p>}
+            </Card>
+            <Card className="p-4">
+              <h3 className="mb-2 font-semibold">تاريخ الأسعار وتغييرات الوصفة</h3>
+              {report.priceHistory.length === 0 ? <p className="text-sm text-muted">لا تغييرات أسعار مسجلة.</p> : report.priceHistory.map((p, i) => (
+                <p key={i} className="text-sm">{p.at ?? '—'} • {p.field}: {p.oldValue == null ? '—' : nf.format(p.oldValue)} ← {p.newValue == null ? '—' : nf.format(p.newValue)}{p.reason ? ` (${p.reason})` : ''}</p>
+              ))}
+              {report.recipeHistory.length === 0 ? <p className="text-sm text-muted mt-2">لا إصدارات وصفة.</p> : report.recipeHistory.map((r) => (
+                <p key={r.bomId} className="text-sm">وصفة {r.name ?? ''} v{r.version ?? '—'} • {r.status ?? '—'} • أُنشئت {r.createdAt ?? '—'}{r.updatedAt && r.updatedAt !== r.createdAt ? ` • حُدّثت ${r.updatedAt}` : ''}</p>
+              ))}
+            </Card>
+          </div>
         </>
       )}
     </div>

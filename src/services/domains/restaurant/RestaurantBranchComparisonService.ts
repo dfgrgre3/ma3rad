@@ -31,20 +31,70 @@ export interface BranchMetrics {
   laborPct: number | null;
   /** grossProfit − laborCost; null when laborCost is unknown. */
   netProfit: number | null;
+  /** Net revenue = gross sales − order discounts. */
+  netRevenue: number;
+  /** Food cost (COGS implied by gross profit) and its % of net revenue. */
+  foodCost: number;
+  foodCostPct: number;
+  discountPct: number;
+  /** Days in the period with at least one order (operating-day normalization). */
+  activeDays: number;
+  salesPerOperatingDay: number;
+  profitPerOperatingDay: number;
+  tableCount: number;
+  /** Dine-in orders per table per operating day; null when the branch has no tables. */
+  tableTurnoverPerDay: number | null;
+  rank: number;
   causes: string[];
+}
+export interface KpiDefinition { key: string; label: string; definition: string }
+export interface BestPractice { kpi: string; label: string; bestBranchId: string; bestBranchName: string; bestValue: number; worstBranchId: string; worstBranchName: string; worstValue: number; explanation: string }
+export interface BranchDrilldown {
+  branchId: string; branchName: string;
+  slowOrders: { orderId: string; orderNumber: string; avgPrepMinutes: number }[];
+  cancelledOrders: { orderId: string; orderNumber: string; createdAt: string }[];
+  topDiscountOrders: { orderId: string; orderNumber: string; discount: number }[];
+  wasteRecords: { id: string; date: string; quantity: number; value: number; reason: string | null }[];
+  lowRatings: { id: string; rating: number; createdAt: string }[];
+}
+export interface BranchPeriodDelta {
+  branchId: string; branchName: string;
+  current: { from: string | null; to: string | null; sales: number; grossProfit: number; orders: number; avgTicket: number; wastePct: number; avgServiceMinutes: number };
+  previous: { from: string; to: string; sales: number; grossProfit: number; orders: number; avgTicket: number; wastePct: number; avgServiceMinutes: number } | null;
+  changesPct: Record<string, number | null>;
+  explanations: string[];
 }
 
 export interface BranchComparison {
   periodFrom: string | null;
   periodTo: string | null;
+  periodDays: number | null;
   branches: BranchMetrics[];
   averages: {
     sales: number; grossMarginPct: number; avgServiceMinutes: number; wastePct: number; cancellationRate: number;
   };
   bestBranchId: string | null;
   worstBranchId: string | null;
+  definitions: KpiDefinition[];
+  bestPractices: BestPractice[];
+  /** Why the best branch beat the worst, quantified per KPI. */
+  topVsBottomExplanation: string[];
   generatedAt: string;
 }
+
+const KPI_DEFINITIONS: KpiDefinition[] = [
+  { key: 'sales', label: 'المبيعات الإجمالية', definition: 'مجموع بنود الطلبات غير الملغاة (quantity × unit price) داخل الفترة' },
+  { key: 'netRevenue', label: 'صافي الإيرادات', definition: 'المبيعات الإجمالية − خصومات الفواتير' },
+  { key: 'foodCostPct', label: 'Food Cost %', definition: '(صافي الإيرادات − الربح الإجمالي) ÷ صافي الإيرادات × 100' },
+  { key: 'laborPct', label: 'Labor Cost %', definition: 'إجمالي رواتب الفترة ÷ صافي الإيرادات × 100 (يتطلب صلاحية الرواتب)' },
+  { key: 'avgTicket', label: 'متوسط الفاتورة', definition: 'المبيعات الإجمالية ÷ عدد الطلبات' },
+  { key: 'avgServiceMinutes', label: 'زمن التحضير/الخدمة', definition: 'متوسط زمن تجهيز بنود الطلب (إنشاء البند ← جاهز/مُقدَّم)' },
+  { key: 'wastePct', label: 'الهالك %', definition: 'قيمة الهالك المعتمد ÷ المبيعات الإجمالية × 100' },
+  { key: 'discountPct', label: 'الخصومات %', definition: 'خصومات الفواتير ÷ المبيعات الإجمالية × 100' },
+  { key: 'cancellationRate', label: 'الإلغاءات %', definition: 'الطلبات الملغاة ÷ كل الطلبات × 100' },
+  { key: 'tableTurnoverPerDay', label: 'دوران الطاولة', definition: 'طلبات الصالة ÷ (عدد الطاولات × أيام التشغيل الفعلية)' },
+  { key: 'salesPerOperatingDay', label: 'مبيعات يوم التشغيل', definition: 'المبيعات ÷ الأيام التي بها طلبات فعليًا في الفترة (تطبيع لساعات/أيام عمل الفروع)' },
+];
 
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 
@@ -138,6 +188,19 @@ export class RestaurantBranchComparisonService {
       )) laborByBranch.set(row.branchId, major(row.grossMinor));
     }
 
+    const activeDaysByBranch = new Map<string, number>();
+    for (const row of this.db.query<any>(
+      `SELECT branch_id AS branchId, COUNT(DISTINCT date(created_at)) AS days FROM restaurant_orders WHERE 1=1 ${from.replace(/o\.created_at/g, 'created_at')} ${to.replace(/o\.created_at/g, 'created_at')} GROUP BY branch_id`, []
+    )) activeDaysByBranch.set(row.branchId, Number(row.days) || 0);
+    const tablesByBranch = new Map<string, number>();
+    for (const row of this.db.query<any>(`SELECT branch_id AS branchId, COUNT(*) AS n FROM restaurant_tables WHERE branch_id IS NOT NULL GROUP BY branch_id`, [])) {
+      tablesByBranch.set(row.branchId, Number(row.n) || 0);
+    }
+    const dineInByBranch = new Map<string, number>();
+    for (const row of this.db.query<any>(`SELECT branch_id AS branchId, COUNT(*) AS n FROM restaurant_orders WHERE table_id IS NOT NULL ${from.replace(/o\.created_at/g, 'created_at')} ${to.replace(/o\.created_at/g, 'created_at')} GROUP BY branch_id`, [])) {
+      dineInByBranch.set(row.branchId, Number(row.n) || 0);
+    }
+
     const branches: BranchMetrics[] = rows.map((row) => {
       const sales = round2(major(row.grossMinor));
       const grossProfit = round2(major(row.grossProfitMinor));
@@ -165,6 +228,17 @@ export class RestaurantBranchComparisonService {
         laborCost: laborByBranch.has(row.branchId) ? round2(laborByBranch.get(row.branchId)!) : null,
         laborPct: laborByBranch.has(row.branchId) && sales > 0 ? round2((laborByBranch.get(row.branchId)! / sales) * 100) : null,
         netProfit: laborByBranch.has(row.branchId) ? round2(grossProfit - laborByBranch.get(row.branchId)!) : null,
+        netRevenue: round2(sales - major(row.discountMinor)),
+        foodCost: round2(sales - grossProfit),
+        foodCostPct: sales > 0 ? round2(((sales - grossProfit) / sales) * 100) : 0,
+        discountPct: sales > 0 ? round2((major(row.discountMinor) / sales) * 100) : 0,
+        activeDays: activeDaysByBranch.get(row.branchId) ?? 0,
+        salesPerOperatingDay: (activeDaysByBranch.get(row.branchId) ?? 0) > 0 ? round2(sales / (activeDaysByBranch.get(row.branchId) ?? 1)) : 0,
+        profitPerOperatingDay: (activeDaysByBranch.get(row.branchId) ?? 0) > 0 ? round2(grossProfit / (activeDaysByBranch.get(row.branchId) ?? 1)) : 0,
+        tableCount: tablesByBranch.get(row.branchId) ?? 0,
+        tableTurnoverPerDay: (tablesByBranch.get(row.branchId) ?? 0) > 0 && (activeDaysByBranch.get(row.branchId) ?? 0) > 0
+          ? round2((dineInByBranch.get(row.branchId) ?? 0) / ((tablesByBranch.get(row.branchId) ?? 1) * (activeDaysByBranch.get(row.branchId) ?? 1))) : null,
+        rank: 0,
         causes: [],
       };
     });
@@ -217,13 +291,66 @@ export class RestaurantBranchComparisonService {
       averages.grossMarginPct = 0;
     }
     const sorted = [...branches].sort((a, b) => b.performanceScore - a.performanceScore);
+    sorted.forEach((b, i) => { b.rank = i + 1; });
+    // Best / worst per KPI (own practices) + quantified best-vs-worst explanation.
+    const kpiSpecs: [string, string, (b: BranchMetrics) => number | null, 'max' | 'min'][] = [
+      ['grossMarginPct', 'هامش الربح', (b) => b.grossMarginPct, 'max'],
+      ['foodCostPct', 'Food Cost', (b) => b.foodCostPct, 'min'],
+      ['avgTicket', 'متوسط الفاتورة', (b) => b.avgTicket, 'max'],
+      ['avgServiceMinutes', 'زمن التحضير', (b) => b.avgServiceMinutes, 'min'],
+      ['wastePct', 'الهالك', (b) => b.wastePct, 'min'],
+      ['discountPct', 'الخصومات', (b) => b.discountPct, 'min'],
+      ['cancellationRate', 'الإلغاءات', (b) => b.cancellationRate, 'min'],
+      ['avgRating', 'تقييم العملاء', (b) => b.avgRating, 'max'],
+      ['laborPct', 'Labor Cost', (b) => b.laborPct, 'min'],
+      ['tableTurnoverPerDay', 'دوران الطاولات', (b) => b.tableTurnoverPerDay, 'max'],
+      ['salesPerOperatingDay', 'مبيعات يوم التشغيل', (b) => b.salesPerOperatingDay, 'max'],
+    ];
+    const bestPractices: BestPractice[] = [];
+    for (const [key, label, get, dir] of kpiSpecs) {
+      const usable = branches.filter((b) => get(b) !== null);
+      if (usable.length < 1) continue;
+      const sortedKpi = [...usable].sort((x, y) => dir === 'max' ? (get(y)! - get(x)!) : (get(x)! - get(y)!));
+      const best = sortedKpi[0], worst = sortedKpi[sortedKpi.length - 1];
+      if (best.branchId === worst.branchId) continue;
+      bestPractices.push({
+        kpi: key, label, bestBranchId: best.branchId, bestBranchName: best.branchName, bestValue: round2(get(best)!),
+        worstBranchId: worst.branchId, worstBranchName: worst.branchName, worstValue: round2(get(worst)!),
+        explanation: `${label}: الأفضل «${best.branchName}» (${round2(get(best)!)}${key === 'avgTicket' || key === 'salesPerOperatingDay' ? '' : key === 'avgServiceMinutes' ? ' د' : '%'}) مقابل «${worst.branchName}» (${round2(get(worst)!)}${key === 'avgTicket' || key === 'salesPerOperatingDay' ? '' : key === 'avgServiceMinutes' ? ' د' : '%'}) — انقل ممارسة ${best.branchName} (وصفات/تجهيز/تسعير/خدمة) للفرع الأضعف`,
+      });
+    }
+    const topVsBottomExplanation: string[] = [];
+    if (sorted.length >= 2) {
+      const top = sorted[0], bottom = sorted[sorted.length - 1];
+      const lines: [string, number, number, string][] = [
+        ['هامش الربح', top.grossMarginPct, bottom.grossMarginPct, 'نقطة'],
+        ['Food Cost', top.foodCostPct, bottom.foodCostPct, 'نقطة'],
+        ['متوسط الفاتورة', top.avgTicket, bottom.avgTicket, ''],
+        ['زمن التحضير (د)', top.avgServiceMinutes, bottom.avgServiceMinutes, 'دقيقة'],
+        ['الهالك %', top.wastePct, bottom.wastePct, 'نقطة'],
+        ['الخصومات %', top.discountPct, bottom.discountPct, 'نقطة'],
+        ['الإلغاءات %', top.cancellationRate, bottom.cancellationRate, 'نقطة'],
+        ['مبيعات يوم التشغيل', top.salesPerOperatingDay, bottom.salesPerOperatingDay, ''],
+      ];
+      for (const [label, tv, bv, unit] of lines) {
+        const delta = round2(tv - bv);
+        if (delta !== 0) topVsBottomExplanation.push(`«${top.branchName}» يتفوق على «${bottom.branchName}» في ${label}: ${tv} مقابل ${bv} ${unit} (فرق ${delta > 0 ? '+' : ''}${delta})`);
+      }
+      if (top.avgRating !== null && bottom.avgRating !== null) topVsBottomExplanation.push(`تقييم العملاء: «${top.branchName}» ${top.avgRating}★ (${top.ratingCount}) مقابل «${bottom.branchName}» ${bottom.avgRating}★ (${bottom.ratingCount})`);
+      if (!topVsBottomExplanation.length) topVsBottomExplanation.push('الفرعان متكافئان في المؤشرات الرئيسية خلال الفترة.');
+    }
+    const periodDays = dateFrom && dateTo ? Math.max(1, Math.round((new Date(dateTo).getTime() - new Date(dateFrom).getTime()) / 86400000) + 1) : null;
     const comparison: BranchComparison = {
       periodFrom: dateFrom ?? null,
       periodTo: dateTo ?? null,
+      periodDays,
       branches: sorted,
       averages,
       bestBranchId: sorted[0]?.branchId ?? null,
       worstBranchId: sorted[sorted.length - 1]?.branchId ?? null,
+      definitions: KPI_DEFINITIONS,
+      bestPractices,
+      topVsBottomExplanation,
       generatedAt: new Date().toISOString(),
     };
 
@@ -237,5 +364,67 @@ export class RestaurantBranchComparisonService {
       } as unknown as object,
     });
     return comparison;
+  }
+
+  /** Drill from a comparison result down to the orders/records that caused it. */
+  public getBranchDrilldown(branchId: string, dateFrom?: string, dateTo?: string): BranchDrilldown {
+    const actor = this.requirePermission('restaurant.comparison.view');
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor, true);
+    const from = dateFrom ? `AND date(o.created_at) >= date('${dateFrom.replace(/'/g, "''")}')` : '';
+    const to = dateTo ? `AND date(o.created_at) <= date('${dateTo.replace(/'/g, "''")}')` : '';
+    const name = this.db.query<any>(`SELECT COALESCE(name, ?) AS n FROM branches WHERE id=?`, [branchId, branchId])[0]?.n ?? branchId;
+    const slowOrders = this.db.query<any>(
+      `SELECT o.id AS orderId, o.order_number AS orderNumber, AVG((julianday(i.updated_at)-julianday(i.created_at))*1440) AS mins
+         FROM restaurant_orders o JOIN restaurant_order_items i ON i.order_id=o.id AND i.kitchen_status IN ('READY','SERVED')
+        WHERE o.branch_id=? AND ${scope.clause} ${from} ${to} GROUP BY o.id HAVING mins > 5 ORDER BY mins DESC LIMIT 15`,
+      [branchId, ...scope.params]).map((r: any) => ({ orderId: r.orderId, orderNumber: r.orderNumber, avgPrepMinutes: round2(Number(r.mins)) }));
+    const cancelledOrders = this.db.query<any>(
+      `SELECT o.id AS orderId, o.order_number AS orderNumber, o.created_at AS createdAt FROM restaurant_orders o
+        WHERE o.branch_id=? AND o.status='CANCELLED' AND ${scope.clause} ${from} ${to} ORDER BY o.created_at DESC LIMIT 15`, [branchId, ...scope.params]);
+    const topDiscountOrders = this.db.query<any>(
+      `SELECT o.id AS orderId, o.order_number AS orderNumber, o.discount_minor/100.0 AS discount FROM restaurant_orders o
+        WHERE o.branch_id=? AND COALESCE(o.discount_minor,0)>0 AND ${scope.clause} ${from} ${to} ORDER BY o.discount_minor DESC LIMIT 15`, [branchId, ...scope.params])
+      .map((r: any) => ({ ...r, discount: Number(r.discount) }));
+    const wasteRecords = this.db.query<any>(
+      `SELECT id, date, quantity, total_value/100.0 AS value, reason_name AS reason FROM restaurant_waste_records
+        WHERE branch_id=? AND status='APPROVED' ${dateFrom ? `AND date >= date('${dateFrom.replace(/'/g, "''")}')` : ''} ${dateTo ? `AND date <= date('${dateTo.replace(/'/g, "''")}')` : ''}
+        ORDER BY total_value DESC LIMIT 15`, [branchId])
+      .map((r: any) => ({ id: r.id, date: r.date, quantity: Number(r.quantity), value: round2(Number(r.value)), reason: r.reason }));
+    const lowRatings = this.db.query<any>(
+      `SELECT id, rating, created_at AS createdAt FROM restaurant_feedback WHERE branch_id=? AND rating IS NOT NULL AND rating <= 2
+        ${dateFrom ? `AND date(created_at) >= date('${dateFrom.replace(/'/g, "''")}')` : ''} ${dateTo ? `AND date(created_at) <= date('${dateTo.replace(/'/g, "''")}')` : ''} ORDER BY created_at DESC LIMIT 15`, [branchId]);
+    return { branchId, branchName: name, slowOrders, cancelledOrders, topDiscountOrders, wasteRecords, lowRatings };
+  }
+
+  /** Compare one branch with itself in the immediately preceding equal-length period. */
+  public compareBranchToPreviousPeriod(branchId: string, dateFrom: string, dateTo: string): BranchPeriodDelta {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) throw new Error('فترتان صالحتان مطلوبتان (YYYY-MM-DD).');
+    const lenDays = Math.max(1, Math.round((new Date(dateTo).getTime() - new Date(dateFrom).getTime()) / 86400000) + 1);
+    const prevTo = new Date(new Date(dateFrom).getTime() - 86400000);
+    const prevFrom = new Date(prevTo.getTime() - (lenDays - 1) * 86400000);
+    const fmt = (d: Date) => d.toISOString().slice(0, 10);
+    const curAll = this.compare(dateFrom, dateTo);
+    const prevAll = this.compare(fmt(prevFrom), fmt(prevTo));
+    const cur = curAll.branches.find((b) => b.branchId === branchId);
+    const prev = prevAll.branches.find((b) => b.branchId === branchId);
+    const pick = (b: BranchMetrics | undefined) => b ? { sales: b.sales, grossProfit: b.grossProfit, orders: b.orders, avgTicket: b.avgTicket, wastePct: b.wastePct, avgServiceMinutes: b.avgServiceMinutes } : { sales: 0, grossProfit: 0, orders: 0, avgTicket: 0, wastePct: 0, avgServiceMinutes: 0 };
+    const c = pick(cur), p = pick(prev);
+    const chg = (k: keyof typeof c) => p[k] !== 0 ? round2(((c[k] - p[k]) / Math.abs(p[k])) * 100) : null;
+    const explanations: string[] = [];
+    const lbl: [keyof typeof c, string, boolean][] = [['sales', 'المبيعات', true], ['grossProfit', 'الربح الإجمالي', true], ['orders', 'الطلبات', true], ['avgTicket', 'متوسط الفاتورة', true], ['wastePct', 'الهالك %', false], ['avgServiceMinutes', 'زمن التحضير', false]];
+    for (const [k, label, higherBetter] of lbl) {
+      const v = chg(k);
+      if (v === null || v === 0) continue;
+      const good = higherBetter ? v > 0 : v < 0;
+      explanations.push(`${label}: ${v > 0 ? '+' : ''}${v}% عن الفترة السابقة (${good ? 'تحسّن' : 'تراجع'} — من ${p[k]} إلى ${c[k]})`);
+    }
+    if (!explanations.length) explanations.push('أداء الفرع مستقر تقريبًا عن الفترة السابقة.');
+    return {
+      branchId, branchName: cur?.branchName ?? prev?.branchName ?? branchId,
+      current: { from: dateFrom, to: dateTo, ...c },
+      previous: prev ? { from: fmt(prevFrom), to: fmt(prevTo), ...p } : null,
+      changesPct: { sales: chg('sales'), grossProfit: chg('grossProfit'), orders: chg('orders'), avgTicket: chg('avgTicket'), wastePct: chg('wastePct'), avgServiceMinutes: chg('avgServiceMinutes') },
+      explanations,
+    };
   }
 }

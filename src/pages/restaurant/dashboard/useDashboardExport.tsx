@@ -5,7 +5,7 @@ import { useToast } from '../../../components/ui/Toast';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import { type RestaurantDashboardOverview } from '../../../services/domains/restaurant/RestaurantReportsService';
 import { RestaurantOrder } from '../../../services/domains/restaurant/types';
-import { RestaurantDashboardLiveService } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
+import { RestaurantDashboardLiveService, type RestaurantExecutiveExtras } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
 import { fmt } from './dashboardHelpers';
 
 interface Options {
@@ -18,9 +18,10 @@ interface Options {
   range: { from?: string; to?: string };
   rangeLabel: string;
   branchName: string;
+  executive?: RestaurantExecutiveExtras | null;
 }
 
-export function useDashboardExport({ toast, liveService, branchId, kpis, overview, orders, range, rangeLabel, branchName }: Options) {
+export function useDashboardExport({ toast, liveService, branchId, kpis, overview, orders, range, rangeLabel, branchName, executive }: Options) {
   const canExport = ExportService.canExport('restaurant.reports.export');
   const buildExportOptions = () => {
     if (!overview) return null;
@@ -36,6 +37,9 @@ export function useDashboardExport({ toast, liveService, branchId, kpis, overvie
         { label: 'متوسط الفاتورة', value: fmt(overview.avgTicket) },
         { label: 'المصروفات', value: overview.expensesTotal === null ? '—' : fmt(overview.expensesTotal) },
         { label: 'صافي الربح', value: overview.netProfit === null ? '—' : fmt(overview.netProfit) },
+        { label: 'عدد الوجبات', value: executive?.mealsSold ?? '—' },
+        { label: 'تكلفة العمالة', value: executive?.laborCost == null ? '—' : fmt(executive.laborCost) },
+        { label: 'الهالك المعتمد', value: executive?.waste ? fmt(executive.waste.value) : '—' },
       ],
       columns: [
         { key: 'date', label: 'التاريخ' },

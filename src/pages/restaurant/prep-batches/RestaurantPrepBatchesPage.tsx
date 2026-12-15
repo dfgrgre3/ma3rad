@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Play, Pause, CheckCircle2, Trash2, Printer, Plus, Ban, MapPin, FlaskConical } from 'lucide-react';
+import { Play, Pause, CheckCircle2, Trash2, Printer, Plus, Ban, MapPin, FlaskConical, Thermometer, ShieldAlert, Undo2, ScanBarcode } from 'lucide-react';
+import QRCode from 'qrcode';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card, StatCard } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -25,7 +26,10 @@ type Dialog =
   | { kind: 'complete'; batch: PrepBatch }
   | { kind: 'waste'; batch: PrepBatch }
   | { kind: 'storage'; batch: PrepBatch }
-  | { kind: 'cancel'; batch: PrepBatch };
+  | { kind: 'cancel'; batch: PrepBatch }
+  | { kind: 'temp'; batch: PrepBatch }
+  | { kind: 'recall'; batch: PrepBatch }
+  | { kind: 'trace'; batch: PrepBatch };
 
 export const RestaurantPrepBatchesPage: React.FC = () => {
   const toast = useToast();
@@ -77,7 +81,8 @@ export const RestaurantPrepBatchesPage: React.FC = () => {
     openDialog({ kind: 'recipe' }, { productId: item?.productId ?? '' });
   };
 
-  const printLabel = (b: PrepBatch) => {
+  const printLabel = async (b: PrepBatch) => {
+    const qr = await QRCode.toDataURL(`PREP|${b.batchNo}|${b.productName}|exp=${b.expiresAt ?? ''}|loc=${b.storageLocation ?? ''}`, { width: 220, margin: 1 }).catch(() => '');
     const w = window.open('', '_blank', 'width=420,height=520');
     if (!w) { toast.error('تعذر فتح نافذة الطباعة'); return; }
     w.document.write(`<html dir="rtl"><head><title>بطاقة صلاحية</title><style>body{font-family:Tahoma,Arial;padding:16px;border:2px solid #000;margin:8px}h2{margin:0 0 8px}td{padding:3px 6px;font-size:14px}</style></head><body>
@@ -87,7 +92,7 @@ export const RestaurantPrepBatchesPage: React.FC = () => {
       <tr><td>تاريخ الإنتاج</td><td>${esc(dt(b.producedAt))}</td></tr>
       <tr><td>تاريخ الصلاحية</td><td><b>${esc(dt(b.expiresAt))}</b></td></tr>
       <tr><td>مكان التخزين</td><td>${esc(b.storageLocation ?? '—')}</td></tr>
-      <tr><td>المسؤول</td><td>${esc(b.preparedBy ?? '—')}</td></tr></table>
+      <tr><td>المسؤول</td><td>${esc(b.preparedBy ?? '—')}</td></tr><tr><td>الوصفة</td><td>${esc(b.bomVersion ? 'إصدار ' + b.bomVersion : '—')}</td></tr><tr><td>الحرارة</td><td>${b.storageTempC == null ? '—' : b.storageTempC + ' °C'}</td></tr></table>${qr ? `<div style="text-align:center;margin-top:8px"><img src="${qr}" width="140"><div style="font-size:11px">${esc(b.batchNo)}</div></div>` : ''}
       <script>window.onload=function(){window.print()}</script></body></html>`);
     w.document.close();
     service.markLabelPrinted(b.id).then(load).catch(() => undefined);
@@ -125,14 +130,15 @@ export const RestaurantPrepBatchesPage: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="text-right text-xs text-muted">
-                <th className="p-1.5">الدفعة</th><th>الصنف</th><th>مطلوب</th><th>منتج</th><th>فاقد</th><th>المسؤول</th><th>الإنتاج</th><th>الصلاحية</th><th>التخزين</th><th>متاح بعد الإنتاج</th><th>الحالة</th><th />
+                <th className="p-1.5">الدفعة</th><th>الصنف / الوصفة والخامات (FEFO)</th><th>مطلوب</th><th>منتج</th><th>فاقد فعلي</th><th>المسؤول</th><th>الإنتاج</th><th>الصلاحية</th><th>التخزين / الحرارة</th><th>تكلفة الوحدة</th><th>متاح</th><th>الحالة</th><th />
               </tr></thead>
               <tbody>
                 {batches.map((b) => (
                   <tr key={b.id} className="border-t align-top">
-                    <td className="p-1.5 font-mono text-xs">{b.batchNo}<div className="text-muted">{b.orderNumber ?? ''}</div></td>
+                    <td className="p-1.5 font-mono text-xs">{b.batchNo}<div className="text-muted">{b.orderNumber ?? ''}{b.bomVersion ? ` • وصفة v${b.bomVersion}` : ''}</div>{b.isBlocked && <div className="font-bold text-danger">⛔ محظورة{b.holdStatus === 'RECALLED' ? ' (Recall)' : b.holdStatus === 'HELD' ? ' (محجوزة)' : ' (منتهية)'}</div>}</td>
                     <td className="font-semibold">{b.productName}
                       {b.materials.length > 0 && <div className="text-[11px] font-normal text-muted">{b.materials.map((m) => `${m.productName} ${nf.format(m.consumedQty)}/${nf.format(m.plannedQty)}`).join(' · ')}</div>}
+                      {b.materialLots.length > 0 && <div className="text-[10px] font-normal text-muted">تشغيلات خام FEFO: {b.materialLots.map((l) => `${l.materialProductName ?? ''} ${l.lotNumber ?? 'بدون رقم'} (${l.expiryDate ?? '—'}) ×${nf.format(l.allocatedQty)}`).join(' · ')}</div>}
                     </td>
                     <td>{nf.format(b.plannedQty)} {b.unit}</td>
                     <td>{b.status === 'COMPLETED' ? nf.format(b.producedQty) : '—'}</td>
@@ -140,7 +146,8 @@ export const RestaurantPrepBatchesPage: React.FC = () => {
                     <td>{b.preparedBy ?? '—'}</td>
                     <td className="text-xs">{dt(b.producedAt)}</td>
                     <td className={`text-xs ${expired(b) ? 'font-bold text-danger' : ''}`}>{dt(b.expiresAt)}{expired(b) ? ' (منتهية)' : ''}</td>
-                    <td className="text-xs">{b.storageLocation ?? '—'}</td>
+                    <td className="text-xs">{b.storageLocation ?? '—'}{b.storageTempC != null ? <div>{nf.format(b.storageTempC)} °C</div> : null}</td>
+                    <td className="text-xs">{b.actualUnitCost == null ? '—' : nf.format(b.actualUnitCost)}</td>
                     <td>{b.availableAfter == null ? '—' : nf.format(b.availableAfter)}</td>
                     <td>{STATUS_LABEL[b.status]}</td>
                     <td className="whitespace-nowrap">
@@ -150,9 +157,13 @@ export const RestaurantPrepBatchesPage: React.FC = () => {
                         {(b.status === 'IN_PROGRESS' || b.status === 'PAUSED') && <Button size="sm" variant="ghost" iconOnly title="تسجيل فاقد" leadingIcon={<Trash2 size={14} />} onClick={() => openDialog({ kind: 'waste', batch: b })} />}
                         {b.status === 'IN_PROGRESS' && <Button size="sm" variant="ghost" iconOnly title="إكمال" leadingIcon={<CheckCircle2 size={14} />} onClick={() => openDialog({ kind: 'complete', batch: b }, { produced: String(Math.max(0, b.plannedQty - b.wasteQty)), storage: b.storageLocation ?? '' })} />}
                         {b.status !== 'CANCELLED' && <Button size="sm" variant="ghost" iconOnly title="نقل لمكان التخزين" leadingIcon={<MapPin size={14} />} onClick={() => openDialog({ kind: 'storage', batch: b }, { storage: b.storageLocation ?? '' })} />}
+                        <Button size="sm" variant="ghost" iconOnly title="درجة حرارة التخزين" leadingIcon={<Thermometer size={14} />} onClick={() => openDialog({ kind: 'temp', batch: b }, { temp: b.storageTempC == null ? '' : String(b.storageTempC) })} />
+                        {b.holdStatus === 'AVAILABLE' ? <Button size="sm" variant="ghost" iconOnly title="حجز الدفعة" leadingIcon={<ShieldAlert size={14} />} onClick={() => run(() => service.setHold(b.id, true), 'تم حجز الدفعة')} /> : <Button size="sm" variant="ghost" iconOnly title="فك الحجز" disabled={b.holdStatus === 'RECALLED'} leadingIcon={<ShieldAlert size={14} />} onClick={() => run(() => service.setHold(b.id, false), 'تم فك حجز الدفعة')} />}
+                        {b.holdStatus !== 'RECALLED' && <Button size="sm" variant="ghost" iconOnly title="استرجاع غذائي Recall" leadingIcon={<Undo2 size={14} />} onClick={() => openDialog({ kind: 'recall', batch: b })} />}
                         {b.status !== 'COMPLETED' && b.status !== 'CANCELLED' && <Button size="sm" variant="ghost" iconOnly title="إلغاء" leadingIcon={<Ban size={14} />} onClick={() => openDialog({ kind: 'cancel', batch: b })} />}
                       </>)}
-                      {b.status === 'COMPLETED' && <Button size="sm" variant="ghost" iconOnly title="طباعة بطاقة صلاحية" leadingIcon={<Printer size={14} />} onClick={() => printLabel(b)} />}
+                      <Button size="sm" variant="ghost" iconOnly title="تتبع الدفعة" leadingIcon={<ScanBarcode size={14} />} onClick={() => openDialog({ kind: 'trace', batch: b })} />
+                      {b.status === 'COMPLETED' && <Button size="sm" variant="ghost" iconOnly title="طباعة ملصق QR" leadingIcon={<Printer size={14} />} onClick={() => printLabel(b)} />}
                     </td>
                   </tr>
                 ))}
@@ -268,6 +279,31 @@ export const RestaurantPrepBatchesPage: React.FC = () => {
         footer={<><Button variant="secondary" onClick={() => setDialog(null)}>رجوع</Button>
           <Button variant="danger" loading={busy} onClick={() => dialog?.kind === 'cancel' && run(() => service.cancel(dialog.batch.id, f('reason') || undefined), 'تم إلغاء الدفعة')}>تأكيد الإلغاء</Button></>}>
         <FormField label="سبب الإلغاء"><input className={inputCls} value={f('reason')} onChange={(e) => setF('reason', e.target.value)} /></FormField>
+      </Modal>
+
+      <Modal open={dialog?.kind === 'temp'} onClose={() => setDialog(null)} title="درجة حرارة التخزين" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setDialog(null)}>إلغاء</Button><Button variant="primary" loading={busy} onClick={() => dialog?.kind === 'temp' && run(() => service.recordStorageTemp(dialog.batch.id, Number(f('temp'))), 'تم تسجيل الحرارة')}>حفظ</Button></>}>
+        <FormField label="درجة الحرارة (°C)"><input type="number" step="0.1" className={inputCls} value={f('temp')} onChange={(e) => setF('temp', e.target.value)} /></FormField>
+      </Modal>
+
+      <Modal open={dialog?.kind === 'recall'} onClose={() => setDialog(null)} title="استرجاع غذائي Recall للدفعة" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setDialog(null)}>رجوع</Button><Button variant="danger" loading={busy} onClick={() => dialog?.kind === 'recall' && run(() => service.recall(dialog.batch.id, f('reason')), 'تم استرجاع الدفعة ومنع استخدامها')}>تأكيد الاسترجاع</Button></>}>
+        <FormField label="سبب الاسترجاع (إلزامي)"><input className={inputCls} value={f('reason')} onChange={(e) => setF('reason', e.target.value)} /></FormField>
+        <p className="text-xs text-danger mt-2">سيتم منع استخدام الدفعة نهائيًا وتوثيقها في سجل التدقيق.</p>
+      </Modal>
+
+      <Modal open={dialog?.kind === 'trace'} onClose={() => setDialog(null)} title={dialog?.kind === 'trace' ? `تتبع ${dialog.batch.batchNo}` : ''} size="lg">
+        {dialog?.kind === 'trace' && (
+          <div className="space-y-2 text-sm">
+            <p><b>{dialog.batch.productName}</b> • وصفة v{dialog.batch.bomVersion ?? '—'} • مسؤول: {dialog.batch.preparedBy ?? '—'} • حالة: {STATUS_LABEL[dialog.batch.status]} • حجز: {dialog.batch.holdStatus}</p>
+            <p>إنتاج: {dt(dialog.batch.producedAt)} • صلاحية: {dt(dialog.batch.expiresAt)} • تخزين: {dialog.batch.storageLocation ?? '—'} • حرارة: {dialog.batch.storageTempC ?? '—'} °C</p>
+            <p>مخطط {nf.format(dialog.batch.plannedQty)} • منتج {nf.format(dialog.batch.producedQty)} • فاقد فعلي {nf.format(dialog.batch.actualLossQty)} ({nf.format(dialog.batch.actualLossPct)}%) • تكلفة الدفعة {nf.format(dialog.batch.batchCost)} • تكلفة الوحدة {dialog.batch.actualUnitCost == null ? '—' : nf.format(dialog.batch.actualUnitCost)}</p>
+            <h4 className="font-semibold">المواد الخام وتشغيلاتها (FEFO)</h4>
+            {dialog.batch.materials.length === 0 ? <p className="text-muted">لا مواد مسجلة.</p> : dialog.batch.materials.map((m, i) => <p key={i}>• {m.productName}: مستهلك {nf.format(m.consumedQty)} / مخطط {nf.format(m.plannedQty)}</p>)}
+            {dialog.batch.materialLots.map((l, i) => <p key={i} className="text-xs text-muted ms-3">↳ تشغيلة {l.lotNumber ?? 'بدون رقم'} — صلاحية {l.expiryDate ?? '—'} — مخصص {nf.format(l.allocatedQty)}</p>)}
+            {dialog.batch.holdStatus === 'RECALLED' && <p className="text-danger font-semibold">Recall: {dialog.batch.recallReason} ({dt(dialog.batch.recallAt)}) بواسطة {dialog.batch.recalledBy}</p>}
+          </div>
+        )}
       </Modal>
     </div>
   );

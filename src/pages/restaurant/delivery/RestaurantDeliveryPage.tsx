@@ -44,8 +44,8 @@ const timeFmt = (iso: string | null) => {
 };
 const telHref = (phone: string | null) => (phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : null);
 
-interface ZoneForm { id?: string; name: string; fee: number; isActive: boolean; boundaries: string; minOrder: number; etaMinutes: number; branchIds: string[] }
-const emptyZone: ZoneForm = { name: '', fee: 0, isActive: true, boundaries: '', minOrder: 0, etaMinutes: 45, branchIds: [] };
+interface ZoneForm { id?: string; name: string; fee: number; isActive: boolean; boundaries: string; minOrder: number; etaMinutes: number; branchIds: string[]; includedKm: number; feePerKm: number; serviceRadiusKm: number }
+const emptyZone: ZoneForm = { name: '', fee: 0, isActive: true, boundaries: '', minOrder: 0, etaMinutes: 45, branchIds: [], includedKm: 0, feePerKm: 0, serviceRadiusKm: 0 };
 interface DriverForm { deliveryId: string; driverId: string; changing: boolean }
 
 export const RestaurantDeliveryPage: React.FC = () => {
@@ -126,7 +126,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
   const columns: DataTableColumn<RestaurantDeliveryOrder>[] = [
     { key: 'num', header: 'الطلب', render: (o) => <span className="font-mono font-semibold">{o.orderNumber}</span> },
     { key: 'customer', header: 'العميل', render: (o) => <>{o.customerName}<div className="text-xs text-[var(--cerami-muted)]">{o.phone ?? ''}</div></> },
-    { key: 'address', header: 'العنوان', render: (o) => <span className="text-xs">{o.address ?? '—'}{o.zoneName ? ` — ${o.zoneName}` : ''}</span> },
+    { key: 'address', header: 'العنوان', render: (o) => <span className="text-xs">{o.address ?? '—'}{o.zoneName ? ` — ${o.zoneName}` : ''}{o.distanceKm != null ? <span className="block text-muted">{currency.format(o.distanceKm)} كم</span> : null}{o.locationLat != null && o.locationLng != null ? <a className="block text-primary underline" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${o.locationLat}&mlon=${o.locationLng}#map=15/${o.locationLat}/${o.locationLng}`}>على الخريطة ↗</a> : null}{o.platformName ? <span className="block text-muted">منصة: {o.platformName}</span> : null}</span> },
     { key: 'items', header: 'المنتجات', render: (o) => <span className="text-xs">{o.items.length ? o.items.map((i) => `${i.name} ×${i.quantity}`).join('، ') : '—'}</span> },
     { key: 'driver', header: 'المندوب', render: (o) => <>{o.driverName ?? '—'}<div className="text-xs text-[var(--cerami-muted)]">{o.driverPhone ?? ''}</div></> },
     { key: 'times', header: 'وقت الطلب / المتوقع', render: (o) => <span className="text-xs">{timeFmt(o.createdAt)} / {timeFmt(o.etaAt)}</span> },
@@ -171,6 +171,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
             <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<XCircle size={13} />}
               onClick={() => setPrompt({ kind: 'cancel', id: o.id })}>إلغاء</Button>
           )}
+          {(o.trackingToken || o.id) && <Button size="sm" variant="ghost" onClick={() => { const link = `${location.origin}${location.pathname}#/restaurant/delivery?track=${o.trackingToken ?? o.id}`; navigator.clipboard?.writeText(link).catch(() => undefined); toast.success('نُسخ رابط تتبع العميل', link); }}>رابط التتبع</Button>}
           {telHref(o.phone) && <a href={telHref(o.phone)!} className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><Phone size={13} />العميل</a>}
           {telHref(o.driverPhone) && <a href={telHref(o.driverPhone)!} className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><Phone size={13} />المندوب</a>}
         </div>
@@ -189,7 +190,7 @@ export const RestaurantDeliveryPage: React.FC = () => {
       key: 'actions', header: '', render: (z) => (
         <div className="flex gap-1">
           {canZoneManage && <Button size="sm" variant="ghost" iconOnly title="تعديل" leadingIcon={<MapPin size={14} />}
-            onClick={() => setZoneForm({ id: z.id, name: z.name, fee: z.fee, isActive: z.isActive, boundaries: z.boundaries ?? '', minOrder: z.minOrder, etaMinutes: z.etaMinutes, branchIds: z.branchIds })} />
+            onClick={() => setZoneForm({ id: z.id, name: z.name, fee: z.fee, isActive: z.isActive, boundaries: z.boundaries ?? '', minOrder: z.minOrder, etaMinutes: z.etaMinutes, branchIds: z.branchIds, includedKm: z.includedKm ?? 0, feePerKm: z.feePerKm ?? 0, serviceRadiusKm: z.serviceRadiusKm ?? 0 })} />
           }
           {canZoneManage && <Button size="sm" variant="ghost" className="text-danger" onClick={() => setDeleteZone(z)}>حذف</Button>}
         </div>
@@ -219,6 +220,20 @@ export const RestaurantDeliveryPage: React.FC = () => {
           </div>
         } />
 
+      {tab === 'orders' && (() => {
+        const delivered = orders.filter((o) => o.status === 'DELIVERED');
+        const failed = orders.filter((o) => o.status === 'FAILED');
+        const fees = delivered.reduce((s, o) => s + o.deliveryFee, 0);
+        return (
+          <div className="grid grid-cols-2 gap-2 text-center text-sm md:grid-cols-4">
+            <div className="rounded-lg border p-2">رسوم توصيل محصّلة (مسلّمة): <b>{currency.format(fees)}</b></div>
+            <div className="rounded-lg border p-2">معدل فشل التسليم: <b className={failed.length ? 'text-danger' : ''}>{orders.length ? `${Math.round((failed.length / orders.length) * 100)}%` : '—'}</b><div className="text-xs text-muted">{failed.length} فاشل من {orders.length}</div></div>
+            <div className="rounded-lg border p-2">قيد التوصيل الآن: <b>{orders.filter((o) => o.status === 'OUT_FOR_DELIVERY').length}</b></div>
+            <div className="rounded-lg border p-2">متوسط رسوم الطلب: <b>{orders.length ? currency.format(orders.reduce((s, o) => s + o.deliveryFee, 0) / orders.length) : '—'}</b></div>
+          </div>
+        );
+      })()}
+
       {tab === 'orders' && (
         <div className="flex flex-wrap gap-2">
           {(['ALL', 'NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED', 'CANCELLED'] as const).map((s) => (
@@ -245,7 +260,8 @@ export const RestaurantDeliveryPage: React.FC = () => {
         onClose={() => setDeleteZone(null)} />
       <PromptModal open={!!prompt} onClose={() => setPrompt(null)} onSubmit={submitPrompt}
         title={prompt?.kind === 'proof' ? 'تأكيد التسليم' : prompt?.kind === 'fail' ? 'تسجيل فشل التسليم' : 'إلغاء / رفض طلب التوصيل'}
-        label={prompt?.kind === 'proof' ? 'إثبات التسليم (ملاحظة / اسم المستلم)' : prompt?.kind === 'fail' ? 'سبب فشل التسليم' : 'سبب الإلغاء / الرفض'}
+        label={prompt?.kind === 'proof' ? 'إثبات التسليم (اسم المستلم / توقيع / مرجع صورة / رمز تحقق) — إلزامي' : prompt?.kind === 'fail' ? 'سبب فشل التسليم' : 'سبب الإلغاء / الرفض'}
+        required={prompt?.kind === 'proof'}
         confirmLabel={prompt?.kind === 'proof' ? 'تسليم' : prompt?.kind === 'fail' ? 'تسجيل الفشل' : 'تأكيد'} danger={prompt?.kind !== 'proof'} />
 
       <Modal open={!!zoneForm} onClose={() => setZoneForm(null)} title={zoneForm?.id ? 'تعديل منطقة' : 'منطقة جديدة'} size="sm"
@@ -253,10 +269,15 @@ export const RestaurantDeliveryPage: React.FC = () => {
         {zoneForm && (
           <div className="space-y-3">
             <FormField label="اسم المنطقة" required><input className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.name} onChange={(e) => setZoneForm({ ...zoneForm, name: e.target.value })} placeholder="مدينة نصر، المعادي…" /></FormField>
-            <FormField label="رسوم التوصيل"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.fee} onChange={(e) => setZoneForm({ ...zoneForm, fee: Number(e.target.value) })} /></FormField>
+            <FormField label="رسوم التوصيل الأساسية"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.fee} onChange={(e) => setZoneForm({ ...zoneForm, fee: Number(e.target.value) })} /></FormField>
+            <div className="grid grid-cols-3 gap-2">
+              <FormField label="كم مشمول"><input type="number" min={0} step="0.1" className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.includedKm} onChange={(e) => setZoneForm({ ...zoneForm, includedKm: Number(e.target.value) })} /></FormField>
+              <FormField label="رسوم/كم زائد"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.feePerKm} onChange={(e) => setZoneForm({ ...zoneForm, feePerKm: Number(e.target.value) })} /></FormField>
+              <FormField label="نصف قطر الخدمة (كم، 0=بلا حد)"><input type="number" min={0} step="0.1" className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.serviceRadiusKm} onChange={(e) => setZoneForm({ ...zoneForm, serviceRadiusKm: Number(e.target.value) })} /></FormField>
+            </div>
             <FormField label="الحد الأدنى للطلب"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.minOrder} onChange={(e) => setZoneForm({ ...zoneForm, minOrder: Number(e.target.value) })} /></FormField>
             <FormField label="مدة التوصيل المتوقعة (دقيقة)"><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.etaMinutes} onChange={(e) => setZoneForm({ ...zoneForm, etaMinutes: Number(e.target.value) })} /></FormField>
-            <FormField label="حدود المنطقة (أحياء / شوارع / وصف)"><textarea rows={2} className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.boundaries} onChange={(e) => setZoneForm({ ...zoneForm, boundaries: e.target.value })} /></FormField>
+            <FormField label="حدود المنطقة على الخريطة (وصف/أحياء، أو JSON مضلع [[lat,lng],…])"><textarea rows={2} className="w-full rounded-lg border px-2 py-1.5" value={zoneForm.boundaries} onChange={(e) => setZoneForm({ ...zoneForm, boundaries: e.target.value })} placeholder="أحياء: … أو [[30.05,31.24],[30.06,31.25]]" /></FormField>
             {branches.length > 0 && (
               <FormField label="الفروع التي تخدم المنطقة">
                 <div className="flex flex-wrap gap-2">

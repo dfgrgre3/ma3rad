@@ -8,7 +8,7 @@ interface Props {
 }
 
 export const DashboardInventorySection: React.FC<Props> = ({ ctx }) => {
-  const { canPurchase, canViewInventory, countVariances, expiryLots, navigate, overview, pendingRequests, stagnant } = ctx;
+  const { canPurchase, canViewInventory, countVariances, expiryLots, navigate, overview, pendingRequests, stagnant, waste } = ctx;
   return (
     <>{(
       <InventorySection
@@ -17,6 +17,7 @@ export const DashboardInventorySection: React.FC<Props> = ({ ctx }) => {
         pendingRequests={pendingRequests}
         stagnant={stagnant}
         countVariances={countVariances}
+        waste={waste}
         canViewInventory={canViewInventory}
         canPurchase={canPurchase && !isActivityPathHidden('/purchases/requests')}
         onGo={navigate}

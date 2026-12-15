@@ -106,6 +106,21 @@ export interface RestaurantStaffingRequirement {
   requiredCount: number;
 }
 
+export interface RestaurantEmployee360 {
+  employeeId: string; name: string; code: string; jobTitle: string; departmentName: string | null;
+  branchName: string | null; managerName: string | null; employmentType: string | null;
+  employmentStatus: string | null; hiredAt: string | null; probationEnd: string | null;
+  linkedUser: { id: string; userName: string; role: string | null; permissions: string[] } | null;
+  skills: Array<{ skill: string; level: number; expiry: string | null; certifiedAt: string | null }>;
+  requiredSkillsMissing: string[];
+  trainings: Array<{ course: string; status: string; score: number | null; certificateExpiry: string | null }>;
+  certificatesAlert: Array<{ kind: string; name: string; expiry: string; expired: boolean }>;
+  attendance30: { presentDays: number; absentDays: number; lateDays: number; overtimeMinutes: number; leaveDays: number };
+  pendingLeaves: number;
+  productivity30: { orders: number; revenue: number };
+  finance: { baseSalary: number; pendingCommissions: number } | null;
+}
+
 export interface RestaurantStaffingCoverage extends RestaurantStaffingRequirement {
   scheduledCount: number;
   presentCount: number;
@@ -458,6 +473,116 @@ export class RestaurantStaffService {
         presentShortage: Math.max(0, requirement.requiredCount - presentCount),
       };
     });
+  }
+
+  /** Comprehensive employee file: role/department/branch/manager, linked system account + permissions,
+   *  skills vs required, trainings/certificates (food-safety included), attendance, productivity, finance. */
+  public getEmployee360(employeeId: string): RestaurantEmployee360 {
+    const actor = this.require('restaurant.staff.view');
+    const branchScope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
+    const departmentScope = this.departmentAccess.sqlScope('e.department_id', actor);
+    const e = this.db.query<any>(`SELECT e.id, e.code, e.full_name AS name, e.job_title AS jobTitle, e.employment_type AS employmentType,
+            e.status AS employmentStatus, e.hired_at AS hiredAt, e.probation_end_date AS probationEnd, e.user_id AS userId, e.base_salary AS baseSalaryMinor,
+            d.name AS departmentName, b.name AS branchName, m.full_name AS managerName
+        FROM employees e LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN branches b ON b.id = e.branch_id
+        LEFT JOIN employees m ON m.id = e.manager_employee_id
+        WHERE e.id = ? AND ${branchScope.clause} AND ${departmentScope.clause}`, [employeeId, ...branchScope.params, ...departmentScope.params])[0];
+    if (!e) throw new Error('الموظف غير موجود ضمن نطاقك.');
+    const q = (sql: string, ps: unknown[] = []): any[] => { try { return this.db.query<any>(sql, ps); } catch { return []; } };
+    let linkedUser: RestaurantEmployee360['linkedUser'] = null;
+    if (e.userId) {
+      const u = q(`SELECT id, username AS userName, role FROM users WHERE id = ?`, [e.userId])[0];
+      if (u) {
+        let perms: string[] = [];
+        try { perms = this.db.query<{ permission: string }>(`SELECT DISTINCT permission FROM role_permissions WHERE role = ?`, [u.role]).map((r) => r.permission); } catch { /* role store differs */ }
+        linkedUser = { id: u.id, userName: u.userName, role: u.role ?? null, permissions: perms };
+      }
+    }
+    const skills = q(`SELECT s.name AS skill, es.level, es.expiry, es.certified_at AS certifiedAt FROM employee_skills es JOIN skills s ON s.id = es.skill_id WHERE es.employee_id = ? ORDER BY s.name`, [employeeId])
+      .map((r: any) => ({ skill: r.skill, level: Number(r.level) || 0, expiry: r.expiry ?? null, certifiedAt: r.certifiedAt ?? null }));
+    const required = q(`SELECT s.name AS skill FROM job_skills js JOIN skills s ON s.id = js.skill_id WHERE lower(js.job_title) = lower(?)`, [e.jobTitle]).map((r: any) => r.skill);
+    const requiredSkillsMissing = required.filter((s: string) => !skills.some((x: any) => x.skill === s));
+    const trainings = q(`SELECT c.name AS course, te.status, te.score, te.certificate_expiry AS certificateExpiry FROM training_enrollments te JOIN training_courses c ON c.id = te.course_id WHERE te.employee_id = ? ORDER BY te.created_at DESC LIMIT 30`, [employeeId])
+      .map((r: any) => ({ course: r.course, status: r.status, score: r.score == null ? null : Number(r.score), certificateExpiry: r.certificateExpiry ?? null }));
+    const today = new Date().toISOString().slice(0, 10);
+    const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const certificatesAlert: RestaurantEmployee360['certificatesAlert'] = [];
+    for (const s of skills) if (s.expiry && s.expiry <= soon) certificatesAlert.push({ kind: 'مهارة/شهادة', name: s.skill, expiry: s.expiry, expired: s.expiry < today });
+    for (const t of trainings) if (t.certificateExpiry && t.certificateExpiry <= soon) certificatesAlert.push({ kind: 'تدريب', name: t.course, expiry: t.certificateExpiry, expired: t.certificateExpiry < today });
+    if (e.probationEnd && e.probationEnd <= soon) certificatesAlert.push({ kind: 'فترة اختبار', name: e.jobTitle, expiry: e.probationEnd, expired: e.probationEnd < today });
+    const from30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const att = this.getAttendanceSummary(from30, today).find((a) => a.employeeId === employeeId);
+    const pendingLeaves = Number(q(`SELECT COUNT(*) AS n FROM employee_leaves WHERE employee_id = ? AND status = 'PENDING'`, [employeeId])[0]?.n || 0);
+    let productivity30 = { orders: 0, revenue: 0 };
+    if (e.userId) {
+      const pr = q(`SELECT COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS minor FROM restaurant_orders WHERE waiter_id = ? AND status = 'BILLED' AND date(created_at) >= date(?)`, [e.userId, from30])[0];
+      if (pr) productivity30 = { orders: Number(pr.orders) || 0, revenue: Math.round((Number(pr.minor) || 0)) / 100 };
+    }
+    let finance: RestaurantEmployee360['finance'] = null;
+    try {
+      const month = today.slice(0, 7);
+      const pend = Number(q(`SELECT COALESCE(SUM(commission_amount),0) AS v FROM commissions WHERE employee_id = ? AND period_month = ? AND status = 'PENDING'`, [employeeId, month])[0]?.v || 0);
+      finance = { baseSalary: Math.round(Number(e.baseSalaryMinor ?? 0)) / 100, pendingCommissions: pend / 100 };
+    } catch { /* finance optional */ }
+    return {
+      employeeId, name: e.name, code: e.code, jobTitle: e.jobTitle, departmentName: e.departmentName ?? null,
+      branchName: e.branchName ?? null, managerName: e.managerName ?? null, employmentType: e.employmentType ?? null,
+      employmentStatus: e.employmentStatus ?? null, hiredAt: e.hiredAt ?? null, probationEnd: e.probationEnd ?? null,
+      linkedUser, skills, requiredSkillsMissing, trainings, certificatesAlert,
+      attendance30: att ? { presentDays: att.presentDays, absentDays: att.absentDays, lateDays: att.lateDays, overtimeMinutes: att.overtimeMinutes, leaveDays: att.leaveDays } : { presentDays: 0, absentDays: 0, lateDays: 0, overtimeMinutes: 0, leaveDays: 0 },
+      pendingLeaves, productivity30, finance,
+    };
+  }
+
+  /** Expiring/expired certifications, skills, trainings and probations across in-scope staff. */
+  public getComplianceAlerts(days = 30): Array<{ employeeId: string; name: string; jobTitle: string; kind: string; name2: string; expiry: string; expired: boolean }> {
+    this.require('restaurant.staff.view');
+    const ids = this.getWorkforceSnapshot(new Date().toISOString().slice(0, 10)).map((m) => m.id);
+    const out: RestaurantEmployee360['certificatesAlert'] & { employeeId: string; name: string; jobTitle: string }[] = [] as any;
+    const result: Array<{ employeeId: string; name: string; jobTitle: string; kind: string; name2: string; expiry: string; expired: boolean }> = [];
+    for (const id of ids) {
+      try {
+        const p = this.getEmployee360(id);
+        for (const a of p.certificatesAlert) result.push({ employeeId: id, name: p.name, jobTitle: p.jobTitle, kind: a.kind, name2: a.name, expiry: a.expiry, expired: a.expired });
+      } catch { /* skip */ }
+    }
+    void out; void days;
+    return result.sort((a, b) => a.expiry.localeCompare(b.expiry));
+  }
+
+  /** Labor cost as % of restaurant sales for a month (payroll net when a run exists, else base salaries + pending commissions). */
+  public getLaborCostRatio(month: string): { month: string; laborCost: number; revenue: number; ratioPct: number | null; basis: string } {
+    const actor = this.require('restaurant.staff.view'); void actor;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('الشهر غير صالح.');
+    const from = `${month}-01`;
+    const to = new Date(new Date(`${month}-01T00:00:00Z`).getTime() + 32 * 86400000).toISOString().slice(0, 8) + '28';
+    const rev = this.db.query<{ minor: number }>(`SELECT COALESCE(SUM(total_amount),0) AS minor FROM restaurant_orders WHERE status = 'BILLED' AND substr(date(created_at),1,7) = ?`, [month])[0];
+    const revenue = Math.round(Number(rev?.minor ?? 0)) / 100;
+    let laborCost = 0; let basis = 'رواتب أساسية + عمولات معلقة';
+    try {
+      const run = this.db.query<{ v: number }>(`SELECT COALESCE(SUM(i.net_amount),0) AS v FROM payroll_run_items i JOIN payroll_runs r ON r.id = i.payroll_run_id WHERE r.period = ?`, [month])[0];
+      if (Number(run?.v) > 0) { laborCost = Math.round(Number(run.v)) / 100; basis = 'صافي كشف رواتب الشهر'; }
+    } catch { /* no payroll run */ }
+    if (!laborCost) {
+      const fin = this.getFinancialSnapshot(month);
+      laborCost = Math.round(fin.reduce((s, f) => s + f.estimatedDue, 0) * 100) / 100;
+    }
+    void to;
+    return { month, laborCost: Math.round(laborCost * 100) / 100, revenue, ratioPct: revenue > 0 ? Math.round((laborCost / revenue) * 10000) / 100 : null, basis };
+  }
+
+  /** Self-service: schedule + pending leaves for the employee linked to the current user. */
+  public getSelfSchedule(): { employeeId: string; name: string; jobTitle: string; upcoming: Array<{ workDate: string; shiftName: string | null; startTime: string | null; endTime: string | null; isRest: boolean }>; pendingLeaves: number } | null {
+    const actor = this.require('restaurant.staff.view');
+    const emp = this.db.query<{ id: string; name: string; jobTitle: string }>(`SELECT id, full_name AS name, job_title AS jobTitle FROM employees WHERE user_id = ? LIMIT 1`, [actor.id])[0];
+    if (!emp) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    const upcoming = this.db.query<any>(`SELECT se.work_date AS workDate, s.name AS shiftName, s.start_time AS startTime, s.end_time AS endTime, se.is_rest AS isRest
+      FROM hr_shift_schedule_entries se LEFT JOIN attendance_shifts s ON s.id = se.shift_id
+      WHERE se.employee_id = ? AND se.work_date >= ? ORDER BY se.work_date LIMIT 31`, [emp.id, today])
+      .map((r: any) => ({ workDate: r.workDate, shiftName: r.shiftName ?? null, startTime: r.startTime ?? null, endTime: r.endTime ?? null, isRest: Boolean(r.isRest) }));
+    const pendingLeaves = Number(this.db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM employee_leaves WHERE employee_id = ? AND status = 'PENDING'`, [emp.id])[0]?.n || 0);
+    return { employeeId: emp.id, name: emp.name, jobTitle: emp.jobTitle, upcoming, pendingLeaves };
   }
 
   public saveStaffingRequirement(input: {

@@ -369,6 +369,76 @@ test('chain HQ service: status reflects configuration and publishMenu records an
   }
 });
 
+test('chain HQ control: policy versions/rollback, local permissions & approvals, publish waves with verification, queue monitoring, compliance', async () => {
+  const manager = await boot();
+  const tag = uuidv4().slice(0, 8);
+  const tenantId = `chain-ctl-${tag}`;
+  const hq = new RestaurantChainHqService();
+  try {
+    configureIdentity(tenantId, DEFAULT_BRANCH_ID, `hq-ctl-${tag}`, true);
+
+    // Policy versioning: every change snapshots the outgoing policy; rollback restores it.
+    const before = hq.setEntityPolicy('restaurant_menu_item', { enabled: true });
+    assert.equal(before.enabled, true);
+    hq.setEntityPolicy('restaurant_menu_item', { enabled: false });
+    const versions = hq.getPolicyVersions('restaurant_menu_item');
+    assert.ok(versions.length >= 1);
+    const rolled = hq.rollbackPolicy('restaurant_menu_item', versions[0].id);
+    assert.equal(rolled.enabled, versions[0].snapshot.enabled);
+    hq.setEntityPolicy('restaurant_menu_item', { enabled: true });
+
+    // Local-edit permissions + change-request approval flow.
+    const otherBranch = q<any>(`SELECT id FROM branches WHERE id != ? LIMIT 1`, [DEFAULT_BRANCH_ID])[0]?.id ?? 'br_other';
+    hq.setLocalPermission({ branchId: otherBranch, entityType: 'restaurant_menu_branch_price', canEditLocally: false, requiresApproval: true });
+    const perm = hq.canBranchEditLocally(otherBranch, 'restaurant_menu_branch_price');
+    assert.equal(perm.allowed, false); assert.equal(perm.requiresApproval, true);
+    const reqId = hq.submitChangeRequest({ branchId: otherBranch, entityType: 'restaurant_menu_branch_price', title: 'طلب سعر محلي', detail: 'سعر موسمي' });
+    assert.equal(hq.getChangeRequests('PENDING').some((r) => r.id === reqId), true);
+    hq.decideChangeRequest(reqId, 'APPROVED', 'موافق');
+    assert.equal(hq.getChangeRequests().find((r) => r.id === reqId)?.status, 'APPROVED');
+    assert.throws(() => hq.decideChangeRequest(reqId, 'REJECTED'), /البت/);
+
+    // Staged wave: create -> publish -> verify receipt (manual + missing detection).
+    const wave = hq.createPublishWave({ name: 'موجة تجريبية', branchIds: [otherBranch] });
+    assert.equal(wave.status, 'DRAFT');
+    const published = hq.publishWave(wave.id);
+    assert.equal(published.status, 'PUBLISHED');
+    assert.ok(published.publishedAt);
+    let ver = hq.getWaveVerification(wave.id);
+    assert.equal(ver.branches.length, 1);
+    assert.equal(ver.complete, false, 'branch without sync/receipt must be reported missing');
+    assert.deepEqual(ver.missingBranchIds, [otherBranch]);
+    hq.markWaveBranchReceived(wave.id, otherBranch);
+    ver = hq.getWaveVerification(wave.id);
+    assert.equal(ver.complete, true);
+    assert.equal(ver.branches[0].source, 'MANUAL');
+
+    // Queue monitoring + manual retry of failed events.
+    q(`INSERT INTO sync_outbox (event_id, tenant_id, branch_id, entity_type, entity_id, operation_type, payload, delivery_status, attempts, last_error)
+       VALUES ('ev_ctl_failed', ?, ?, 'restaurant_menu_item', 'x1', 'UPSERT', '{}', 'FAILED', 3, 'network down')`, [tenantId, DEFAULT_BRANCH_ID]);
+    const queue = hq.getSyncQueueStatus();
+    assert.ok(queue.byStatus.some((s) => s.status === 'FAILED'));
+    assert.ok(queue.failed.some((f) => f.eventId === 'ev_ctl_failed'));
+    const retried = hq.retryFailedSync();
+    assert.ok(retried >= 1);
+    assert.equal(q<any>(`SELECT delivery_status AS s FROM sync_outbox WHERE event_id='ev_ctl_failed'`)[0].s, 'PENDING');
+
+    // Branch connections + compliance + differences are computable.
+    const conns = hq.getBranchConnections();
+    assert.ok(Array.isArray(conns));
+    const comp = hq.getComplianceReport();
+    assert.ok(comp.entitiesTotal >= 19 && comp.entitiesManagedByHq >= 1);
+    assert.ok(comp.branches.length >= 1);
+    assert.ok(hq.getBranchDifferences().length >= 1);
+    assert.ok(hq.getUnifiedReportLinks().some((l) => l.path === '/restaurant/branch-comparison'));
+    assert.ok(Array.isArray(hq.listConflicts()));
+  } finally {
+    resetIdentities();
+    q(`DELETE FROM sync_entity_versions WHERE tenant_id = ?`, [tenantId]);
+    q(`DELETE FROM sync_outbox WHERE tenant_id = ?`, [tenantId]);
+  }
+});
+
 test('chain sync: recipe service writes capture recipe and items', async () => {
   const manager = await boot();
   const tag = uuidv4().slice(0, 8);

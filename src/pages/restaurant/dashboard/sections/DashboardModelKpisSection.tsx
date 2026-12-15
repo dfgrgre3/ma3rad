@@ -7,15 +7,18 @@ interface Props {
 }
 
 export const DashboardModelKpisSection: React.FC<Props> = ({ ctx }) => {
-  const { modelKpis, operatingModel } = ctx;
+  const { modelKpis, navigate, operatingModel } = ctx;
   return (
     <>{modelKpis.length > 0 ? (
       <Card className="flex flex-wrap items-center gap-2 p-3">
         <span className="text-xs font-extrabold">{operatingModel?.name.ar}</span>
         {modelKpis.map((chip) => (
-          <span key={chip.id} className="rounded-full bg-surface-muted px-2 py-1 text-[11px]">
+          <button
+            key={chip.id} type="button" onClick={() => navigate('/restaurant/reports')}
+            className="rounded-full bg-surface-muted px-2 py-1 text-[11px] transition hover:ring-2 hover:ring-[var(--win-accent)]"
+          >
             <span className="text-muted">{chip.label}:</span> <b>{chip.value}</b>
-          </span>
+          </button>
         ))}
       </Card>
     ) : null}</>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Boxes, Clock3, HandCoins, PackageSearch, Percent, Receipt, ReceiptText, ShoppingCart, Timer, TrendingUp, Users, Wallet } from 'lucide-react';
+import { Boxes, Clock3, HandCoins, PackageSearch, Percent, Receipt, ReceiptText, RefreshCw, ShoppingCart, Timer, TrendingUp, Users, UtensilsCrossed, Wallet } from 'lucide-react';
 import { isActivityPathHidden } from '../../../../config/activityPageVisibility';
 import type { RestaurantDashboardContext } from '../useRestaurantDashboard';
 import { fmt } from '../dashboardHelpers';
@@ -10,7 +10,7 @@ interface Props {
 }
 
 export const DashboardKpisSection: React.FC<Props> = ({ ctx }) => {
-  const { canFinance, cmp, cogs, kpis, marginPct, navigate, orders, overview, periodStats, profitIncomplete, profitValue, reports, topItem } = ctx;
+  const { canFinance, cmp, cogs, dineInOrders, grossProfit, kpis, marginPct, mealsSold, navigate, orders, overview, periodStats, profitIncomplete, profitValue, reports, tableTurnover, tables, topItem } = ctx;
   return (
     <>{(
       <div className="space-y-3">
@@ -101,6 +101,30 @@ export const DashboardKpisSection: React.FC<Props> = ({ ctx }) => {
             label="الأكثر مبيعاً" icon={<PackageSearch className="h-4 w-4" />}
             value={topItem ? topItem.productName : '—'}
             hint={topItem ? `${fmt(topItem.revenue)} — ${topItem.quantity} قطعة` : 'لا توجد مبيعات'}
+            onOpen={() => navigate('/restaurant/reports')}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <KpiCard
+            id="kpi.meals"
+            label="عدد الوجبات" icon={<UtensilsCrossed className="h-4 w-4" />}
+            value={mealsSold == null ? '—' : fmt(mealsSold)}
+            hint={mealsSold != null && overview && overview.ordersCount > 0 ? `${fmt(mealsSold / overview.ordersCount)} وجبة لكل طلب` : 'وحدات الأصناف على الطلبات المفوترة'}
+            onOpen={() => navigate('/restaurant/reports')}
+          />
+          <KpiCard
+            id="kpi.turnover"
+            label="معدل دوران الطاولات" icon={<RefreshCw className="h-4 w-4" />}
+            value={tableTurnover == null ? '—' : fmt(tableTurnover)}
+            hint={`${dineInOrders} طلب صالة مفوتر ÷ ${tables.length} طاولة نشطة`}
+            onOpen={() => navigate('/restaurant/floor')}
+          />
+          <KpiCard
+            id="kpi.grossProfit"
+            label="مجمل الربح" icon={<HandCoins className="h-4 w-4" />}
+            value={grossProfit == null || !canFinance ? '—' : fmt(grossProfit)}
+            hint={!canFinance ? 'يتطلب صلاحية مالية المطعم' : 'صافي المبيعات − تكلفة مخزون الفواتير'}
+            tone={grossProfit != null && grossProfit < 0 ? 'danger' : 'success'}
             onOpen={() => navigate('/restaurant/reports')}
           />
         </div>

@@ -33,6 +33,8 @@ export interface ModifierDraft {
   sortOrder: number;
   isDefault?: boolean;
   rules?: ModifierRule[];
+  maxQuantity?: number | null;
+  childGroupId?: string | null;
   recipeItems: IngredientDraft[];
 }
 
@@ -46,6 +48,7 @@ export interface GroupDraft {
   freeSelectCount: number;
   sortOrder: number;
   isActive: boolean;
+  serviceModes: RestaurantServiceMode[];
   modifiers: ModifierDraft[];
 }
 
@@ -74,6 +77,7 @@ export interface BuilderDraft {
     categoryId: string;
     price: number;
     description: string;
+    descriptionEn: string;
     imagePath: string;
     spiceLevel: number | null;
     allergens: string;
@@ -104,6 +108,7 @@ export interface BuilderDraft {
     deductStock: boolean;
     yieldQuantity: number;
     yieldUnit: string;
+    packagingCost: number;
     notes: string;
     items: IngredientDraft[];
     sizePlans: SizePlanDraft[];
@@ -152,7 +157,7 @@ export const newIngredient = (): IngredientDraft => ({ key: makeCode('ING'), pro
 
 export const emptyGroup = (sortOrder: number): GroupDraft => ({
   name: '', isRequired: false, selection: 'MULTI', minSelect: 0, maxSelect: 0,
-  freeSelectCount: 0, sortOrder, isActive: true, modifiers: [],
+  freeSelectCount: 0, sortOrder, isActive: true, serviceModes: [], modifiers: [],
 });
 
 export function createDraft(props: Props): BuilderDraft {
@@ -181,6 +186,7 @@ export function createDraft(props: Props): BuilderDraft {
     freeSelectCount: group.freeSelectCount,
     sortOrder: group.sortOrder,
     isActive: group.isActive,
+    serviceModes: group.serviceModes ?? [],
     modifiers: group.modifiers.map((modifier) => ({
       id: modifier.id,
       name: modifier.name,
@@ -188,6 +194,8 @@ export function createDraft(props: Props): BuilderDraft {
       sortOrder: modifier.sortOrder,
       isDefault: modifier.isDefault ?? false,
       rules: modifier.rules ?? [],
+      maxQuantity: modifier.maxQuantity ?? null,
+      childGroupId: modifier.childGroupId ?? null,
       recipeItems: (modifier.recipeItems ?? []).map((ingredient) => ({
         key: `${modifier.id}-${ingredient.productId}`,
         productId: ingredient.productId,
@@ -223,6 +231,7 @@ export function createDraft(props: Props): BuilderDraft {
       categoryId: item?.menuCategoryId ?? '',
       price: item?.basePrice ?? 0,
       description: item?.description ?? '',
+      descriptionEn: item?.descriptionEn ?? '',
       imagePath: item?.imagePath ?? product?.imagePath ?? '',
       spiceLevel: item?.spiceLevel ?? null,
       allergens: item?.allergens ?? '',
@@ -253,6 +262,7 @@ export function createDraft(props: Props): BuilderDraft {
       deductStock: props.recipe?.deductStock ?? false,
       yieldQuantity: props.recipe?.yieldQuantity ?? 1,
       yieldUnit: props.recipe?.yieldUnit ?? 'PIECE',
+      packagingCost: props.recipe?.packagingCost ?? 0,
       notes: props.recipe?.notes ?? '',
       items: (props.recipe?.items ?? []).map((ingredient) => ({
         key: ingredient.id,

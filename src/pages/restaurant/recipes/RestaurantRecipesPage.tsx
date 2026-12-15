@@ -20,6 +20,7 @@ import { RestaurantExportBar } from '../shared/RestaurantExportBar';
 import { AutoRefreshToggle } from '../shared/AutoRefreshToggle';
 import { useAutoRefresh } from '../shared/useAutoRefresh';
 import { createRoutedRestaurantRecipeService } from '../../../services/domains/restaurant/restaurantRecipeWasteLanOps';
+import { ApprovalRetryModal, extractApprovalId, isApprovalRequiredError } from '../shared/ApprovalRetryModal';
 import { createRoutedRestaurantFoodCostService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
@@ -32,10 +33,10 @@ interface SizePlanForm { sizeId: string; sizeName: string; multiplier: number; o
 interface RecipeForm {
   deductStock: boolean;
   sizePlans: SizePlanForm[];
-  menuItemId: string; yieldQuantity: number; yieldUnit: string; notes: string;
-  items: Array<{ productId: string; quantity: number; unit: string; notes: string }>;
+  menuItemId: string; yieldQuantity: number; yieldUnit: string; notes: string; packagingCost: number;
+  items: Array<{ productId: string; quantity: number; unit: string; notes: string; yieldPercent: number }>;
 }
-const emptyForm: RecipeForm = { deductStock: false, sizePlans: [], menuItemId: '', yieldQuantity: 1, yieldUnit: 'PIECE', notes: '', items: [] };
+const emptyForm: RecipeForm = { deductStock: false, sizePlans: [], menuItemId: '', yieldQuantity: 1, yieldUnit: 'PIECE', notes: '', packagingCost: 0, items: [] };
 
 export const RestaurantRecipesPage: React.FC = () => {
   const toast = useToast();
@@ -62,6 +63,15 @@ export const RestaurantRecipesPage: React.FC = () => {
   const [history, setHistory] = useState<{ name: string; versions: RestaurantRecipeVersion[] } | null>(null);
   const [failedDeductions, setFailedDeductions] = useState<FailedRecipeConsumption[]>([]);
   const [variance, setVariance] = useState<ReturnType<RestaurantRecipeService['getUsageVariance']>>([]);
+  const [varDim, setVarDim] = useState<'product' | 'employee' | 'branch' | 'shift'>('product');
+  const [varDimRows, setVarDimRows] = useState<Array<{ key: string; label: string; theoreticalValue: number; unexplainedValue: number; variancePct: number | null }>>([]);
+  const [approvalRetry, setApprovalRetry] = useState<{ approvalId: string; message: string } | null>(null);
+
+  useEffect(() => {
+    if (varDim === 'product') { setVarDimRows([]); return; }
+    try { setVarDimRows(service.getUsageVarianceByDimension(varDim, 30)); } catch { setVarDimRows([]); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [varDim]);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -100,16 +110,16 @@ export const RestaurantRecipesPage: React.FC = () => {
       deductStock: recipe.deductStock,
       sizePlans: plansFor(recipe.menuItemId, recipe.sizePlans),
       menuItemId: recipe.menuItemId, yieldQuantity: recipe.yieldQuantity, yieldUnit: recipe.yieldUnit,
-      notes: recipe.notes ?? '',
-      items: recipe.baseItems.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit ?? '', notes: i.notes ?? '' })),
+      notes: recipe.notes ?? '', packagingCost: recipe.packagingCost ?? 0,
+      items: recipe.baseItems.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit ?? '', notes: i.notes ?? '', yieldPercent: i.yieldPercent ?? 100 })),
     });
   };
 
   const openNew = (menuItemId?: string) => {
-    setForm({ ...emptyForm, menuItemId: menuItemId ?? '', items: [{ productId: '', quantity: 1, unit: '', notes: '' }] });
+    setForm({ ...emptyForm, menuItemId: menuItemId ?? '', items: [{ productId: '', quantity: 1, unit: '', notes: '', yieldPercent: 100 }] });
   };
 
-  const save = async () => {
+  const doSave = async (approvalId?: string) => {
     if (!form) return;
     if (!form.menuItemId) { toast.error('اختر صنف المنيو'); return; }
     if (form.items.some((i) => !i.productId || !(i.quantity > 0))) { toast.error('أكمل بيانات المكونات'); return; }
@@ -118,8 +128,8 @@ export const RestaurantRecipesPage: React.FC = () => {
       const hasSizes = form.sizePlans.length > 0;
       await service.saveRecipe({
         menuItemId: form.menuItemId, yieldQuantity: form.yieldQuantity, yieldUnit: form.yieldUnit,
-        notes: form.notes || undefined, deductStock: form.deductStock,
-        items: form.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit || undefined, notes: i.notes || undefined })),
+        notes: form.notes || undefined, deductStock: form.deductStock, packagingCost: form.packagingCost, approvalId,
+        items: form.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unit: i.unit || undefined, notes: i.notes || undefined, wastePercent: (i as { wastePercent?: number }).wastePercent, yieldPercent: i.yieldPercent })),
       });
       if (hasSizes) {
         const ingredientIds = new Set(form.items.map((i) => i.productId));
@@ -132,10 +142,19 @@ export const RestaurantRecipesPage: React.FC = () => {
         })));
       }
       toast.success('تم حفظ الوصفة');
+      setApprovalRetry(null);
       setForm(null); load();
-    } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
+    } catch (e: any) {
+      if (isApprovalRequiredError(e?.message)) {
+        setApprovalRetry({ approvalId: extractApprovalId(e.message), message: e.message });
+      } else {
+        toast.error('تعذر الحفظ', e?.message);
+      }
+    }
     finally { setBusy(false); }
   };
+
+  const save = () => void doSave();
 
   /** Opens the branch customisation editor, seeded with the branch's current deviations. */
   const openBranchForm = (recipe: RestaurantRecipe, branchId: string) => {
@@ -243,6 +262,16 @@ export const RestaurantRecipesPage: React.FC = () => {
       <ConfirmModal open={!!pendingConfirm} title={pendingConfirm?.title ?? ''} message={pendingConfirm?.message ?? ''} confirmLabel="حذف"
         onConfirm={() => { const c = pendingConfirm; setPendingConfirm(null); c?.run(); }} onClose={() => setPendingConfirm(null)} />
 
+      <ApprovalRetryModal
+        open={!!approvalRetry}
+        onClose={() => setApprovalRetry(null)}
+        message={approvalRetry?.message}
+        approvalId={approvalRetry?.approvalId ?? ''}
+        onApprovalIdChange={(value) => setApprovalRetry((prev) => prev ? { ...prev, approvalId: value } : prev)}
+        onRetry={() => { void doSave(approvalRetry?.approvalId || undefined); }}
+        busy={busy}
+      />
+
 
       {failedDeductions.length > 0 && (
         <Card className="border-danger-border bg-danger-soft p-3">
@@ -308,6 +337,37 @@ export const RestaurantRecipesPage: React.FC = () => {
           <p className="mt-2 text-xs text-muted">الفرق الموجب = صرف لا تفسره المبيعات (هالك، تلف، تفاوت حصص، صرف يدوي).</p>
         </Card>
       )}
+      <Card className="p-4">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <span className="font-semibold">انحراف الاستهلاك حسب البُعد (آخر 30 يوم)</span>
+          <select className="rounded-lg border px-2 py-1 text-xs" value={varDim} onChange={(e) => setVarDim(e.target.value as typeof varDim)} aria-label="بُعد تحليل الفروقات">
+            <option value="product">حسب المنتج (أعلاه)</option>
+            <option value="employee">حسب الموظف</option>
+            <option value="branch">حسب الفرع</option>
+            <option value="shift">حسب الوردية</option>
+          </select>
+        </div>
+        {varDim === 'product' ? (
+          <p className="text-xs text-muted">اختر الموظف أو الفرع أو الوردية لعرض الفروقات مجمعة بالقيمة حسب ذلك البُعد.</p>
+        ) : varDimRows.length === 0 ? (
+          <p className="text-xs text-muted">لا بيانات كافية لهذا البُعد في الفترة.</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">{varDim === 'employee' ? 'الموظف' : varDim === 'branch' ? 'الفرع' : 'الوردية'}</th><th>قيمة نظري</th><th>غير مفسّر</th><th>% الانحراف</th></tr></thead>
+            <tbody>
+              {varDimRows.slice(0, 15).map((r) => (
+                <tr key={r.key} className="border-t">
+                  <td className="p-1.5">{r.label}</td>
+                  <td>{currency.format(r.theoreticalValue)}</td>
+                  <td className={r.unexplainedValue > 0 ? 'font-bold text-danger' : ''}>{currency.format(r.unexplainedValue)}</td>
+                  <td>{r.variancePct == null ? '—' : `${r.variancePct}%`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
       {foodCost && (foodCost.changes.length > 0 || foodCost.lowMarginRecipes.length > 0) && (
         <Card className="p-4 space-y-3">
           <div className="font-semibold">ذكاء تكلفة الوجبات (آخر {foodCost.days} يوم)</div>
@@ -425,7 +485,7 @@ export const RestaurantRecipesPage: React.FC = () => {
         footer={<><Button variant="secondary" onClick={() => setForm(null)}>إلغاء</Button><Button variant="primary" loading={busy} onClick={save}>حفظ الوصفة</Button></>}>
         {form && (
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <FormField label="صنف المنيو" required>
                 <select className="w-full rounded-lg border px-2 py-1.5" value={form.menuItemId} onChange={(e) => setForm({ ...form, menuItemId: e.target.value, sizePlans: plansFor(e.target.value) })}>
                   <option value="">اختر…</option>
@@ -434,6 +494,7 @@ export const RestaurantRecipesPage: React.FC = () => {
               </FormField>
               <FormField label="الكمية المنتجة"><input type="number" min={0.01} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={form.yieldQuantity} onChange={(e) => setForm({ ...form, yieldQuantity: Number(e.target.value) })} /></FormField>
               <FormField label="وحدة الإنتاج"><input className="w-full rounded-lg border px-2 py-1.5" value={form.yieldUnit} onChange={(e) => setForm({ ...form, yieldUnit: e.target.value })} placeholder="PIECE" /></FormField>
+              <FormField label="تكلفة التعبئة للقطعة"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={form.packagingCost} onChange={(e) => setForm({ ...form, packagingCost: Number(e.target.value) })} /></FormField>
             </div>
             <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></FormField>
             <label className="flex items-start gap-2 rounded-lg border p-2 text-sm">
@@ -462,6 +523,7 @@ export const RestaurantRecipesPage: React.FC = () => {
                         quantity: Math.round(si.quantity * factor * 1000) / 1000,
                         unit: si.unit ?? '',
                         notes: `وصفة فرعية: ${sub.productName}`,
+                        yieldPercent: si.yieldPercent ?? 100,
                       }));
                       setForm({ ...form, items: [...form.items.filter((i) => i.productId), ...subItems] });
                       toast.success(`تم إدراج مكونات الوصفة الفرعية «${sub.productName}»`);
@@ -474,13 +536,13 @@ export const RestaurantRecipesPage: React.FC = () => {
                         <option key={r.id} value={r.id}>{r.productName} ({r.items.length} مكوّن)</option>
                       ))}
                   </select>
-                  <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} onClick={() => setForm({ ...form, items: [...form.items, { productId: '', quantity: 1, unit: '', notes: '' }] })}>مكوّن</Button>
+                  <Button size="sm" variant="secondary" leadingIcon={<Plus size={13} />} onClick={() => setForm({ ...form, items: [...form.items, { productId: '', quantity: 1, unit: '', notes: '', yieldPercent: 100 }] })}>مكوّن</Button>
                 </div>
               </div>
               <div className="space-y-2">
                 {form.items.map((item, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-end">
-                    <div className="col-span-5">
+                    <div className="col-span-4">
                       <FormField label="المنتج" visuallyHidden={idx > 0}>
                         <select className="w-full rounded-lg border px-2 py-1.5 text-sm" value={item.productId}
                           onChange={(e) => { const items = [...form.items]; items[idx] = { ...item, productId: e.target.value }; setForm({ ...form, items }); }}>
@@ -499,6 +561,12 @@ export const RestaurantRecipesPage: React.FC = () => {
                       <FormField label="الوحدة" visuallyHidden={idx > 0}>
                         <input className="w-full rounded-lg border px-2 py-1.5 text-sm" value={item.unit} placeholder="g / ml…"
                           onChange={(e) => { const items = [...form.items]; items[idx] = { ...item, unit: e.target.value }; setForm({ ...form, items }); }} />
+                      </FormField>
+                    </div>
+                    <div className="col-span-1">
+                      <FormField label="عائد الطهي %" visuallyHidden={idx > 0}>
+                        <input type="number" min={1} max={300} step="0.1" title="عائد الطهي: المطهي ÷ الخام %" className="w-full rounded-lg border px-2 py-1.5 text-sm" value={item.yieldPercent}
+                          onChange={(e) => { const items = [...form.items]; items[idx] = { ...item, yieldPercent: Number(e.target.value) }; setForm({ ...form, items }); }} />
                       </FormField>
                     </div>
                     <div className="col-span-2">
@@ -614,6 +682,20 @@ export const RestaurantRecipesPage: React.FC = () => {
                 </div>
                 {v.changeNote && <div className="mb-1 text-xs text-muted">{v.changeNote}</div>}
                 <div className="text-xs">{v.items.map((i) => `${i.productName} ×${i.quantity}${i.unit ? ' ' + i.unit : ''}`).join(' · ')}</div>
+                <div className="mt-2">
+                  <Button size="sm" variant="secondary" onClick={() => setPendingConfirm({
+                    title: 'استعادة إصدار الوصفة',
+                    message: `استعادة مكونات وتكلفة الإصدار ${v.versionNo} كإصدار جديد؟ لن تتغير الإصدارات السابقة ولن تتأثر الطلبات التاريخية.`,
+                    run: async () => {
+                      try {
+                        await service.restoreRecipeVersion(v.id);
+                        toast.success('تمت استعادة الإصدار كنسخة جديدة');
+                        setHistory(null);
+                        load();
+                      } catch (e: any) { toast.error('تعذرت الاستعادة', e?.message); }
+                    },
+                  })}>استعادة هذا الإصدار</Button>
+                </div>
               </div>
             ))}
           </div>

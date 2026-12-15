@@ -6,6 +6,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
+import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
 import type { RestaurantComplaintCategory, RestaurantComplaintStatus, RestaurantCompensationType, RestaurantRecoveryStats, RestaurantCoupon, RestaurantFeedback, RestaurantLoyaltyAccount, RestaurantLoyaltyTransaction } from './types';
 import { round2 } from './restaurantMoney';
 
@@ -99,9 +100,29 @@ export class RestaurantEngagementService {
     return id;
   }
 
-  public async adjustPoints(customerId: string, points: number, type: 'EARN' | 'REDEEM' | 'ADJUST', notes?: string): Promise<RestaurantLoyaltyAccount> {
+  /** Large manual adjustments (>=5000 pts) go through the approvals gate when policy requires it. */
+  public static readonly LARGE_ADJUST_THRESHOLD = 5000;
+
+  public async adjustPoints(customerId: string, points: number, type: 'EARN' | 'REDEEM' | 'ADJUST', notes?: string, approvalId?: string): Promise<RestaurantLoyaltyAccount> {
     const actor = this.requirePermission('restaurant.loyalty.manage');
     if (!Number.isInteger(points) || points === 0) throw new Error('النقاط يجب أن تكون رقماً صحيحاً غير صفري.');
+    if (type === 'ADJUST' && Math.abs(points) >= RestaurantEngagementService.LARGE_ADJUST_THRESHOLD) {
+      if (!notes?.trim()) throw new Error('سبب التعديل اليدوي الكبير مطلوب.');
+      const gate = new OperationApprovalGate(this.db);
+      const ev = gate.evaluate('restaurant.loyalty.adjust', Math.abs(points));
+      if (ev.required) {
+        const details = { customerId, points, reason: notes.trim() };
+        if (approvalId?.trim()) gate.assertApproved(approvalId.trim(), 'restaurant.loyalty.adjust', details);
+        else {
+          const found = gate.findApproved('restaurant.loyalty.adjust', 'OTHER', details);
+          if (!found) {
+            const req = gate.requestApproval({ operationCode: 'restaurant.loyalty.adjust', requestType: 'OTHER', title: `تعديل يدوي كبير لنقاط الولاء: ${points}`, description: notes.trim(), requestedValue: Math.abs(points), details: { ...details, dedupeKey: `loyalty-adjust:${customerId}:${points}` } });
+            gate.throwRequested(req);
+          }
+          approvalId = found ?? undefined;
+        }
+      }
+    }
     const customer = (await this.db.queryAsync<{ id: string }>(
       `SELECT id FROM customers WHERE id = ?`, [customerId]
     ))[0];
@@ -177,6 +198,80 @@ export class RestaurantEngagementService {
     return { accounts: stale.length, points: stale.reduce((s, a) => s + a.points, 0) };
   }
 
+  /** Accounts whose points will expire within `withinDays` (no activity) — for pre-expiry notification. */
+  public getExpiringSoon(expiryDays: number, withinDays = 7): Array<{ customerId: string; customerName: string; points: number; lastActivityAt: string | null; expiresAt: string | null }> {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('a.branch_id', undefined, actor);
+    const rows = this.db.query<any>(`SELECT a.customer_id AS customerId, c.name AS customerName, a.points_balance AS points,
+        COALESCE((SELECT MAX(t.created_at) FROM restaurant_loyalty_transactions t WHERE t.account_id = a.id), a.updated_at) AS lastActivityAt
+      FROM restaurant_loyalty_accounts a JOIN customers c ON c.id = a.customer_id
+      WHERE ${scope.clause} AND a.points_balance > 0 AND a.is_frozen = 0
+        AND COALESCE((SELECT MAX(t.created_at) FROM restaurant_loyalty_transactions t WHERE t.account_id = a.id), a.updated_at) <= datetime('now', ?)
+        AND COALESCE((SELECT MAX(t.created_at) FROM restaurant_loyalty_transactions t WHERE t.account_id = a.id), a.updated_at) > datetime('now', ?)`,
+      [...scope.params, `-${Math.max(0, expiryDays - withinDays)} days`, `-${expiryDays} days`]);
+    return rows.map((r: any) => {
+      const last = r.lastActivityAt ? new Date(String(r.lastActivityAt).replace(' ', 'T') + (String(r.lastActivityAt).includes('T') ? '' : 'Z')) : null;
+      return { customerId: r.customerId, customerName: r.customerName, points: Number(r.points) || 0, lastActivityAt: r.lastActivityAt ?? null, expiresAt: last && Number.isFinite(last.getTime()) ? new Date(last.getTime() + expiryDays * 86400000).toISOString() : null };
+    });
+  }
+
+  /** Tamper check: account balance must equal the sum of its ledger transactions. */
+  public getIntegrityReport(): { checked: number; mismatches: Array<{ accountId: string; customerId: string; balance: number; ledgerSum: number; difference: number }> } {
+    this.requirePermission('restaurant.view');
+    const rows = this.db.query<any>(`SELECT a.id AS accountId, a.customer_id AS customerId, a.points_balance AS balance,
+        COALESCE((SELECT SUM(points) FROM restaurant_loyalty_transactions t WHERE t.account_id = a.id AND t.type = 'EARN'), 0) AS earned,
+        COALESCE((SELECT SUM(CASE WHEN t.type = 'REDEEM' THEN -ABS(t.points) ELSE t.points END) FROM restaurant_loyalty_transactions t WHERE t.account_id = a.id AND t.type != 'EARN'), 0) AS redeemAdjust
+      FROM restaurant_loyalty_accounts a`);
+    const mismatches = rows.map((r: any) => {
+      const ledgerSum = Number(r.earned || 0) + Number(r.redeemAdjust || 0);
+      return { accountId: r.accountId, customerId: r.customerId, balance: Number(r.balance) || 0, ledgerSum, difference: Number(r.balance) - ledgerSum };
+    }).filter((m: any) => m.difference !== 0);
+    return { checked: rows.length, mismatches };
+  }
+
+  /** Program economics: outstanding liability (points × redeem value), issued/redeemed/expired this year, cost vs loyalty revenue. */
+  public getProgramEconomics(redeemValue: number): { outstandingPoints: number; liability: number; earnedPoints: number; redeemedPoints: number; redeemedValue: number; expiredPoints: number; loyaltyRevenue: number; costPctOfLoyaltyRevenue: number | null } {
+    this.requirePermission('restaurant.view');
+    const outstanding = Number(this.db.query<{ v: number }>(`SELECT COALESCE(SUM(points_balance),0) AS v FROM restaurant_loyalty_accounts WHERE is_frozen = 0`)[0]?.v ?? 0);
+    const earn = this.db.query<{ earned: number; redeemed: number }>(`SELECT COALESCE(SUM(CASE WHEN type='EARN' THEN points ELSE 0 END),0) AS earned, COALESCE(SUM(CASE WHEN type='REDEEM' THEN -points ELSE 0 END),0) AS redeemed FROM restaurant_loyalty_transactions`)[0];
+    const expired = Number(this.db.query<{ v: number }>(`SELECT COALESCE(SUM(-points),0) AS v FROM restaurant_loyalty_transactions WHERE type = 'ADJUST' AND notes LIKE '%انتهاء صلاحية%'`)[0]?.v ?? 0);
+    const rev = this.db.query<{ v: number }>(`SELECT COALESCE(SUM(o.total_amount),0) AS v FROM sales_invoices o WHERE o.restaurant_order_id IS NOT NULL AND o.customer_id IN (SELECT customer_id FROM restaurant_loyalty_accounts)`)[0];
+    const loyaltyRevenue = major(rev?.v);
+    const redeemedValue = Math.round(Number(earn?.redeemed ?? 0) * redeemValue * 100) / 100;
+    return {
+      outstandingPoints: outstanding,
+      liability: Math.round(outstanding * redeemValue * 100) / 100,
+      earnedPoints: Number(earn?.earned ?? 0), redeemedPoints: Number(earn?.redeemed ?? 0),
+      redeemedValue, expiredPoints: expired, loyaltyRevenue,
+      costPctOfLoyaltyRevenue: loyaltyRevenue > 0 ? Math.round((redeemedValue / loyaltyRevenue) * 10000) / 100 : null,
+    };
+  }
+
+  /** Customers whose birthday falls within the next `daysAhead` days (for birthday offers). */
+  public getBirthdayCustomers(daysAhead = 7): Array<{ customerId: string; name: string; phone: string | null; birthday: string; inDays: number }> {
+    this.requirePermission('restaurant.view');
+    const rows = this.db.query<{ id: string; name: string; phone: string | null; birthDate: string }>(`SELECT id, name, phone, birth_date AS birthDate FROM customers WHERE birth_date IS NOT NULL AND birth_date != ''`);
+    const today = new Date(); const out: Array<{ customerId: string; name: string; phone: string | null; birthday: string; inDays: number }> = [];
+    for (const r of rows) {
+      const parts = String(r.birthDate).split('-').map(Number);
+      if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) continue;
+      let next = new Date(today.getFullYear(), parts[1] - 1, parts[2]);
+      if (next.getTime() < new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) next = new Date(today.getFullYear() + 1, parts[1] - 1, parts[2]);
+      const inDays = Math.round((next.getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86400000);
+      if (inDays <= daysAhead) out.push({ customerId: r.id, name: r.name, phone: r.phone ?? null, birthday: r.birthDate, inDays });
+    }
+    return out.sort((a, b) => a.inDays - b.inDays);
+  }
+
+  /** Most valuable (revenue) and most engaged (redeemed value) loyalty customers. */
+  public getTopCustomers(limit = 10): { byValue: Array<{ customerId: string; name: string; points: number }>; byRedemption: Array<{ customerId: string; name: string; redeemedPoints: number }> } {
+    this.requirePermission('restaurant.view');
+    const byValue = this.getLoyaltyAccounts().slice(0, limit).map((a) => ({ customerId: a.customerId, name: a.customerName, points: a.pointsBalance }));
+    const byRedemption = this.db.query<any>(`SELECT a.customer_id AS customerId, c.name AS name, SUM(-t.points) AS redeemedPoints FROM restaurant_loyalty_transactions t JOIN restaurant_loyalty_accounts a ON a.id = t.account_id JOIN customers c ON c.id = a.customer_id WHERE t.type = 'REDEEM' GROUP BY a.customer_id ORDER BY redeemedPoints DESC LIMIT ?`, [limit])
+      .map((r: any) => ({ customerId: r.customerId, name: r.name, redeemedPoints: Number(r.redeemedPoints) || 0 }));
+    return { byValue, byRedemption };
+  }
+
   /** Earn multiplier of the highest active custom tier the balance qualifies for (1 when none). */
   public tierMultiplier(balance: number): number {
     const row = this.db.query<{ m: number }>(
@@ -196,10 +291,17 @@ export class RestaurantEngagementService {
     return await this.adjustPoints(customerId, reward.cost, 'REDEEM', `استبدال مكافأة: ${reward.name}`);
   }
 
-  /** Called after billing: earns points (1 point per `pointsPerCurrency` spent). */
+  /** Called after billing: earns points on eligible items only (excl. tax/service/delivery), tier multiplier applied. */
   public async earnForOrder(customerId: string, orderId: string, orderTotal: number, pointsPerCurrency = 1): Promise<void> {
     if (orderTotal <= 0 || pointsPerCurrency <= 0) return;
-    const basePoints = Math.floor(orderTotal * pointsPerCurrency);
+    let eligibleTotal = orderTotal;
+    try {
+      const items = await this.db.queryAsync<{ minor: number }>(`SELECT COALESCE(SUM(i.quantity * (i.unit_price_minor - i.discount_minor + COALESCE((SELECT SUM(m.price_minor) FROM restaurant_order_item_modifiers m WHERE m.order_item_id = i.id), 0))), 0) AS minor FROM restaurant_order_items i WHERE i.order_id = ? AND i.kitchen_status <> 'VOID'`, [orderId]);
+      const minorVal = Number(items[0]?.minor ?? 0);
+      if (minorVal > 0) eligibleTotal = minorVal / 100;
+    } catch { /* fall back to caller total */ }
+    if (eligibleTotal <= 0) return;
+    const basePoints = Math.floor(eligibleTotal * pointsPerCurrency);
     if (basePoints <= 0) return;
     const branchId = (await this.db.queryAsync<{ branchId: string }>(
       `SELECT branch_id AS branchId FROM restaurant_orders WHERE id = ?`, [orderId]
@@ -450,6 +552,7 @@ export class RestaurantEngagementService {
               cp.applies_to AS appliesTo, cp.channel, cp.audience, cp.stackable AS stackableFlag,
               cp.per_customer_limit AS perCustomerLimit, cp.buy_qty AS buyQty,
               cp.get_qty AS getQty, cp.get_percent AS getPercent,
+              cp.budget_minor AS budgetMinor, COALESCE(cp.priority, 0) AS priority, cp.campaign_name AS campaignName,
               cp.required_tier_id AS requiredTierId,
               cp.starts_at AS startsAt, cp.ends_at AS endsAt, cp.is_active AS isActiveFlag
        FROM restaurant_coupons cp
@@ -488,6 +591,9 @@ export class RestaurantEngagementService {
       categoryIds: maps.categories.get(row.id) ?? [],
       redemptionCount: stats.get(row.id)?.count ?? 0,
       discountCost: stats.get(row.id)?.cost ?? 0,
+      budget: row.budgetMinor == null ? null : major(row.budgetMinor),
+      priority: Number(row.priority ?? 0),
+      campaignName: row.campaignName ?? null,
     }));
   }
 
@@ -500,6 +606,7 @@ export class RestaurantEngagementService {
     stackable?: boolean; perCustomerLimit?: number | null;
     buyQty?: number | null; getQty?: number | null; getPercent?: number | null;
     requiredTierId?: string | null;
+    budget?: number | null; priority?: number; campaignName?: string | null;
     menuItemIds?: string[]; categoryIds?: string[];
   }): Promise<RestaurantCoupon> {
     const actor = this.requirePermission('restaurant.coupons.manage');
@@ -531,7 +638,8 @@ export class RestaurantEngagementService {
           `UPDATE restaurant_coupons SET code = ?, branch_id = ?, type = ?, percent_value = ?, value_minor = ?,
              min_order_minor = ?, max_uses = ?, starts_at = ?, ends_at = ?, is_active = ?,
              max_discount_minor = ?, applies_to = ?, channel = ?, audience = ?, stackable = ?,
-             per_customer_limit = ?, buy_qty = ?, get_qty = ?, get_percent = ?, required_tier_id = ?, updated_at = ?
+             per_customer_limit = ?, buy_qty = ?, get_qty = ?, get_percent = ?, required_tier_id = ?,
+             budget_minor = ?, priority = ?, campaign_name = ?, updated_at = ?
            WHERE id = ?`,
           [code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
             minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null,
@@ -539,20 +647,22 @@ export class RestaurantEngagementService {
             input.maxDiscount == null ? null : minor(input.maxDiscount),
             appliesTo, input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
             input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null,
-            input.getPercent ?? null, input.requiredTierId || null, now, input.id]
+            input.getPercent ?? null, input.requiredTierId || null,
+            input.budget == null ? null : minor(Math.max(0, Number(input.budget))), Math.round(Number(input.priority ?? 0)), input.campaignName?.trim() || null, now, input.id]
         );
       } else {
         db.run(
           `INSERT INTO restaurant_coupons
             (id, code, branch_id, type, percent_value, value_minor, min_order_minor, max_uses,
              starts_at, ends_at, max_discount_minor, applies_to, channel, audience, stackable,
-             per_customer_limit, buy_qty, get_qty, get_percent, required_tier_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             per_customer_limit, buy_qty, get_qty, get_percent, required_tier_id, budget_minor, priority, campaign_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [id, code, branchId, type, input.percentValue ?? null, minor(input.value ?? 0),
             minor(input.minOrder ?? 0), input.maxUses ?? null, input.startsAt || null, input.endsAt || null,
             input.maxDiscount == null ? null : minor(input.maxDiscount), appliesTo,
             input.channel ?? 'ALL', input.audience ?? 'ALL', input.stackable ? 1 : 0,
-            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null, input.getPercent ?? null, input.requiredTierId || null]
+            input.perCustomerLimit ?? null, input.buyQty ?? null, input.getQty ?? null, input.getPercent ?? null, input.requiredTierId || null,
+            input.budget == null ? null : minor(Math.max(0, Number(input.budget))), Math.round(Number(input.priority ?? 0)), input.campaignName?.trim() || null]
         );
       }
       db.run(`DELETE FROM restaurant_coupon_items WHERE coupon_id = ?`, [id]);
@@ -621,7 +731,7 @@ export class RestaurantEngagementService {
               cp.channel, cp.audience, cp.per_customer_limit AS perCustomerLimit,
               cp.buy_qty AS buyQty, cp.get_qty AS getQty, cp.get_percent AS getPercent,
               cp.starts_at AS startsAt, cp.ends_at AS endsAt, cp.is_active AS isActiveFlag,
-              cp.branch_id AS branchId, cp.required_tier_id AS requiredTierId
+              cp.branch_id AS branchId, cp.required_tier_id AS requiredTierId, cp.budget_minor AS budgetMinor, COALESCE(cp.priority, 0) AS priority, cp.stackable AS stackableFlag
        FROM restaurant_coupons cp WHERE cp.code = ?`,
       [code.trim().toUpperCase()]
     ))[0];
@@ -725,7 +835,63 @@ export class RestaurantEngagementService {
     if (row.maxDiscountMinor != null) discount = Math.min(discount, major(row.maxDiscountMinor));
     discount = Math.min(discount, eligible, orderTotal);
     if (discount <= 0) throw new Error('الكوبون لا يمنح أي خصم على هذا الطلب.');
+    if (row.budgetMinor != null && Number(row.budgetMinor) > 0) {
+      const usedMinor = Number((await this.db.queryAsync<{ v: number }>(`SELECT COALESCE(SUM(discount_minor),0) AS v FROM restaurant_coupon_redemptions WHERE coupon_id = ?`, [row.id]))[0]?.v ?? 0);
+      if (usedMinor + discount * 100 > Number(row.budgetMinor)) throw new Error('استُنفدت ميزانية هذه الحملة.');
+    }
     return { couponId: row.id, discount: round2(discount) };
+  }
+
+  /** Stacked validation: non-stackable coupons never combine — highest priority wins alone; stackable ones apply in priority order. */
+  public async validateCouponStack(codes: string[], orderTotal: number, branchId?: string, context: Parameters<RestaurantEngagementService['validateCoupon']>[3] = {}): Promise<{ applied: Array<{ code: string; couponId: string; discount: number }>; totalDiscount: number }> {
+    AuthService.requireAuth(); PermissionService.require(AuthService.requireAuth(), 'restaurant.view');
+    const unique = [...new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean))];
+    if (!unique.length) return { applied: [], totalDiscount: 0 };
+    const meta = new Map<string, { priority: number; stackable: boolean }>();
+    for (const code of unique) {
+      const r = this.db.query<{ priority: number; stackable: number }>(`SELECT COALESCE(priority,0) AS priority, stackable FROM restaurant_coupons WHERE code = ?`, [code])[0];
+      meta.set(code, { priority: Number(r?.priority ?? 0), stackable: r ? r.stackable === 1 : true });
+    }
+    const sorted = [...unique].sort((a, b) => (meta.get(b)?.priority ?? 0) - (meta.get(a)?.priority ?? 0));
+    const hasNonStackable = sorted.some((c) => !(meta.get(c)?.stackable ?? true));
+    const toApply = hasNonStackable ? [sorted[0]] : sorted;
+    const applied: Array<{ code: string; couponId: string; discount: number }> = [];
+    let remaining = orderTotal;
+    for (const code of toApply) {
+      const r = await this.validateCoupon(code, remaining, branchId, context);
+      const d = round2(Math.min(r.discount, remaining));
+      if (d > 0) { applied.push({ code, couponId: r.couponId, discount: d }); remaining = round2(remaining - d); }
+    }
+    return { applied, totalDiscount: round2(applied.reduce((s, a) => s + a.discount, 0)) };
+  }
+
+  /** Abuse heuristics: heavy same-day customer use and bursty coupon velocity. */
+  public getAbuseReport(): Array<{ kind: string; subject: string; count: number; detail: string }> {
+    this.requirePermission('restaurant.view');
+    const out: Array<{ kind: string; subject: string; count: number; detail: string }> = [];
+    for (const r of this.db.query<any>(`SELECT customer_id AS customerId, COUNT(*) AS n FROM restaurant_coupon_redemptions WHERE customer_id IS NOT NULL AND date(created_at) = date('now') GROUP BY customer_id HAVING n >= 5 ORDER BY n DESC LIMIT 20`)) {
+      const name = this.db.query<{ name: string }>(`SELECT name FROM customers WHERE id = ?`, [r.customerId])[0]?.name ?? r.customerId;
+      out.push({ kind: 'عميل', subject: `${name} (${r.customerId})`, count: Number(r.n), detail: 'استخدامات اليوم' });
+    }
+    for (const r of this.db.query<any>(`SELECT cp.code AS code, COUNT(*) AS n FROM restaurant_coupon_redemptions r JOIN restaurant_coupons cp ON cp.id = r.coupon_id WHERE r.created_at >= datetime('now','-1 hour') GROUP BY r.coupon_id HAVING n >= 20 ORDER BY n DESC LIMIT 20`)) {
+      out.push({ kind: 'كوبون', subject: r.code, count: Number(r.n), detail: 'استخدامات آخر ساعة' });
+    }
+    return out;
+  }
+
+  /** Incremental impact: revenue & basket lift for orders that used this coupon vs the overall average. */
+  public getCouponImpact(couponId: string): { redemptions: number; discountCost: number; revenueWithCoupon: number; avgTicketWith: number | null; overallAvgTicket: number | null; liftPct: number | null } {
+    this.requirePermission('restaurant.view');
+    const row = this.db.query<any>(`SELECT COUNT(*) AS redemptions, COALESCE(SUM(r.discount_minor),0) AS costMinor,
+        COALESCE(SUM(oi.total_minor),0) AS revenueMinor
+      FROM restaurant_coupon_redemptions r LEFT JOIN (SELECT o.id AS oid, COALESCE(SUM(i.quantity * i.unit_price_minor),0) AS total_minor FROM restaurant_orders o JOIN restaurant_order_items i ON i.order_id = o.id WHERE o.status='BILLED' AND i.kitchen_status <> 'VOID' GROUP BY o.id) oi ON oi.oid = r.order_id
+      WHERE r.coupon_id = ?`, [couponId])[0];
+    const overall = this.db.query<{ v: number }>(`SELECT COALESCE(AVG(total_minor),0) AS v FROM (SELECT COALESCE(SUM(i.quantity * i.unit_price_minor),0) AS total_minor FROM restaurant_orders o JOIN restaurant_order_items i ON i.order_id = o.id WHERE o.status='BILLED' AND i.kitchen_status <> 'VOID' GROUP BY o.id)`)[0];
+    const redemptions = Number(row?.redemptions ?? 0);
+    const revenueWithCoupon = major(row?.revenueMinor);
+    const avgWith = redemptions ? Math.round((revenueWithCoupon / redemptions) * 100) / 100 : null;
+    const overallAvg = major(overall?.v);
+    return { redemptions, discountCost: major(row?.costMinor), revenueWithCoupon, avgTicketWith: avgWith, overallAvgTicket: overallAvg || null, liftPct: avgWith != null && overallAvg > 0 ? Math.round(((avgWith - overallAvg) / overallAvg) * 10000) / 100 : null };
   }
 
   public async redeemCoupon(
@@ -778,6 +944,14 @@ export class RestaurantEngagementService {
         [`rcr_${uuidv4().replace(/-/g, '').slice(0, 12)}`, couponId, orderId,
           context.customerId ?? null, context.channel ?? null, discountMinor]
       );
+      // Auto-stop at use limit or campaign budget exhaustion.
+      try {
+        const c = db.query<{ usedCount: number; maxUses: number | null; budgetMinor: number | null }>(`SELECT used_count AS usedCount, max_uses AS maxUses, budget_minor AS budgetMinor FROM restaurant_coupons WHERE id = ?`, [couponId])[0];
+        const usedMinor = Number(db.query<{ v: number }>(`SELECT COALESCE(SUM(discount_minor),0) AS v FROM restaurant_coupon_redemptions WHERE coupon_id = ?`, [couponId])[0]?.v ?? 0);
+        if (c && ((c.maxUses != null && c.usedCount >= c.maxUses) || (c.budgetMinor != null && usedMinor >= c.budgetMinor))) {
+          db.run(`UPDATE restaurant_coupons SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [couponId]);
+        }
+      } catch { /* budget columns optional pre-451 */ }
     });
   }
 
@@ -793,6 +967,15 @@ export class RestaurantEngagementService {
     );
   }
 
+  /** SLA hours by severity (pure, testable). */
+  public static slaHoursFor(severity: string): number {
+    return severity === 'CRITICAL' ? 4 : severity === 'HIGH' ? 24 : severity === 'LOW' ? 72 : 48;
+  }
+  public static defaultSeverity(rating: number, isComplaint: boolean): string {
+    if (!isComplaint) return 'LOW';
+    return rating <= 1 ? 'CRITICAL' : rating === 2 ? 'HIGH' : 'MEDIUM';
+  }
+
   public getFeedback(): RestaurantFeedback[] {
     const actor = this.requirePermission('restaurant.view');
     const scope = this.branchAccess.sqlScope('f.branch_id', undefined, actor);
@@ -806,7 +989,9 @@ export class RestaurantEngagementService {
               f.compensation_note AS compensationNote, f.resolved_at AS resolvedAt,
               f.follow_up_rating AS followUpRating,
               f.food_rating AS foodRating, f.service_rating AS serviceRating, f.speed_rating AS speedRating,
-              f.cleanliness_rating AS cleanlinessRating, f.assigned_to AS assignedTo, f.employee_id AS employeeId
+              f.cleanliness_rating AS cleanlinessRating, f.assigned_to AS assignedTo, f.employee_id AS employeeId,
+              COALESCE(f.priority, 'MEDIUM') AS priority, COALESCE(f.severity, 'MEDIUM') AS severity, f.sla_due_at AS slaDueAt,
+              f.escalated_at AS escalatedAt, f.root_cause AS rootCause, COALESCE(f.source_channel, 'POS') AS sourceChannel
        FROM restaurant_feedback f
        LEFT JOIN restaurant_orders o ON o.id = f.order_id
        WHERE (f.branch_id IS NULL OR ${scope.clause})
@@ -814,6 +999,7 @@ export class RestaurantEngagementService {
       scope.params
     ).map((row: any) => ({
       ...row, isComplaint: row.isComplaintFlag === 1,
+      slaBreached: row.isComplaintFlag === 1 && row.slaDueAt != null && !['RESOLVED', 'CLOSED'].includes(row.status) && Date.parse(String(row.slaDueAt).replace(' ', 'T')) < Date.now(),
     }));
   }
 
@@ -823,6 +1009,7 @@ export class RestaurantEngagementService {
     category?: RestaurantComplaintCategory; customerId?: string;
     foodRating?: number; serviceRating?: number; speedRating?: number; cleanlinessRating?: number;
     assignedTo?: string; employeeId?: string;
+    priority?: string; severity?: string; sourceChannel?: string;
   }): RestaurantFeedback {
     const actor = this.requirePermission('restaurant.feedback.manage');
     if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
@@ -846,14 +1033,17 @@ export class RestaurantEngagementService {
           input.customerName?.trim() || null, ...sub, input.id]
       );
     } else {
+      const severity = (input.severity ?? RestaurantEngagementService.defaultSeverity(input.rating, !!input.isComplaint)).toUpperCase();
+      const priority = (input.priority ?? severity).toUpperCase();
+      const slaDueAt = input.isComplaint ? new Date(Date.now() + RestaurantEngagementService.slaHoursFor(severity) * 3600000).toISOString() : null;
       this.db.run(
         `INSERT INTO restaurant_feedback (id, branch_id, order_id, customer_name, rating, comment, is_complaint, category, customer_id,
-           food_rating, service_rating, speed_rating, cleanliness_rating, assigned_to, employee_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           food_rating, service_rating, speed_rating, cleanliness_rating, assigned_to, employee_id, priority, severity, sla_due_at, source_channel)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, branchId, input.orderId || null, input.customerName?.trim() || null,
           input.rating, input.comment?.trim() || null, input.isComplaint ? 1 : 0,
           input.category ?? null, this.resolveCustomerId(input.customerId, input.orderId), ...sub,
-          input.assignedTo?.trim() || null, input.employeeId?.trim() || null]
+          input.assignedTo?.trim() || null, input.employeeId?.trim() || null, priority, severity, slaDueAt, input.sourceChannel ?? 'POS']
       );
     }
     return this.getFeedback().find((f) => f.id === id)!;
@@ -886,7 +1076,7 @@ export class RestaurantEngagementService {
   private requireComplaint(id: string) {
     const row = this.db.query<any>(
       `SELECT id, is_complaint AS isComplaint, COALESCE(status, 'OPEN') AS status, customer_id AS customerId,
-              compensation_type AS compensationType, branch_id AS branchId
+              compensation_type AS compensationType, branch_id AS branchId, root_cause AS rootCause, follow_up_rating AS followUpRating
          FROM restaurant_feedback WHERE id = ?`, [id]
     )[0];
     if (!row) throw new Error('التقييم غير موجود.');
@@ -894,10 +1084,27 @@ export class RestaurantEngagementService {
     return row;
   }
 
-  public updateComplaint(id: string, input: { status?: RestaurantComplaintStatus; category?: RestaurantComplaintCategory; assignedTo?: string; employeeId?: string }): void {
+  public updateComplaint(id: string, input: { status?: RestaurantComplaintStatus; category?: RestaurantComplaintCategory; assignedTo?: string; employeeId?: string; rootCause?: string; priority?: string; severity?: string }): void {
     const actor = this.requirePermission('restaurant.feedback.manage');
     const row = this.requireComplaint(id);
+    if (input.rootCause !== undefined) {
+      this.db.run(`UPDATE restaurant_feedback SET root_cause = ? WHERE id = ?`, [input.rootCause.trim() || null, id]);
+      row.rootCause = input.rootCause.trim() || null;
+    }
+    if (input.priority) this.db.run(`UPDATE restaurant_feedback SET priority = ? WHERE id = ?`, [input.priority.toUpperCase(), id]);
+    if (input.severity) {
+      const sev = input.severity.toUpperCase();
+      this.db.run(`UPDATE restaurant_feedback SET severity = ?, sla_due_at = COALESCE(sla_due_at, datetime('now', ?)) WHERE id = ?`, [sev, `+${RestaurantEngagementService.slaHoursFor(sev)} hours`, id]);
+    }
     if (input.status) {
+      // A complaint does not end with a reply: closing requires a documented root cause,
+      // and CLOSED additionally requires measured post-recovery satisfaction.
+      if ((input.status === 'RESOLVED' || input.status === 'CLOSED') && !(row.rootCause ?? input.rootCause)?.trim()) {
+        throw new Error('لا إغلاق دون توثيق سبب الجذر وإجراء المعالجة (rootCause).');
+      }
+      if (input.status === 'CLOSED' && row.followUpRating == null) {
+        throw new Error('لا إغلاق نهائي قبل قياس رضا العميل بعد المعالجة (follow_up).');
+      }
       const closing = input.status === 'RESOLVED' || input.status === 'CLOSED';
       this.db.run(
         `UPDATE restaurant_feedback SET status = ?, resolved_at = ${closing ? 'COALESCE(resolved_at, CURRENT_TIMESTAMP)' : 'NULL'},
@@ -916,16 +1123,31 @@ export class RestaurantEngagementService {
   }
 
   /** One compensation per complaint; points and coupons are issued, refunds / free items are recorded. */
-  public grantCompensation(id: string, input: { type: RestaurantCompensationType; value: number; note?: string }): string | null {
+  public async grantCompensation(id: string, input: { type: RestaurantCompensationType; value: number; note?: string; approvalId?: string }): Promise<string | null> {
     const actor = this.requirePermission('restaurant.feedback.manage');
     const row = this.requireComplaint(id);
+    if (input.value >= 500) {
+      const gate = new OperationApprovalGate(this.db);
+      const ev = gate.evaluate('restaurant.complaint.compensation', input.value);
+      if (ev.required) {
+        const details = { complaintId: id, type: input.type, value: input.value };
+        if (input.approvalId?.trim()) gate.assertApproved(input.approvalId.trim(), 'restaurant.complaint.compensation', details);
+        else {
+          const found = gate.findApproved('restaurant.complaint.compensation', 'OTHER', details);
+          if (!found) {
+            const req = gate.requestApproval({ operationCode: 'restaurant.complaint.compensation', requestType: 'OTHER', title: `اعتماد تعويض شكوى ${id}: ${input.value}`, description: input.note?.trim() || undefined, requestedValue: input.value, details: { ...details, dedupeKey: `complaint-comp:${id}` } });
+            gate.throwRequested(req);
+          }
+        }
+      }
+    }
     if (row.compensationType) throw new Error('تم صرف تعويض لهذه الشكوى مسبقاً.');
     if (row.status === 'CLOSED') throw new Error('الشكوى مغلقة.');
     if (!Number.isFinite(input.value) || input.value <= 0) throw new Error('قيمة التعويض يجب أن تكون أكبر من صفر.');
     let note = input.note?.trim() || '';
     if (input.type === 'POINTS') {
       if (!row.customerId) throw new Error('لا يمكن منح نقاط: الشكوى غير مرتبطة بعميل محدد.');
-      this.adjustPoints(row.customerId, Math.round(input.value), 'ADJUST', `تعويض شكوى ${id}`);
+      await this.adjustPoints(row.customerId, Math.round(input.value), 'ADJUST', `تعويض شكوى ${id}`);
     } else if (input.type === 'COUPON') {
       const code = `SORRY-${id.replace(/^rfb_/, '').slice(0, 8).toUpperCase()}`;
       const ends = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
@@ -949,6 +1171,51 @@ export class RestaurantEngagementService {
     this.requireComplaint(id);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new Error('التقييم يجب أن يكون بين 1 و 5.');
     this.db.run(`UPDATE restaurant_feedback SET follow_up_rating = ? WHERE id = ?`, [rating, id]);
+  }
+
+  /** Escalate every SLA-breached open complaint once (priority ↑, stamp, audit). Returns count. */
+  public escalateBreaching(): number {
+    const actor = this.requirePermission('restaurant.feedback.manage');
+    const breached = this.getFeedback().filter((f) => f.isComplaint && f.slaBreached && !f.escalatedAt);
+    for (const f of breached) {
+      const next = f.priority === 'CRITICAL' ? 'CRITICAL' : f.priority === 'HIGH' ? 'CRITICAL' : 'HIGH';
+      this.db.run(`UPDATE restaurant_feedback SET priority = ?, escalated_at = CURRENT_TIMESTAMP WHERE id = ?`, [next, f.id]);
+      this.audit.record({ actor, action: 'تصعيد شكوى لتجاوز SLA', recordId: f.id, oldValues: { priority: f.priority } as unknown as object, newValues: { priority: next, slaDueAt: f.slaDueAt } as unknown as object });
+    }
+    return breached.length;
+  }
+
+  /** Recurring-cause & linkage analytics: by category, branch, employee, item (via orders) and source channel. */
+  public getFeedbackAnalytics(): {
+    byCategory: Array<{ key: string; count: number }>; byBranch: Array<{ key: string; count: number }>;
+    byEmployee: Array<{ key: string; count: number }>; byChannel: Array<{ key: string; count: number }>;
+    byItem: Array<{ key: string; count: number }>; slaBreached: number; avgRatings: { food: number | null; service: number | null; speed: number | null; cleanliness: number | null };
+  } {
+    this.requirePermission('restaurant.view');
+    const all = this.getFeedback();
+    const group = (fn: (f: RestaurantFeedback) => string) => {
+      const m = new Map<string, number>();
+      for (const f of all) { const k = fn(f) || '—'; m.set(k, (m.get(k) ?? 0) + 1); }
+      return [...m.entries()].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count);
+    };
+    const avg = (k: 'foodRating' | 'serviceRating' | 'speedRating' | 'cleanlinessRating') => {
+      const vals = all.map((f) => f[k]).filter((v): v is number => typeof v === 'number' && v > 0);
+      return vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100 : null;
+    };
+    let byItem: Array<{ key: string; count: number }> = [];
+    try {
+      byItem = this.db.query<any>(`SELECT p.name AS key, COUNT(*) AS count FROM restaurant_feedback f JOIN restaurant_orders o ON o.id = f.order_id JOIN restaurant_order_items i ON i.order_id = o.id JOIN products p ON p.id = i.product_id WHERE f.is_complaint = 1 GROUP BY p.id ORDER BY count DESC LIMIT 15`)
+        .map((r: any) => ({ key: r.key, count: Number(r.count) || 0 }));
+    } catch { /* optional */ }
+    return {
+      byCategory: group((f) => f.category ?? 'UNSPECIFIED'),
+      byBranch: group((f) => f.branchId ?? '—'),
+      byEmployee: group((f) => f.employeeId ?? f.assignedTo ?? 'غير مُسندة'),
+      byChannel: group((f) => f.sourceChannel),
+      byItem,
+      slaBreached: all.filter((f) => f.slaBreached).length,
+      avgRatings: { food: avg('foodRating'), service: avg('serviceRating'), speed: avg('speedRating'), cleanliness: avg('cleanlinessRating') },
+    };
   }
 
   public getRecoveryStats(): RestaurantRecoveryStats {

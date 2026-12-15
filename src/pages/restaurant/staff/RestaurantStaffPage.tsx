@@ -148,6 +148,9 @@ export const RestaurantStaffPage: React.FC = () => {
   const [returnLeave, setReturnLeave] = useState<{ id: string; note: string } | null>(null);
   const [otCheckout, setOtCheckout] = useState<{ row: RestaurantOvertimeRow; time: string } | null>(null);
   const [swaps, setSwaps] = useState<RestaurantSwapRow[]>([]);
+  const [complianceAlerts, setComplianceAlerts] = useState<Array<{ employeeId: string; name: string; jobTitle: string; kind: string; name2: string; expiry: string; expired: boolean }>>([]);
+  const [laborRatio, setLaborRatio] = useState<{ laborCost: number; revenue: number; ratioPct: number | null; basis: string } | null>(null);
+  const [profile360, setProfile360] = useState<import('../../../services/domains/restaurant/RestaurantStaffService').RestaurantEmployee360 | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -168,6 +171,8 @@ export const RestaurantStaffPage: React.FC = () => {
       try { setSwaps(service.getShiftSwapRequests()); } catch { setSwaps([]); }
       try { setOvertime(service.getOvertimeRecords(monthStart, date)); } catch { setOvertime([]); }
       try { setSwappable(service.getSwappableShifts(date)); } catch { setSwappable([]); }
+      try { setComplianceAlerts(service.getComplianceAlerts()); } catch { setComplianceAlerts([]); }
+      try { setLaborRatio(canViewFinance ? service.getLaborCostRatio(date.slice(0, 7)) : null); } catch { setLaborRatio(null); }
       const currentShifts = service.getShiftTemplates();
       setShifts(currentShifts);
       setForm((current) => ({
@@ -345,6 +350,8 @@ export const RestaurantStaffPage: React.FC = () => {
         <StatCard label="سجلوا الحضور" value={presentCount} tone={presentCount ? 'success' : 'default'} />
         <StatCard label="مجدولون اليوم" value={scheduledCount} />
         <StatCard label="بدون سجل حضور" value={missingAttendanceCount} tone={missingAttendanceCount ? 'warning' : 'default'} />
+        <StatCard label="تنبيهات شهادات/عقود" value={complianceAlerts.length} tone={complianceAlerts.length ? 'danger' : 'success'} hint="منتهية أو تنتهي خلال 30 يومًا" />
+        {laborRatio && <StatCard label="تكلفة العمالة من المبيعات" value={laborRatio.ratioPct == null ? '—' : `${laborRatio.ratioPct}%`} hint={`${laborRatio.basis}: ${laborRatio.laborCost} / مبيعات ${laborRatio.revenue}`} tone={laborRatio.ratioPct != null && laborRatio.ratioPct > 35 ? 'warning' : 'default'} />}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -592,7 +599,7 @@ export const RestaurantStaffPage: React.FC = () => {
                       <td className={`px-4 py-3 font-medium ${attendanceTone(employee.attendanceStatus)}`}>{attendanceLabel}</td>
                       <td className="px-4 py-3" dir="ltr">{formatTime(employee.checkInAt)}</td>
                       <td className="px-4 py-3" dir="ltr">{formatTime(employee.checkOutAt)}</td>
-                      <td className="px-4 py-3"><Button size="sm" variant="secondary" onClick={() => setSelected(employee)}>الملف والإجراءات</Button></td>
+                      <td className="px-4 py-3 whitespace-nowrap"><Button size="sm" variant="secondary" onClick={() => setSelected(employee)}>الملف والإجراءات</Button>{' '}<Button size="sm" variant="ghost" onClick={() => { try { setProfile360(service.getEmployee360(employee.id)); } catch (e: any) { toast.error('تعذر تحميل الملف الشامل', e?.message); } }}>360°</Button></td>
                     </tr>
                   );
                 })}
@@ -814,6 +821,32 @@ export const RestaurantStaffPage: React.FC = () => {
             </div>
           );
         })()}
+      </Modal>
+
+      {complianceAlerts.length > 0 && (
+        <Card className="p-4 border-danger">
+          <h3 className="mb-2 text-sm font-bold text-danger">تنبيهات انتهاء الشهادات والعقود/فترة الاختبار (30 يومًا)</h3>
+          {complianceAlerts.map((a, i) => (
+            <p key={i} className="text-sm">{a.expired ? '⛔ منتهٍ' : '⏰ ينتهي'} — {a.name} ({a.jobTitle}): {a.kind} «{a.name2}» بتاريخ {a.expiry}</p>
+          ))}
+        </Card>
+      )}
+
+      <Modal open={!!profile360} onClose={() => setProfile360(null)} title={profile360 ? `الملف الشامل — ${profile360.name}` : ''} size="lg">
+        {profile360 && (
+          <div className="space-y-2 text-sm">
+            <p><b>{profile360.name}</b> ({profile360.code}) • {profile360.jobTitle} • {profile360.departmentName ?? '—'} • {profile360.branchName ?? '—'} • المدير المباشر: {profile360.managerName ?? '—'}</p>
+            <p className="text-muted">نوع التعيين: {profile360.employmentType ?? '—'} • الحالة: {profile360.employmentStatus ?? '—'} • التعيين: {profile360.hiredAt ?? '—'}{profile360.probationEnd ? ` • نهاية الاختبار: ${profile360.probationEnd}` : ''}</p>
+            <p>حساب النظام: {profile360.linkedUser ? `${profile360.linkedUser.userName} (${profile360.linkedUser.role ?? '—'}) — صلاحيات: ${profile360.linkedUser.permissions.length ? profile360.linkedUser.permissions.join('، ') : 'لا صلاحيات مباشرة ظاهرة'}` : 'غير مرتبط بحساب مستخدم'}</p>
+            <p>مهارات (${profile360.skills.length}): {profile360.skills.length ? profile360.skills.map((s) => `${s.skill} (مستوى ${s.level}${s.expiry ? `، تنتهي ${s.expiry}` : ''})`).join(' · ') : 'لا مهارات مسجلة'}</p>
+            {profile360.requiredSkillsMissing.length > 0 && <p className="text-warning">مهارات مطلوبة للوظيفة وغير مستوفاة: {profile360.requiredSkillsMissing.join('، ')}</p>}
+            <p>تدريبات (${profile360.trainings.length}): {profile360.trainings.length ? profile360.trainings.slice(0, 8).map((t) => `${t.course} [${t.status}]${t.certificateExpiry ? ` شهادة حتى ${t.certificateExpiry}` : ''}`).join(' · ') : 'لا تدريبات'}</p>
+            {profile360.certificatesAlert.length > 0 && <p className="font-bold text-danger">تنبيهات استيفاء: {profile360.certificatesAlert.map((a) => `${a.kind} ${a.name} (${a.expiry})`).join(' · ')}</p>}
+            <p>حضور آخر 30 يومًا: حاضر {profile360.attendance30.presentDays} • غائب {profile360.attendance30.absentDays} • تأخير {profile360.attendance30.lateDays} • إضافي {profile360.attendance30.overtimeMinutes} د • إجازة {profile360.attendance30.leaveDays} • إجازات معلقة: {profile360.pendingLeaves}</p>
+            <p>إنتاجية (كمقدّم طلبات إن كان): طلبات {profile360.productivity30.orders} بقيمة {profile360.productivity30.revenue} آخر 30 يومًا</p>
+            {profile360.finance && <p>مالية الشهر: أساسي {profile360.finance.baseSalary} • عمولات/إكراميات معلقة {profile360.finance.pendingCommissions}</p>}
+          </div>
+        )}
       </Modal>
 
       <StaffMemberModal member={selected} service={service} canManage={canManage} canEditEmployees={canManageEmployees && hrEnabled}

@@ -27,6 +27,12 @@ export const restaurantSettingsRouted = {
     routeCall('restaurantSettings.appendTipsDistribution', restaurantSettingsService, 'appendTipsDistribution', a),
   saveStockPolicy: (...a: Parameters<typeof stockPolicyService.saveSettings>) =>
     routeCall('stockPolicy.saveSettings', stockPolicyService, 'saveSettings', a),
+  saveResolvedStockPolicy: (...a: Parameters<typeof stockPolicyService.saveResolvedPolicy>) =>
+    routeCall('stockPolicy.saveResolvedPolicy', stockPolicyService, 'saveResolvedPolicy', a),
+  saveReserveLevel: (...a: Parameters<typeof stockPolicyService.saveReserveLevel>) =>
+    routeCall('stockPolicy.saveReserveLevel', stockPolicyService, 'saveReserveLevel', a),
+  saveSubstitute: (...a: Parameters<typeof stockPolicyService.saveSubstitute>) =>
+    routeCall('stockPolicy.saveSubstitute', stockPolicyService, 'saveSubstitute', a),
   saveSelectedOperatingModel: (...a: Parameters<typeof restaurantOperatingModelService.saveSelectedModel>) =>
     routeCall('restaurantOperatingModel.saveSelectedModel', restaurantOperatingModelService, 'saveSelectedModel', a),
 };

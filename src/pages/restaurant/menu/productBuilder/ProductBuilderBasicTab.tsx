@@ -109,8 +109,31 @@ export const ProductBuilderBasicTab: React.FC<TabProps> = ({ ctx }) => {
                   <option value="">بدون فئة</option>{props.menuCategories.filter((category) => category.isActive).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
                 </select>
               </FormField>
-              <FormField label="رابط صورة المنتج"><input className="w-full rounded-lg border px-2 py-1.5" value={draft.menu.imagePath} onChange={(event) => { patchMenu({ imagePath: event.target.value }); if (draft.product.catalogAction !== 'LINK') patchProduct({ imagePath: event.target.value }); }} placeholder="https://…" /></FormField>
-              <div className="md:col-span-2"><FormField label="وصف الصنف"><textarea className="w-full rounded-lg border px-2 py-1.5" rows={2} value={draft.menu.description} onChange={(event) => patchMenu({ description: event.target.value })} /></FormField></div>
+              <FormField label="رابط صورة المنتج أو رفع صورة">
+                <div className="flex gap-2">
+                  <input className="min-w-0 flex-1 rounded-lg border px-2 py-1.5" value={draft.menu.imagePath} onChange={(event) => { patchMenu({ imagePath: event.target.value }); if (draft.product.catalogAction !== 'LINK') patchProduct({ imagePath: event.target.value }); }} placeholder="https://…" />
+                  <label className="cursor-pointer rounded-lg border px-2 py-1.5 text-xs font-bold hover:bg-surface-muted">
+                    رفع صورة
+                    <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        if (!file) return;
+                        if (file.size > 2 * 1024 * 1024) { event.currentTarget.value = ''; return; }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const dataUrl = String(reader.result ?? '');
+                          patchMenu({ imagePath: dataUrl });
+                          if (draft.product.catalogAction !== 'LINK') patchProduct({ imagePath: dataUrl });
+                        };
+                        reader.readAsDataURL(file);
+                        event.currentTarget.value = '';
+                      }} />
+                  </label>
+                </div>
+                {draft.menu.imagePath?.startsWith('data:') && <img src={draft.menu.imagePath} alt="" className="mt-2 h-20 w-20 rounded object-cover" />}
+              </FormField>
+              <div className="md:col-span-2"><FormField label="وصف الصنف (عربي)"><textarea className="w-full rounded-lg border px-2 py-1.5" rows={2} value={draft.menu.description} onChange={(event) => patchMenu({ description: event.target.value })} /></FormField></div>
+              <div className="md:col-span-2"><FormField label="وصف الصنف (English)"><textarea dir="ltr" className="w-full rounded-lg border px-2 py-1.5 text-left" rows={2} value={draft.menu.descriptionEn} onChange={(event) => patchMenu({ descriptionEn: event.target.value })} placeholder="English description for QR/website guests" /></FormField></div>
             </div>
             <div className="rounded-xl border p-3">
               <b className="text-sm">قنوات البيع</b>

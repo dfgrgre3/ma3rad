@@ -11,6 +11,8 @@ interface PosOrderDetailsModalProps {
   order: RestaurantOrder | null;
   paidAmount: number;
   getAudit: (orderId: string) => AuditEntry[];
+  branches?: Array<{ id: string; name: string }>;
+  onTransferBranch?: (branchId: string) => void;
   onClose: () => void;
 }
 
@@ -34,8 +36,9 @@ export function sendBatches(log: AuditEntry[]): Array<{ id: string; at: string; 
     .reverse();
 }
 
-export const PosOrderDetailsModal: React.FC<PosOrderDetailsModalProps> = ({ open, order, paidAmount, getAudit, onClose }) => {
+export const PosOrderDetailsModal: React.FC<PosOrderDetailsModalProps> = ({ open, order, paidAmount, getAudit, branches = [], onTransferBranch, onClose }) => {
   const [log, setLog] = useState<AuditEntry[]>([]);
+  const [targetBranchId, setTargetBranchId] = useState('');
   useEffect(() => { if (open && order) setLog(getAudit(order.id)); }, [open, order?.id, order?.updatedAt]);  // eslint-disable-line react-hooks/exhaustive-deps
   const batches = useMemo(() => sendBatches(log), [log]);
   if (!order) return null;
@@ -76,6 +79,36 @@ export const PosOrderDetailsModal: React.FC<PosOrderDetailsModalProps> = ({ open
           </tbody>
         </table>
       </div>
+      {onTransferBranch && order.status === 'OPEN' && branches.length > 1 && (
+        <div className="mt-4 rounded-xl border border-line p-3">
+          <div className="mb-1 text-sm font-black">نقل الطلب إلى فرع آخر</div>
+          <p className="mb-2 text-[11px] text-[var(--cerami-muted)]">
+            متاح للطلبات المفتوحة غير المحصّلة فقط. يُفصل الطلب عن طاولته الحالية ويُتحقق من توفر مكونات الأصناف في مستودع الفرع المستهدف.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="rounded-lg border border-line px-2 py-1.5 text-xs"
+              value={targetBranchId} onChange={(e) => setTargetBranchId(e.target.value)}
+              aria-label="الفرع المستهدف"
+            >
+              <option value="">اختر الفرع المستهدف</option>
+              {branches.filter((b) => b.id !== order.branchId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+            <Button
+              size="sm" variant="secondary" disabled={!targetBranchId}
+              onClick={() => {
+                if (window.confirm('سيُنقل الطلب فوراً إلى الفرع المستهدف وينفصل عن طاولته الحالية. متابعة؟')) {
+                  onTransferBranch(targetBranchId);
+                  setTargetBranchId('');
+                }
+              }}
+            >
+              نقل الطلب
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="mt-3 flex justify-end"><Button variant="secondary" onClick={onClose}>إغلاق</Button></div>
     </Modal>
   );

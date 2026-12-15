@@ -5,6 +5,10 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { UnitConsistencyService } from '../products/UnitConsistencyService';
+import { writeAuditLog } from '../security/auditWriter';
+import { ApprovalPolicyService } from '../approvals/ApprovalPolicyService';
+import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
+import { RestaurantRecipeService } from './RestaurantRecipeService';
 import {
   RestaurantChainSyncService,
   type RestaurantChainEntityType,
@@ -95,6 +99,7 @@ interface MenuItemRow {
   menuCategoryId: string | null;
   categoryName: string | null;
   description: string | null;
+  descriptionEn: string | null;
   unitPriceMinor: number | null;
   productPriceMinor: number;
   imagePath: string | null;
@@ -139,6 +144,7 @@ function mapMenuItem(row: MenuItemRow): RestaurantMenuItem {
     menuCategoryId: row.menuCategoryId,
     categoryName: row.categoryName,
     description: row.description,
+    descriptionEn: row.descriptionEn ?? null,
     unitPrice: major(row.unitPriceMinor ?? row.productPriceMinor),
     basePrice: major(row.unitPriceMinor ?? row.productPriceMinor),
     branchPrices: [],
@@ -167,7 +173,7 @@ const MENU_ITEM_SELECT = `
   SELECT m.id, m.branch_id AS branchId, m.product_id AS productId,
          p.name AS productName, p.sku AS productSku, p.barcode AS productBarcode, p.base_unit AS baseUnit,
          m.menu_category_id AS menuCategoryId, cat.name AS categoryName,
-         m.description, m.unit_price_minor AS unitPriceMinor, m.food_type AS foodType,
+         m.description, m.description_en AS descriptionEn, m.unit_price_minor AS unitPriceMinor, m.food_type AS foodType,
          m.prep_minutes AS prepMinutes, m.prep_instructions AS prepInstructions,
          p.selling_price_m2 AS productPriceMinor,
          m.publication_status AS publicationStatus, m.available_from AS availableFrom,
@@ -659,7 +665,7 @@ export class RestaurantMenuService {
   public saveMenuItem(input: {
     id?: string; productId: string; menuCategoryId?: string | null; foodType?: RestaurantMenuItem['foodType'];
     publicationStatus?: RestaurantMenuItem['publicationStatus'];
-    unitPrice?: number; description?: string; imagePath?: string;
+    unitPrice?: number; description?: string; descriptionEn?: string; imagePath?: string;
     spiceLevel?: number | null; allergens?: string; isFeatured?: boolean;
     sortOrder?: number; stationId?: string | null; modifierGroupIds?: string[];
     availableFrom?: string; availableUntil?: string; prepMinutes?: number | null; prepInstructions?: string;
@@ -713,8 +719,8 @@ export class RestaurantMenuService {
       this.branchAccess.requireBranchAccess(existing.branchId, actor);
       // Fields the caller did not supply keep their stored value (the edit form must not wipe links/images).
       const cur = this.db.query<any>(
-        `SELECT image_path AS imagePath, allergens, sort_order AS sortOrder, available_from AS availableFrom,
-                available_until AS availableUntil, unit_price_minor AS priceMinor, description, spice_level AS spiceLevel,
+        `SELECT product_id AS productId, is_available AS isAvailableFlag, image_path AS imagePath, allergens, sort_order AS sortOrder, available_from AS availableFrom,
+                available_until AS availableUntil, unit_price_minor AS priceMinor, description, description_en AS descriptionEn, spice_level AS spiceLevel,
                 station_id AS stationId, menu_category_id AS categoryId, is_featured AS isFeatured, prep_minutes AS prepMinutes,
                 prep_instructions AS prepInstructions, publication_status AS publicationStatus,
                 aliases, shortcut, temperature_options AS temperatureOptions, default_temperature AS defaultTemperature
@@ -723,7 +729,7 @@ export class RestaurantMenuService {
       const pick = <T,>(v: T | undefined, keep: T) => (v === undefined ? keep : v);
       this.db.run(
         `UPDATE restaurant_menu_items SET menu_category_id = ?, food_type = ?, publication_status = ?, unit_price_minor = ?,
-           description = ?, image_path = ?, spice_level = ?, allergens = ?,
+           description = ?, description_en = ?, image_path = ?, spice_level = ?, allergens = ?,
            is_featured = ?, sort_order = ?, station_id = ?,
            available_from = ?, available_until = ?, prep_minutes = ?, prep_instructions = ?,
            aliases = ?, shortcut = ?, temperature_options = ?, default_temperature = ?, updated_at = ? WHERE id = ?`,
@@ -731,6 +737,7 @@ export class RestaurantMenuService {
           pick(input.publicationStatus, cur.publicationStatus) || 'PUBLISHED',
           input.unitPrice != null ? minor(input.unitPrice) : cur.priceMinor,
           (input.description !== undefined ? input.description.trim() : cur.description) || null,
+          (input.descriptionEn !== undefined ? input.descriptionEn.trim() : cur.descriptionEn) || null,
           (input.imagePath !== undefined ? input.imagePath.trim() : cur.imagePath) || null,
           pick(input.spiceLevel, cur.spiceLevel) ?? null,
           (input.allergens !== undefined ? input.allergens.trim() : cur.allergens) || null,
@@ -743,6 +750,19 @@ export class RestaurantMenuService {
           (temps !== undefined ? temps.join(',') : cur.temperatureOptions) || null,
           (input.defaultTemperature !== undefined ? input.defaultTemperature : cur.defaultTemperature) || null, now, input.id]
       );
+      this.audit(actor.id, actor.fullName, 'تعديل صنف منيو', input.id, {
+        productId: cur.productId ?? input.productId,
+        old: {
+          priceMinor: cur.priceMinor, description: cur.description, publicationStatus: cur.publicationStatus,
+          allergens: cur.allergens, isAvailable: cur.isAvailableFlag,
+        },
+        new: {
+          priceMinor: input.unitPrice != null ? minor(input.unitPrice) : cur.priceMinor,
+          description: input.description !== undefined ? (input.description.trim() || null) : cur.description,
+          publicationStatus: input.publicationStatus ?? cur.publicationStatus,
+          allergens: input.allergens !== undefined ? (input.allergens.trim() || null) : cur.allergens,
+        },
+      });
       if (input.modifierGroupIds !== undefined) {
         oldModifierGroupIds = this.db.query<{ groupId: string }>(
           `SELECT group_id AS groupId FROM restaurant_item_modifier_map WHERE menu_item_id = ?`, [input.id]
@@ -753,15 +773,15 @@ export class RestaurantMenuService {
       const id = `rmi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
         `INSERT INTO restaurant_menu_items
-          (id, branch_id, product_id, menu_category_id, food_type, publication_status, unit_price_minor, description,
+          (id, branch_id, product_id, menu_category_id, food_type, publication_status, unit_price_minor, description, description_en,
            image_path, spice_level, allergens, is_featured, sort_order, station_id,
            available_from, available_until, prep_minutes, prep_instructions, created_by,
            aliases, shortcut, temperature_options, default_temperature)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
         [id, branchId, input.productId, input.menuCategoryId || null, input.foodType ?? 'OTHER',
           input.publicationStatus ?? 'PUBLISHED',
           input.unitPrice != null ? minor(input.unitPrice) : null,
-          input.description?.trim() || null, input.imagePath?.trim() || null,
+          input.description?.trim() || null, input.descriptionEn?.trim() || null, input.imagePath?.trim() || null,
           input.spiceLevel ?? null, input.allergens?.trim() || null,
           input.isFeatured ? 1 : 0, input.sortOrder ?? 0, input.stationId || null,
           input.availableFrom || null, input.availableUntil || null, input.prepMinutes ?? null,
@@ -823,6 +843,343 @@ export class RestaurantMenuService {
     return this.getMenuItems({ includeHidden: true }).find((m) => m.id === resultId)!;
   }
 
+  /**
+   * Publish/unpublish a menu item. Publishing an item flagged requiresApproval
+   * goes through the approval policy (operation `restaurant.menu.publish`):
+   * DIRECT policies publish immediately, APPROVAL policies need an approved request.
+   */
+  public setMenuItemPublicationStatus(menuItemId: string, status: 'PUBLISHED' | 'DRAFT', approvalId?: string): RestaurantMenuItem {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    if (!['PUBLISHED', 'DRAFT'].includes(status)) throw new Error('حالة النشر غير صالحة.');
+    const row = this.db.query<{ id: string; branchId: string; productId: string; publicationStatus: string | null; requiresApproval: number | null; priceMinor: number | null }>(
+      `SELECT id, branch_id AS branchId, product_id AS productId, publication_status AS publicationStatus, requires_approval AS requiresApproval, unit_price_minor AS priceMinor
+       FROM restaurant_menu_items WHERE id = ?`, [menuItemId],
+    )[0];
+    if (!row) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    let consumedApproval: string | null = null;
+    if (status === 'PUBLISHED' && row.requiresApproval === 1 && !(actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN')) {
+      const policy = new ApprovalPolicyService().getPolicy('restaurant.menu.publish');
+      if (!(policy.mode === 'DIRECT' && policy.maxValue == null)) {
+        const gate = new OperationApprovalGate(this.db);
+        const matchDetails = { menuItemId, productId: row.productId };
+        const { required } = gate.evaluate('restaurant.menu.publish', Math.round(major(row.priceMinor ?? 0) * 100) / 100);
+        if (required) {
+          if (approvalId) {
+            gate.assertApproved(approvalId, 'restaurant.menu.publish', matchDetails);
+            consumedApproval = approvalId;
+          } else {
+            const found = gate.findApproved('restaurant.menu.publish', 'OTHER', matchDetails);
+            if (found) consumedApproval = found;
+            else {
+              const requestedId = gate.requestApproval({
+                operationCode: 'restaurant.menu.publish', requestType: 'OTHER',
+                title: `نشر صنف منيو ${menuItemId}`, branchId: row.branchId,
+                requestedValue: Math.round(major(row.priceMinor ?? 0) * 100) / 100,
+                details: { ...matchDetails, dedupeKey: `restaurant-menu-publish:${menuItemId}`, policy },
+              });
+              gate.throwRequested(requestedId);
+            }
+          }
+        }
+      }
+    }
+    this.db.run(
+      `UPDATE restaurant_menu_items SET publication_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [status, menuItemId],
+    );
+    if (consumedApproval) new OperationApprovalGate(this.db).consume(consumedApproval, 'RESTAURANT_MENU_ITEM', menuItemId, this.db);
+    this.audit(actor.id, actor.fullName, status === 'PUBLISHED' ? 'نشر صنف منيو' : 'تحويل صنف منيو إلى مسودة', menuItemId, {
+      from: row.publicationStatus, to: status, approvalId: consumedApproval,
+    });
+    this.syncCaptureById('restaurant_menu_item', menuItemId);
+    return this.getMenuItems({ includeHidden: true }).find((m) => m.id === menuItemId)!;
+  }
+
+  /** Swap an item's sort order with its neighbour in the same category (list reordering). */
+  public moveMenuItem(itemId: string, dir: -1 | 1): void {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ id: string; branchId: string; categoryId: string | null; sortOrder: number }>(
+      `SELECT id, branch_id AS branchId, menu_category_id AS categoryId, sort_order AS sortOrder FROM restaurant_menu_items WHERE id = ?`, [itemId],
+    )[0];
+    if (!row) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const siblings = this.db.query<{ id: string; sortOrder: number }>(
+      `SELECT id, sort_order AS sortOrder FROM restaurant_menu_items
+       WHERE branch_id = ? AND menu_category_id IS ? ORDER BY sort_order, id`,
+      [row.branchId, row.categoryId],
+    );
+    const idx = siblings.findIndex((s) => s.id === itemId);
+    const other = siblings[idx + dir];
+    if (idx < 0 || !other) return;
+    this.db.executeTransaction((db) => {
+      db.run(`UPDATE restaurant_menu_items SET sort_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [other.sortOrder, itemId]);
+      db.run(`UPDATE restaurant_menu_items SET sort_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [row.sortOrder, other.id]);
+    });
+    this.audit(actor.id, actor.fullName, 'إعادة ترتيب صنف منيو', itemId, { from: row.sortOrder, to: other.sortOrder });
+    this.syncCaptureById('restaurant_menu_item', itemId);
+    this.syncCaptureById('restaurant_menu_item', other.id);
+  }
+
+  /**
+   * Auto-hide items whose recipe ingredients are out of stock (and restore
+   * only those it hid itself). Manual availability choices are never overridden:
+   * the auto flag records which rows the refresh owns.
+   */
+  public refreshStockAvailability(): { hidden: number; restored: number } {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const recipes = new RestaurantRecipeService();
+    const rows = this.db.query<any>(
+      `SELECT id, branch_id AS branchId, is_available AS isAvailableFlag, auto_unavailable AS autoFlag
+       FROM restaurant_menu_items WHERE COALESCE(publication_status, 'PUBLISHED') = 'PUBLISHED'`,
+    );
+    let hidden = 0;
+    let restored = 0;
+    for (const row of rows) {
+      const recipe = recipes.getRecipeForMenuItem(row.id);
+      if (!recipe?.deductStock) continue;
+      const warehouseId = this.db.query<{ id: string }>(
+        `SELECT id FROM warehouses WHERE branch_id = ? ORDER BY id LIMIT 1`, [row.branchId],
+      )[0]?.id;
+      if (!warehouseId) continue;
+      let ok = true;
+      try { ok = recipes.checkIngredientStock(row.id, null, 1, warehouseId, []).ok; } catch { ok = false; }
+      const available = row.isAvailableFlag === 1;
+      if (!ok && available) {
+        this.db.run(`UPDATE restaurant_menu_items SET is_available = 0, auto_unavailable = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [row.id]);
+        this.audit(actor.id, actor.fullName, 'إخفاء تلقائي لنفاد مكونات صنف منيو', row.id, { warehouseId });
+        this.syncCaptureById('restaurant_menu_item', row.id);
+        hidden += 1;
+      } else if (ok && !available && row.autoFlag === 1) {
+        this.db.run(`UPDATE restaurant_menu_items SET is_available = 1, auto_unavailable = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [row.id]);
+        this.audit(actor.id, actor.fullName, 'إظهار تلقائي لتوفر مكونات صنف منيو', row.id, { warehouseId });
+        this.syncCaptureById('restaurant_menu_item', row.id);
+        restored += 1;
+      }
+    }
+    return { hidden, restored };
+  }
+
+  /** Per-branch base-price differences across the chain (items priced differently per branch). */
+  public getBranchPriceComparison(): Array<{
+    menuItemId: string; productName: string;
+    prices: Array<{ branchId: string; branchName: string; price: number }>;
+    minPrice: number; maxPrice: number; diffPct: number;
+  }> {
+    this.requirePermission('restaurant.menu.view');
+    const branchNames = new Map(this.db.query<{ id: string; name: string }>(`SELECT id, name FROM branches`).map((b) => [b.id, b.name]));
+    const rows = this.db.query<any>(
+      `SELECT m.id AS menuItemId, p.name AS productName, m.branch_id AS ownerBranchId,
+              m.unit_price_minor AS baseMinor, bp.branch_id AS branchId, bp.price_minor AS priceMinor
+       FROM restaurant_menu_items m
+       JOIN products p ON p.id = m.product_id
+       LEFT JOIN restaurant_menu_branch_prices bp ON bp.menu_item_id = m.id AND bp.size_id = ''
+       ORDER BY m.id, bp.branch_id`,
+    );
+    const byItem = new Map<string, { productName: string; ownerBranchId: string; base: number; overrides: Map<string, number> }>();
+    for (const r of rows) {
+      const e = byItem.get(r.menuItemId) ?? { productName: r.productName, ownerBranchId: r.ownerBranchId, base: major(r.baseMinor ?? 0), overrides: new Map<string, number>() };
+      if (r.branchId) e.overrides.set(r.branchId, major(r.priceMinor));
+      byItem.set(r.menuItemId, e);
+    }
+    const out: Array<{ menuItemId: string; productName: string; prices: Array<{ branchId: string; branchName: string; price: number }>; minPrice: number; maxPrice: number; diffPct: number }> = [];
+    for (const [menuItemId, e] of byItem) {
+      if (e.overrides.size === 0) continue;
+      const branchIds = new Set<string>([e.ownerBranchId, ...e.overrides.keys()]);
+      const prices = [...branchIds].map((branchId) => ({
+        branchId, branchName: branchNames.get(branchId) ?? branchId, price: e.overrides.get(branchId) ?? e.base,
+      }));
+      const values = prices.map((p) => p.price);
+      const minPrice = Math.min(...values);
+      const maxPrice = Math.max(...values);
+      if (maxPrice <= minPrice) continue;
+      out.push({
+        menuItemId, productName: e.productName, prices, minPrice, maxPrice,
+        diffPct: minPrice > 0 ? Math.round(((maxPrice - minPrice) / minPrice) * 10000) / 100 : 0,
+      });
+    }
+    return out.sort((a, b) => b.diffPct - a.diffPct).slice(0, 100);
+  }
+
+  /** Full audit history of one menu item (price/description/status changes). */
+  public getMenuItemHistory(itemId: string): Array<{ id: string; action: string; userName: string; createdAt: string; oldValues: Record<string, unknown> | null; newValues: Record<string, unknown> | null }> {
+    const actor = this.requirePermission('restaurant.menu.view');
+    const row = this.db.query<{ branchId: string }>(
+      `SELECT branch_id AS branchId FROM restaurant_menu_items WHERE id = ?`, [itemId],
+    )[0];
+    if (!row) throw new Error('صنف المنيو غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    const parse = (raw: unknown): Record<string, unknown> | null => {
+      try { const v = typeof raw === 'string' ? JSON.parse(raw) : raw; return v && typeof v === 'object' ? v as Record<string, unknown> : null; } catch { return null; }
+    };
+    return this.db.query<any>(
+      `SELECT id, action, user_name AS userName, created_at AS createdAt, old_values AS oldValues, new_values AS newValues
+       FROM audit_logs WHERE module = 'RESTAURANT' AND record_id = ? ORDER BY created_at, rowid`,
+      [itemId],
+    ).map((r: any) => ({ id: r.id, action: r.action, userName: r.userName, createdAt: r.createdAt, oldValues: parse(r.oldValues), newValues: parse(r.newValues) }));
+  }
+
+  /** Snapshot the whole accessible menu (items, sizes, branch prices, modes, categories) as a restorable version. */
+  public createMenuVersion(label?: string): { id: string } {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const snapshot = {
+      createdAt: new Date().toISOString(),
+      categories: this.getCategories().map((c) => ({
+        id: c.id, branchId: c.branchId ?? null, name: c.name, nameEn: c.nameEn ?? null, icon: c.icon ?? null,
+        sortOrder: c.sortOrder, isActive: c.isActive, availableFrom: c.availableFrom ?? null, availableUntil: c.availableUntil ?? null,
+        allBranches: c.allBranches, visibleBranchIds: c.visibleBranchIds,
+      })),
+      items: this.getMenuItems({ includeHidden: true }).map((i) => ({
+        id: i.id, branchId: i.branchId, productId: i.productId, menuCategoryId: i.menuCategoryId, foodType: i.foodType ?? null,
+        publicationStatus: i.publicationStatus ?? 'PUBLISHED', basePrice: i.basePrice, description: i.description,
+        descriptionEn: i.descriptionEn ?? null, imagePath: i.imagePath, spiceLevel: i.spiceLevel, allergens: i.allergens,
+        isFeatured: i.isFeatured, sortOrder: i.sortOrder, stationId: i.stationId,
+        availableFrom: i.availableFrom ?? null, availableUntil: i.availableUntil ?? null,
+        prepMinutes: i.prepMinutes ?? null, prepInstructions: i.prepInstructions ?? null,
+        isAvailable: i.isAvailable, isHidden: i.isHidden, requiresApproval: !!i.requiresApproval,
+        aliases: i.aliases ?? [], shortcut: i.shortcut ?? null, temperatureOptions: i.temperatureOptions ?? [],
+        defaultTemperature: i.defaultTemperature ?? null, exclusions: i.exclusions ?? [],
+        modifierGroupIds: i.modifierGroupIds, serviceModes: i.serviceModes ?? [],
+        visibleBranchIds: i.visibleBranchIds,
+        sizes: i.sizes.map((s) => ({ id: s.id, name: s.name, price: s.price, sku: s.sku ?? null, volumeMl: s.volumeMl ?? null, isAvailable: s.isAvailable, isDefault: s.isDefault })),
+        branchPrices: i.branchPrices.map((bp) => ({ branchId: bp.branchId, sizeId: bp.sizeId, price: bp.price })),
+      })),
+    };
+    const id = `rmv_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    const name = (label?.trim() || `نسخة ${new Date().toLocaleString('ar-EG')}`).slice(0, 120);
+    this.db.run(
+      `INSERT INTO restaurant_menu_versions (id, label, snapshot_json, created_by) VALUES (?, ?, ?, ?)`,
+      [id, name, JSON.stringify(snapshot), actor.id],
+    );
+    this.audit(actor.id, actor.fullName, 'إنشاء نسخة منيو', id, { label: name, items: snapshot.items.length, categories: snapshot.categories.length });
+    return { id };
+  }
+
+  public listMenuVersions(): Array<{ id: string; label: string; createdAt: string; createdByName: string | null; itemsCount: number }> {
+    this.requirePermission('restaurant.menu.view');
+    return this.db.query<any>(
+      `SELECT v.id, v.label, v.created_at AS createdAt, u.full_name AS createdByName, v.snapshot_json AS snapshotJson
+       FROM restaurant_menu_versions v LEFT JOIN users u ON u.id = v.created_by
+       ORDER BY v.created_at DESC LIMIT 50`,
+    ).map((r: any) => {
+      let itemsCount = 0;
+      try { itemsCount = (JSON.parse(r.snapshotJson)?.items ?? []).length; } catch { itemsCount = 0; }
+      return { id: r.id, label: r.label, createdAt: r.createdAt, createdByName: r.createdByName ?? null, itemsCount };
+    });
+  }
+
+  /**
+   * Restore a menu version: upserts snapshot categories/items (with sizes,
+   * branch prices, modes, modifier links) and hides/deactivates current
+   * entries the snapshot does not contain — nothing is hard-deleted, so
+   * order history stays intact.
+   */
+  public restoreMenuVersion(versionId: string): { restoredItems: number; hiddenItems: number } {
+    const actor = this.requirePermission('restaurant.menu.manage');
+    const row = this.db.query<{ label: string; snapshotJson: string }>(
+      `SELECT label, snapshot_json AS snapshotJson FROM restaurant_menu_versions WHERE id = ?`, [versionId],
+    )[0];
+    if (!row) throw new Error('نسخة المنيو غير موجودة.');
+    const snapshot = JSON.parse(row.snapshotJson) as {
+      categories: Array<Record<string, any>>;
+      items: Array<Record<string, any>>;
+    };
+    let restoredItems = 0;
+    let hiddenItems = 0;
+    this.db.executeTransaction((db) => {
+      for (const c of snapshot.categories ?? []) {
+        db.run(
+          `INSERT INTO restaurant_menu_categories (id, branch_id, name, name_en, icon, sort_order, is_active, available_from, available_until, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(id) DO UPDATE SET branch_id = excluded.branch_id, name = excluded.name, name_en = excluded.name_en,
+             icon = excluded.icon, sort_order = excluded.sort_order, is_active = excluded.is_active,
+             available_from = excluded.available_from, available_until = excluded.available_until, updated_at = CURRENT_TIMESTAMP`,
+          [c.id, c.branchId ?? null, c.name, c.nameEn ?? null, c.icon ?? null, c.sortOrder ?? 0, c.isActive === false ? 0 : 1, c.availableFrom ?? null, c.availableUntil ?? null],
+        );
+        db.run(`DELETE FROM restaurant_menu_category_branches WHERE category_id = ?`, [c.id]);
+        if (!c.allBranches) {
+          for (const bid of c.visibleBranchIds ?? []) {
+            if (bid !== c.branchId) db.run(`INSERT OR IGNORE INTO restaurant_menu_category_branches (category_id, branch_id) VALUES (?, ?)`, [c.id, bid]);
+          }
+        }
+      }
+      const snapshotItemIds = new Set<string>();
+      for (const it of snapshot.items ?? []) {
+        const product = db.query<{ id: string }>(`SELECT id FROM products WHERE id = ?`, [it.productId])[0];
+        if (!product) continue;
+        snapshotItemIds.add(it.id);
+        db.run(
+          `INSERT INTO restaurant_menu_items
+             (id, branch_id, product_id, menu_category_id, food_type, publication_status, unit_price_minor, description, description_en,
+              image_path, spice_level, allergens, is_featured, sort_order, station_id, available_from, available_until,
+              prep_minutes, prep_instructions, is_available, is_hidden, requires_approval, aliases, shortcut,
+              temperature_options, default_temperature, auto_unavailable, created_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(id) DO UPDATE SET branch_id = excluded.branch_id, product_id = excluded.product_id,
+             menu_category_id = excluded.menu_category_id, food_type = excluded.food_type,
+             publication_status = excluded.publication_status, unit_price_minor = excluded.unit_price_minor,
+             description = excluded.description, description_en = excluded.description_en, image_path = excluded.image_path,
+             spice_level = excluded.spice_level, allergens = excluded.allergens, is_featured = excluded.is_featured,
+             sort_order = excluded.sort_order, station_id = excluded.station_id, available_from = excluded.available_from,
+             available_until = excluded.available_until, prep_minutes = excluded.prep_minutes,
+             prep_instructions = excluded.prep_instructions, is_available = excluded.is_available, is_hidden = excluded.is_hidden,
+             requires_approval = excluded.requires_approval, aliases = excluded.aliases, shortcut = excluded.shortcut,
+             temperature_options = excluded.temperature_options, default_temperature = excluded.default_temperature,
+             auto_unavailable = 0, updated_at = CURRENT_TIMESTAMP`,
+          [it.id, it.branchId, it.productId, it.menuCategoryId ?? null, it.foodType ?? 'OTHER', it.publicationStatus ?? 'PUBLISHED',
+            it.basePrice != null ? minor(it.basePrice) : null, it.description ?? null, it.descriptionEn ?? null,
+            it.imagePath ?? null, it.spiceLevel ?? null, it.allergens ?? null, it.isFeatured ? 1 : 0, it.sortOrder ?? 0,
+            it.stationId ?? null, it.availableFrom ?? null, it.availableUntil ?? null, it.prepMinutes ?? null,
+            it.prepInstructions ?? null, it.isAvailable === false ? 0 : 1, it.isHidden ? 1 : 0, it.requiresApproval ? 1 : 0,
+            (it.aliases ?? []).join(','), it.shortcut ?? null, (it.temperatureOptions ?? []).join(',') || null,
+            it.defaultTemperature ?? null, 0, actor.id],
+        );
+        // Sizes, branch prices, modes, modifier links, shared branches: replace with snapshot state.
+        db.run(`DELETE FROM restaurant_menu_item_sizes WHERE menu_item_id = ?`, [it.id]);
+        for (const s of it.sizes ?? []) {
+          db.run(
+            `INSERT INTO restaurant_menu_item_sizes (id, menu_item_id, name, price_minor, sku, volume_ml, is_available, is_default, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [s.id, it.id, s.name, minor(s.price ?? 0), s.sku ?? null, s.volumeMl ?? null, s.isAvailable === false ? 0 : 1, s.isDefault ? 1 : 0, 0],
+          );
+        }
+        db.run(`DELETE FROM restaurant_menu_branch_prices WHERE menu_item_id = ?`, [it.id]);
+        for (const bp of it.branchPrices ?? []) {
+          db.run(`INSERT INTO restaurant_menu_branch_prices (menu_item_id, size_id, branch_id, price_minor) VALUES (?, ?, ?, ?)`,
+            [it.id, bp.sizeId ?? '', bp.branchId, minor(bp.price ?? 0)]);
+        }
+        db.run(`DELETE FROM restaurant_menu_item_service_modes WHERE menu_item_id = ?`, [it.id]);
+        for (const mode of it.serviceModes ?? []) {
+          db.run(`INSERT OR IGNORE INTO restaurant_menu_item_service_modes (menu_item_id, service_mode) VALUES (?, ?)`, [it.id, mode]);
+        }
+        db.run(`DELETE FROM restaurant_item_modifier_map WHERE menu_item_id = ?`, [it.id]);
+        for (const gid of it.modifierGroupIds ?? []) {
+          db.run(`INSERT OR IGNORE INTO restaurant_item_modifier_map (menu_item_id, group_id) VALUES (?, ?)`, [it.id, gid]);
+        }
+        db.run(`DELETE FROM restaurant_menu_item_branches WHERE menu_item_id = ?`, [it.id]);
+        for (const bid of it.visibleBranchIds ?? []) {
+          if (bid !== it.branchId) db.run(`INSERT OR IGNORE INTO restaurant_menu_item_branches (menu_item_id, branch_id) VALUES (?, ?)`, [it.id, bid]);
+        }
+        restoredItems += 1;
+      }
+      // Current entries absent from the snapshot are hidden/deactivated, never deleted.
+      const currentIds = db.query<{ id: string }>(`SELECT id FROM restaurant_menu_items`).map((r) => r.id);
+      for (const id of currentIds) {
+        if (!snapshotItemIds.has(id)) {
+          db.run(`UPDATE restaurant_menu_items SET is_hidden = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
+          hiddenItems += 1;
+        }
+      }
+      const snapshotCatIds = new Set((snapshot.categories ?? []).map((c) => c.id));
+      for (const r of db.query<{ id: string }>(`SELECT id FROM restaurant_menu_categories`)) {
+        if (!snapshotCatIds.has(r.id)) db.run(`UPDATE restaurant_menu_categories SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [r.id]);
+      }
+    });
+    this.audit(actor.id, actor.fullName, 'استعادة نسخة منيو', versionId, { label: row.label, restoredItems, hiddenItems });
+    for (const it of snapshot.items ?? []) this.syncCaptureById('restaurant_menu_item', it.id);
+    return { restoredItems, hiddenItems };
+  }
+
   /** Units sold and last sale time per menu item over the last `days` days (cancelled orders and voided lines excluded). */
   public getItemSalesStats(days = 30): Array<{ menuItemId: string; quantity: number; lastSoldAt: string }> {
     const actor = this.requirePermission('restaurant.menu.view');
@@ -875,9 +1232,10 @@ export class RestaurantMenuService {
     if (!row) throw new Error('صنف المنيو غير موجود.');
     this.branchAccess.requireBranchAccess(row.branchId, actor);
     this.db.run(
-      `UPDATE restaurant_menu_items SET is_available = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      `UPDATE restaurant_menu_items SET is_available = ?, auto_unavailable = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [isAvailable ? 1 : 0, menuItemId]
     );
+    this.audit(actor.id, actor.fullName, isAvailable ? 'إتاحة صنف منيو يدوياً' : 'تعطيل صنف منيو يدوياً', menuItemId, { isAvailable });
     this.syncCaptureById('restaurant_menu_item', menuItemId);
   }
 
@@ -1113,12 +1471,18 @@ export class RestaurantMenuService {
     const groups = this.db.query<any>(
       `SELECT g.id, g.branch_id AS branchId, g.name, g.is_required AS isRequiredFlag,
               g.min_select AS minSelect, g.max_select AS maxSelect, g.free_select_count AS freeSelectCount, g.sort_order AS sortOrder,
-              g.is_active AS isActiveFlag
+              g.is_active AS isActiveFlag, g.service_modes AS serviceModesJson
        FROM restaurant_modifier_groups g
        WHERE ${scope.clause}
        ORDER BY g.sort_order, g.name`,
       scope.params
     );
+    const parseModes = (raw: unknown): RestaurantServiceMode[] | null => {
+      try {
+        const parsed = raw ? JSON.parse(String(raw)) : null;
+        return Array.isArray(parsed) && parsed.length ? parsed as RestaurantServiceMode[] : null;
+      } catch { return null; }
+    };
     return groups.map((row: any) => ({
       id: row.id,
       branchId: row.branchId,
@@ -1127,11 +1491,13 @@ export class RestaurantMenuService {
       minSelect: row.minSelect,
       maxSelect: row.maxSelect,
       freeSelectCount: row.freeSelectCount ?? 0,
+      serviceModes: parseModes(row.serviceModesJson),
       sortOrder: row.sortOrder,
       isActive: row.isActiveFlag === 1,
       modifiers: this.db.query<RestaurantModifier>(
         `SELECT id, group_id AS groupId, name, price_minor AS priceMinor,
-                sort_order AS sortOrder, is_active AS isActiveFlag, is_default AS isDefaultFlag, rules_json AS rulesJson
+                sort_order AS sortOrder, is_active AS isActiveFlag, is_default AS isDefaultFlag, rules_json AS rulesJson,
+                max_quantity AS maxQuantity, child_group_id AS childGroupId
          FROM restaurant_modifiers WHERE group_id = ? ORDER BY sort_order, name`,
         [row.id]
       ).map((m: any) => {
@@ -1222,6 +1588,7 @@ export class RestaurantMenuService {
   public saveModifierGroup(input: {
     id?: string; name: string; isRequired?: boolean; minSelect?: number;
     maxSelect?: number; freeSelectCount?: number; sortOrder?: number; isActive?: boolean;
+    serviceModes?: RestaurantServiceMode[] | null;
   }): RestaurantModifierGroup {
     const actor = this.requirePermission('restaurant.menu.manage');
     const name = input.name.trim();
@@ -1232,22 +1599,33 @@ export class RestaurantMenuService {
     const maxSelect = input.maxSelect ?? 1;
     if (maxSelect > 0 && minSelect > maxSelect) throw new Error('الحد الأدنى للاختيار أكبر من الحد الأقصى.');
     const freeCount = Math.max(0, Math.floor(input.freeSelectCount ?? 0));
+    const ALL_MODES: RestaurantServiceMode[] = ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER', 'PICKUP', 'DRIVE_THRU', 'CURBSIDE', 'ROOM_SERVICE', 'CATERING', 'QR'];
+    let serviceModesJson: string | null = null;
+    if (input.serviceModes !== undefined) {
+      const modes = [...new Set(input.serviceModes ?? [])];
+      if (modes.some((m) => !ALL_MODES.includes(m))) throw new Error('نمط خدمة غير صالح في مجموعة الإضافات.');
+      serviceModesJson = modes.length ? JSON.stringify(modes) : null;
+    }
     let resultId = input.id;
     if (input.id) {
+      const cur = this.db.query<{ serviceModesJson: string | null }>(
+        `SELECT service_modes AS serviceModesJson FROM restaurant_modifier_groups WHERE id = ?`, [input.id],
+      )[0];
       this.db.run(
         `UPDATE restaurant_modifier_groups SET name = ?, is_required = ?, min_select = ?,
-           max_select = ?, free_select_count = ?, sort_order = ?, is_active = ?, updated_at = ? WHERE id = ?`,
+           max_select = ?, free_select_count = ?, sort_order = ?, is_active = ?, service_modes = ?, updated_at = ? WHERE id = ?`,
         [name, input.isRequired ? 1 : 0, minSelect, maxSelect, freeCount,
-          input.sortOrder ?? 0, input.isActive === false ? 0 : 1, now, input.id]
+          input.sortOrder ?? 0, input.isActive === false ? 0 : 1,
+          input.serviceModes === undefined ? (cur?.serviceModesJson ?? null) : serviceModesJson, now, input.id]
       );
     } else {
       const id = `rmg_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
         `INSERT INTO restaurant_modifier_groups
-          (id, branch_id, name, is_required, min_select, max_select, free_select_count, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, branch_id, name, is_required, min_select, max_select, free_select_count, sort_order, service_modes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, branchId, name, input.isRequired ? 1 : 0, minSelect,
-          maxSelect, freeCount, input.sortOrder ?? 0]
+          maxSelect, freeCount, input.sortOrder ?? 0, serviceModesJson]
       );
       resultId = id;
     }
@@ -1298,7 +1676,7 @@ export class RestaurantMenuService {
 
   public saveModifier(input: {
     id?: string; groupId: string; name: string; price?: number; sortOrder?: number; isActive?: boolean;
-    isDefault?: boolean; rules?: ModifierRule[];
+    isDefault?: boolean; rules?: ModifierRule[]; maxQuantity?: number | null; childGroupId?: string | null;
   }): RestaurantModifier {
     const actor = this.requirePermission('restaurant.menu.manage');
     const name = input.name.trim();
@@ -1308,6 +1686,21 @@ export class RestaurantMenuService {
     )[0];
     if (!group) throw new Error('مجموعة الإضافات غير موجودة.');
     this.branchAccess.requireBranchAccess(group.branchId, actor);
+    const maxQuantity = input.maxQuantity === undefined ? undefined
+      : (input.maxQuantity == null ? null : (Number.isInteger(input.maxQuantity) && input.maxQuantity >= 1 ? input.maxQuantity : NaN));
+    if (maxQuantity !== undefined && maxQuantity !== null && Number.isNaN(maxQuantity)) throw new Error('الحد الأقصى لكمية الإضافة يجب أن يكون عدداً صحيحاً موجباً أو فارغاً.');
+    let childGroupId: string | null | undefined;
+    if (input.childGroupId !== undefined) {
+      childGroupId = input.childGroupId || null;
+      if (childGroupId) {
+        if (childGroupId === input.groupId) throw new Error('المجموعة الفرعية لا يمكن أن تكون نفس المجموعة.');
+        const child = this.db.query<{ branchId: string }>(
+          `SELECT branch_id AS branchId FROM restaurant_modifier_groups WHERE id = ?`, [childGroupId],
+        )[0];
+        if (!child) throw new Error('المجموعة الفرعية المرتبطة غير موجودة.');
+        this.branchAccess.requireBranchAccess(child.branchId, actor);
+      }
+    }
     const now = new Date().toISOString();
     const rulesJson = input.rules === undefined ? undefined : JSON.stringify(normalizeRules(input.rules, name));
     let resultId = input.id;
@@ -1315,27 +1708,32 @@ export class RestaurantMenuService {
       this.db.run(
         `UPDATE restaurant_modifiers SET name = ?, price_minor = ?, sort_order = ?,
            is_active = ?, is_default = COALESCE(?, is_default), rules_json = CASE WHEN ? = 1 THEN ? ELSE rules_json END,
+           max_quantity = CASE WHEN ? = 1 THEN ? ELSE max_quantity END,
+           child_group_id = CASE WHEN ? = 1 THEN ? ELSE child_group_id END,
            updated_at = ? WHERE id = ?`,
         [name, minor(input.price ?? 0), input.sortOrder ?? 0,
           input.isActive === false ? 0 : 1,
           input.isDefault === undefined ? null : (input.isDefault ? 1 : 0),
           rulesJson === undefined ? 0 : 1, rulesJson === undefined ? null : (rulesJson === '[]' ? null : rulesJson),
+          maxQuantity === undefined ? 0 : 1, maxQuantity ?? null,
+          childGroupId === undefined ? 0 : 1, childGroupId ?? null,
           now, input.id]
       );
     } else {
       const id = `rmod_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       this.db.run(
-        `INSERT INTO restaurant_modifiers (id, group_id, name, price_minor, sort_order, is_default, rules_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO restaurant_modifiers (id, group_id, name, price_minor, sort_order, is_default, rules_json, max_quantity, child_group_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, input.groupId, name, minor(input.price ?? 0), input.sortOrder ?? 0,
-          input.isDefault ? 1 : 0, rulesJson && rulesJson !== '[]' ? rulesJson : null]
+          input.isDefault ? 1 : 0, rulesJson && rulesJson !== '[]' ? rulesJson : null, maxQuantity ?? null, childGroupId ?? null]
       );
       resultId = id;
     }
     this.syncCaptureById('restaurant_modifier', resultId!);
     return this.db.query<any>(
       `SELECT id, group_id AS groupId, name, price_minor AS priceMinor,
-              sort_order AS sortOrder, is_active AS isActiveFlag, is_default AS isDefaultFlag, rules_json AS rulesJson
+              sort_order AS sortOrder, is_active AS isActiveFlag, is_default AS isDefaultFlag, rules_json AS rulesJson,
+              max_quantity AS maxQuantity, child_group_id AS childGroupId
        FROM restaurant_modifiers WHERE id = ?`,
       [resultId]
     ).map((m: any) => ({ ...m, isActive: m.isActiveFlag === 1, isDefault: m.isDefaultFlag === 1, rules: parseRules(m.rulesJson) }))[0] as RestaurantModifier;
@@ -1492,10 +1890,10 @@ export class RestaurantMenuService {
   }
 
   private audit(userId: string, userName: string, action: string, recordId: string, values: object): void {
-    this.db.run(
-      `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-       VALUES (?, ?, ?, ?, 'RESTAURANT', ?, ?)`,
-      [`aud_${uuidv4().substring(0, 8)}`, userId, userName, action, recordId, JSON.stringify(values)]
-    );
+    // Route through the central writer so every row joins the SHA-256 hash chain.
+    writeAuditLog({
+      userId, userName, action, module: 'RESTAURANT', recordId,
+      newValues: JSON.stringify(values), source: 'RESTAURANT',
+    });
   }
 }

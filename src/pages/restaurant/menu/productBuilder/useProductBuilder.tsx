@@ -197,6 +197,7 @@ export function useProductBuilder(props: Props) {
           freeSelectCount: group.freeSelectCount,
           sortOrder: group.sortOrder,
           isActive: group.isActive,
+          serviceModes: group.serviceModes.length ? group.serviceModes : null,
           modifiers: group.modifiers.map((modifier) => ({
             ...modifier,
             recipeItems: modifier.recipeItems.map(({ productId, quantity, unit, wastePercent, notes }) => ({ productId, quantity, unit, wastePercent, notes })),

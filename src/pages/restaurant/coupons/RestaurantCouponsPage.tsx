@@ -22,12 +22,13 @@ import { createRoutedRestaurantEngagementService } from '../../../services/domai
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
 type CouponState = 'ACTIVE' | 'EXPIRED' | 'USED_UP' | 'INACTIVE';
-const COUPON_STATE_LABEL: Record<CouponState, string> = { ACTIVE: 'فعّال', EXPIRED: 'منتهي', USED_UP: 'استُنفد', INACTIVE: 'موقوف' };
+const COUPON_STATE_LABEL: Record<CouponState, string> = { ACTIVE: 'فعّال', EXPIRED: 'منتهي', USED_UP: 'استُنفد/الميزانية', INACTIVE: 'موقوف' };
 
 function couponState(c: RestaurantCoupon): CouponState {
   if (!c.isActive) return 'INACTIVE';
   if (c.endsAt && c.endsAt.slice(0, 10) < new Date().toISOString().slice(0, 10)) return 'EXPIRED';
   if (c.maxUses && c.usedCount >= c.maxUses) return 'USED_UP';
+  if (c.budget != null && (c.discountCost ?? 0) >= c.budget) return 'USED_UP';
   return 'ACTIVE';
 }
 
@@ -43,6 +44,7 @@ interface CouponForm {
   startsAt: string; endsAt: string; isActive: boolean;
   maxDiscount: number | null; appliesTo: CouponScope; channel: RestaurantCouponChannel; audience: RestaurantCouponAudience;
   stackable: boolean; perCustomerLimit: number | null;
+  budget: number | null; priority: number; campaignName: string;
   buyQty: number; getQty: number; getPercent: number;
   requiredTierId: string;
   menuItemIds: string[]; categoryIds: string[];
@@ -51,6 +53,7 @@ interface CouponForm {
 const EMPTY_COUPON: CouponForm = {
   code: '', kind: 'PERCENT', percentValue: 10, value: 0, minOrder: 0, maxUses: null, startsAt: '', endsAt: '', isActive: true,
   maxDiscount: null, appliesTo: 'ALL', channel: 'ALL', audience: 'ALL', stackable: false, perCustomerLimit: null,
+  budget: null, priority: 0, campaignName: '',
   buyQty: 1, getQty: 1, getPercent: 100, requiredTierId: '', menuItemIds: [], categoryIds: [],
 };
 
@@ -60,7 +63,7 @@ const couponToForm = (c: RestaurantCoupon): CouponForm => ({
   id: c.id, code: c.code, kind: couponKind(c), percentValue: c.percentValue ?? 0, value: c.value, minOrder: c.minOrder,
   maxUses: c.maxUses, startsAt: c.startsAt?.slice(0, 10) ?? '', endsAt: c.endsAt?.slice(0, 10) ?? '', isActive: c.isActive,
   maxDiscount: c.maxDiscount, appliesTo: c.appliesTo, channel: c.channel, audience: c.audience, stackable: c.stackable,
-  perCustomerLimit: c.perCustomerLimit, buyQty: c.buyQty ?? 1, getQty: c.getQty ?? 1, getPercent: c.getPercent ?? 100,
+  perCustomerLimit: c.perCustomerLimit, budget: c.budget ?? null, priority: c.priority ?? 0, campaignName: c.campaignName ?? '', buyQty: c.buyQty ?? 1, getQty: c.getQty ?? 1, getPercent: c.getPercent ?? 100,
   requiredTierId: c.requiredTierId ?? '',
   menuItemIds: c.menuItemIds, categoryIds: c.categoryIds,
 });
@@ -74,6 +77,7 @@ const formToInput = (f: CouponForm) => ({
   startsAt: f.startsAt || undefined, endsAt: f.endsAt || undefined, isActive: f.isActive,
   maxDiscount: f.maxDiscount, appliesTo: f.appliesTo, channel: f.channel, audience: f.audience,
   stackable: f.stackable, perCustomerLimit: f.perCustomerLimit,
+  budget: f.budget, priority: f.priority, campaignName: f.campaignName || undefined,
   buyQty: f.kind === 'BOGO' ? f.buyQty : null, getQty: f.kind === 'BOGO' ? f.getQty : null,
   getPercent: f.kind === 'BOGO' ? f.getPercent : null,
   requiredTierId: f.requiredTierId || null,
@@ -95,11 +99,13 @@ export const RestaurantCouponsPage: React.FC = () => {
   const [menuItems, setMenuItems] = useState<RestaurantMenuItem[]>([]);
   const [categories, setCategories] = useState<RestaurantMenuCategory[]>([]);
   const [tiers, setTiers] = useState<LoyaltyTier[]>([]);
+  const [abuse, setAbuse] = useState<Array<{ kind: string; subject: string; count: number; detail: string }>>([]);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
     try {
       setCoupons(service.getCoupons()); setError(null);
+      try { setAbuse(service.getAbuseReport()); } catch { setAbuse([]); }
       try {
         const menu = new RestaurantMenuService();
         setMenuItems(menu.getMenuItems({ includeHidden: true })); setCategories(menu.getCategories());
@@ -140,7 +146,7 @@ export const RestaurantCouponsPage: React.FC = () => {
     { key: 'stack', header: 'الجمع', render: (c) => (c.stackable ? 'يُجمع مع عروض أخرى' : 'لا يُجمع') },
     { key: 'min', header: 'حد أدنى', align: 'end', render: (c) => currency.format(c.minOrder) },
     { key: 'uses', header: 'الاستخدام', align: 'end', render: (c) => `${c.usedCount}${c.maxUses ? ` / ${c.maxUses}` : ''}` },
-    { key: 'cost', header: 'تكلفة الخصم', align: 'end', render: (c) => currency.format(c.discountCost ?? 0) },
+    { key: 'cost', header: 'تكلفة الخصم/الميزانية', align: 'end', render: (c) => `${currency.format(c.discountCost ?? 0)}${c.budget != null ? ` / ${currency.format(c.budget)}` : ''}${c.priority ? ` · أولوية ${c.priority}` : ''}` },
     { key: 'period', header: 'السريان', render: (c) => `${c.startsAt ?? '—'} → ${c.endsAt ?? '—'}` },
     { key: 'active', header: 'الحالة', render: (c) => COUPON_STATE_LABEL[couponState(c)] },
     {
@@ -154,6 +160,7 @@ export const RestaurantCouponsPage: React.FC = () => {
             }
             catch (e) { toast.error(e instanceof Error ? e.message : 'فشل.'); }
           }}>{c.isActive ? <CheckCircle2 className="h-3.5 w-3.5 text-success" /> : <span className="text-[10px] font-bold text-muted">تفعيل</span>}</Button>
+          <Button size="sm" variant="ghost" title="أثر الكوبون على المبيعات" onClick={async () => { try { const im = service.getCouponImpact(c.id); toast.success(`أثر ${c.code}`, `استخدامات ${im.redemptions} • تكلفة ${currency.format(im.discountCost)} • إيراد بطلباته ${currency.format(im.revenueWithCoupon)} • متوسط فاتورة بطلباته ${im.avgTicketWith == null ? '—' : currency.format(im.avgTicketWith)} مقابل عام ${im.overallAvgTicket == null ? '—' : currency.format(im.overallAvgTicket)} (رفع ${im.liftPct == null ? '—' : `${im.liftPct}%`})`); } catch (e: any) { toast.error(e?.message); } }}><span className="text-[10px] font-bold">أثر</span></Button>
           <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(c)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
         </div>
       ),
@@ -203,6 +210,13 @@ export const RestaurantCouponsPage: React.FC = () => {
         }
       />
       {error && <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-xs font-bold text-danger">{error}</div>}
+
+      {abuse.length > 0 && (
+        <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-sm text-danger">
+          <b>🚨 مؤشرات إساءة استخدام محتملة:</b>
+          {abuse.map((a, i) => <span key={i} className="block text-xs">{a.kind}: {a.subject} — {a.count} ({a.detail})</span>)}
+        </div>
+      )}
 
       <div className="grid gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">
@@ -295,6 +309,15 @@ export const RestaurantCouponsPage: React.FC = () => {
               </FormField>
               <FormField label="حد الاستخدام لكل عميل">
                 <input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={form.perCustomerLimit ?? ''} onChange={(e) => setForm({ ...form, perCustomerLimit: numOrNull(e.target.value) })} />
+              </FormField>
+              <FormField label="ميزانية الحملة الإجمالية (فارغ = بلا حد)">
+                <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={form.budget ?? ''} onChange={(e) => setForm({ ...form, budget: numOrNull(e.target.value) })} />
+              </FormField>
+              <FormField label="أولوية التطبيق عند الجمع (الأعلى أولًا)">
+                <input type="number" step="1" className="w-full rounded-lg border px-2 py-1.5" value={form.priority} onChange={(e) => setForm({ ...form, priority: Number(e.target.value) || 0 })} />
+              </FormField>
+              <FormField label="اسم الحملة">
+                <input className="w-full rounded-lg border px-2 py-1.5" value={form.campaignName} onChange={(e) => setForm({ ...form, campaignName: e.target.value })} placeholder="مثال: افتتاح، شتاء…" />
               </FormField>
             </div>
             <FormField label="مقصور على مستوى ولاء">

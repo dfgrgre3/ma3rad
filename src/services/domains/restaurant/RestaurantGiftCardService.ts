@@ -24,19 +24,23 @@ export interface GiftCard {
   expiresAt: string | null; recipientName: string | null; purchaserName: string | null;
   issueMethod: 'CASH' | 'CARD'; notes: string | null; createdAt: string; expired: boolean;
   frozen: boolean; frozenReason: string | null; frozenAt: string | null;
+  cardKind: 'PHYSICAL' | 'ELECTRONIC';
+  recipientEmail: string | null; recipientPhone: string | null;
 }
 export interface GiftCardTxn {
-  id: string; cardId: string; type: 'ISSUE' | 'REDEEM' | 'CANCEL' | 'FREEZE' | 'UNFREEZE'; amount: number; balanceAfter: number;
+  id: string; cardId: string; type: 'ISSUE' | 'RELOAD' | 'REDEEM' | 'CANCEL' | 'FREEZE' | 'UNFREEZE' | 'TRANSFER'; amount: number; balanceAfter: number;
   orderId: string | null; invoiceId: string | null; notes: string | null; createdAt: string;
 }
 export interface IssueGiftCardInput {
   amount: number; method: 'CASH' | 'CARD'; expiresAt?: string | null;
   recipientName?: string; purchaserName?: string; notes?: string; branchId?: string;
+  cardKind?: 'PHYSICAL' | 'ELECTRONIC'; recipientEmail?: string; recipientPhone?: string;
 }
 
 const CARD_SELECT = `SELECT id, code, branch_id AS branchId, initial_minor AS initialMinor, balance_minor AS balanceMinor, status,
   expires_at AS expiresAt, recipient_name AS recipientName, purchaser_name AS purchaserName, issue_method AS issueMethod,
-  notes, created_at AS createdAt, COALESCE(is_frozen, 0) AS isFrozen, frozen_reason AS frozenReason, frozen_at AS frozenAt FROM restaurant_gift_cards`;
+  notes, created_at AS createdAt, COALESCE(is_frozen, 0) AS isFrozen, frozen_reason AS frozenReason, frozen_at AS frozenAt,
+  COALESCE(card_kind, 'PHYSICAL') AS cardKind, recipient_email AS recipientEmail, recipient_phone AS recipientPhone FROM restaurant_gift_cards`;
 
 /**
  * بطاقات هدايا المطعم: البيع = التزام (مدين نقد/بنك، دائن 2108)،
@@ -53,6 +57,8 @@ export class RestaurantGiftCardService {
       issueMethod: r.issueMethod, notes: r.notes ?? null, createdAt: r.createdAt,
       expired: !!r.expiresAt && r.expiresAt < localDateString(),
       frozen: Number(r.isFrozen) === 1, frozenReason: r.frozenReason ?? null, frozenAt: r.frozenAt ?? null,
+      cardKind: r.cardKind === 'ELECTRONIC' ? 'ELECTRONIC' : 'PHYSICAL',
+      recipientEmail: r.recipientEmail ?? null, recipientPhone: r.recipientPhone ?? null,
     };
   }
 
@@ -106,10 +112,11 @@ export class RestaurantGiftCardService {
     await this.db.executeDurableTransaction(async (tx) => {
       tx.run(
         `INSERT INTO restaurant_gift_cards (id, code, branch_id, initial_minor, balance_minor, status, expires_at,
-           recipient_name, purchaser_name, issue_method, notes, issued_by)
-         VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)`,
+           recipient_name, purchaser_name, issue_method, notes, issued_by, card_kind, recipient_email, recipient_phone)
+         VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, code, branchId, minor(amount), minor(amount), expiresAt, input.recipientName?.trim() || null,
-          input.purchaserName?.trim() || null, input.method, input.notes?.trim() || null, actor.id]
+          input.purchaserName?.trim() || null, input.method, input.notes?.trim() || null, actor.id,
+          input.cardKind === 'ELECTRONIC' ? 'ELECTRONIC' : 'PHYSICAL', input.recipientEmail?.trim() || null, input.recipientPhone?.trim() || null]
       );
       tx.run(
         `INSERT INTO restaurant_gift_card_txns (id, card_id, type, amount_minor, balance_after_minor, notes, created_by)
@@ -283,6 +290,114 @@ export class RestaurantGiftCardService {
     });
     audit(actor, frozen ? 'تجميد بطاقة هدية مطعم' : 'رفع تجميد بطاقة هدية مطعم', card.id, { code: card.code, reason: reason ?? null });
     return this.getByCode(card.code)!;
+  }
+
+  /** Top-up a card: collected cash/card increases the 2108 liability (documented RELOAD txn). */
+  public async reload(cardId: string, amount: number, method: 'CASH' | 'CARD'): Promise<GiftCard> {
+    const actor = this.requireManage();
+    const amt = Math.round(Number(amount) * 100) / 100;
+    if (!Number.isFinite(amt) || amt <= 0) throw new Error('مبلغ الشحن يجب أن يكون أكبر من صفر.');
+    const row = (await this.db.queryAsync<any>(`${CARD_SELECT} WHERE id = ?`, [cardId]))[0];
+    if (!row) throw new Error('بطاقة الهدية غير موجودة.');
+    const card = this.mapCard(row);
+    this.branchAccess.requireBranchAccess(card.branchId, actor);
+    if (card.status === 'CANCELLED') throw new Error('لا يمكن شحن بطاقة ملغاة.');
+    if (card.expired) throw new Error('لا يمكن شحن بطاقة منتهية الصلاحية.');
+    if (card.frozen) throw new Error('البطاقة مجمّدة — ارفع التجميد أولًا.');
+    const shift = method === 'CASH' ? await this.openShift(actor.id) : null;
+    const after = minor(card.balance) + minor(amt);
+    await this.db.executeDurableTransaction(async (tx) => {
+      tx.run(`UPDATE restaurant_gift_cards SET balance_minor = ?, status = 'ACTIVE' WHERE id = ?`, [after, card.id]);
+      tx.run(`INSERT INTO restaurant_gift_card_txns (id, card_id, type, amount_minor, balance_after_minor, notes, created_by) VALUES (?, ?, 'RELOAD', ?, ?, ?, ?)`,
+        [`gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`, card.id, minor(amt), after, `شحن رصيد بطاقة ${card.code}`, actor.id]);
+      postLedgerEntry(tx.getDatabase(), {
+        date: localDateString(), description: `شحن بطاقة هدية ${card.code}`, referenceType: 'GIFT_CARD_RELOAD', referenceId: card.id, createdBy: actor.id, branchId: card.branchId,
+        lines: [{ accountCode: paymentAccountCode(method), debit: amt, credit: 0 }, { accountCode: GIFT_CARD_LIABILITY_ACCOUNT, debit: 0, credit: amt }],
+      });
+      if (shift) {
+        tx.run('UPDATE cash_registers SET current_balance = current_balance + ? WHERE id = ?', [minor(amt), shift.registerId]);
+        tx.run('UPDATE cash_shifts SET total_customer_payments = total_customer_payments + ? WHERE id = ?', [minor(amt), shift.id]);
+      }
+    });
+    audit(actor, 'شحن بطاقة هدية مطعم', card.id, { code: card.code, amount: amt, method });
+    return this.getByCode(card.code)!;
+  }
+
+  /** Transfer a card to another recipient (policy: active, unfrozen card only; documented TRANSFER txn). */
+  public async transfer(cardId: string, toName: string, toEmail?: string, toPhone?: string): Promise<GiftCard> {
+    const actor = this.requireManage();
+    if (!toName?.trim() && !toEmail?.trim() && !toPhone?.trim()) throw new Error('حدد مستلمًا جديدًا (اسم أو بريد أو هاتف).');
+    const row = (await this.db.queryAsync<any>(`${CARD_SELECT} WHERE id = ?`, [cardId]))[0];
+    if (!row) throw new Error('بطاقة الهدية غير موجودة.');
+    const card = this.mapCard(row);
+    this.branchAccess.requireBranchAccess(card.branchId, actor);
+    if (card.status !== 'ACTIVE') throw new Error('لا يمكن تحويل بطاقة غير فعالة.');
+    if (card.frozen) throw new Error('البطاقة مجمّدة — ارفع التجميد أولًا.');
+    await this.db.executeDurableTransaction(async (tx) => {
+      tx.run(`UPDATE restaurant_gift_cards SET recipient_name = ?, recipient_email = ?, recipient_phone = ? WHERE id = ?`,
+        [toName?.trim() || card.recipientName, toEmail?.trim() || null, toPhone?.trim() || null, card.id]);
+      tx.run(`INSERT INTO restaurant_gift_card_txns (id, card_id, type, amount_minor, balance_after_minor, notes, created_by) VALUES (?, ?, 'TRANSFER', 0, ?, ?, ?)`,
+        [`gct_${uuidv4().replace(/-/g, '').slice(0, 12)}`, card.id, minor(card.balance), `تحويل من «${card.recipientName ?? '—'}» إلى «${toName?.trim() || toEmail?.trim() || toPhone?.trim()}»`, actor.id]);
+    });
+    audit(actor, 'تحويل بطاقة هدية مطعم', card.id, { code: card.code, from: card.recipientName, to: toName?.trim() || null });
+    return this.getByCode(card.code)!;
+  }
+
+  /** Balance integrity: balance must equal ISSUE + RELOAD − REDEEM − CANCEL for every card. */
+  public getIntegrityReport(): { checked: number; mismatches: Array<{ cardId: string; code: string; balance: number; ledgerBalance: number; difference: number }> } {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.manage']);
+    const rows = this.db.query<any>(`${CARD_SELECT}`);
+    const mismatches: Array<{ cardId: string; code: string; balance: number; ledgerBalance: number; difference: number }> = [];
+    for (const r of rows) {
+      const card = this.mapCard(r);
+      try {
+        const txns = this.getTransactions(card.id);
+        let ledger = 0;
+        for (const t of txns) {
+          if (t.type === 'ISSUE' || t.type === 'RELOAD') ledger += t.amount;
+          else if (t.type === 'REDEEM' || t.type === 'CANCEL') ledger -= t.amount;
+        }
+        const diff = Math.round((card.balance - ledger) * 100) / 100;
+        if (Math.abs(diff) > 0.005) mismatches.push({ cardId: card.id, code: card.code, balance: card.balance, ledgerBalance: ledger, difference: diff });
+      } catch { /* per-card read guard */ }
+    }
+    return { checked: rows.length, mismatches };
+  }
+
+  /** Fraud velocity signals: many redeems today on one card, or reloads immediately followed by full redemption. */
+  public getFraudSignals(): Array<{ cardId: string; code: string; kind: string; detail: string }> {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.manage']);
+    const out: Array<{ cardId: string; code: string; kind: string; detail: string }> = [];
+    for (const r of this.db.query<any>(`SELECT t.card_id AS cardId, c.code AS code, COUNT(*) AS n FROM restaurant_gift_card_txns t JOIN restaurant_gift_cards c ON c.id = t.card_id WHERE t.type = 'REDEEM' AND date(t.created_at) = date('now') GROUP BY t.card_id HAVING n >= 5`)) {
+      out.push({ cardId: r.cardId, code: r.code, kind: 'استبدالات متكررة اليوم', detail: `${r.n} عملية استبدال اليوم` });
+    }
+    for (const r of this.db.query<any>(`SELECT c.id AS cardId, c.code AS code FROM restaurant_gift_card_txns rl JOIN restaurant_gift_card_txns rd ON rd.card_id = rl.card_id AND rd.type = 'REDEEM' AND rd.created_at >= rl.created_at AND rd.created_at <= datetime(rl.created_at, '+1 hour') AND rd.amount_minor >= rl.amount_minor JOIN restaurant_gift_cards c ON c.id = rl.card_id WHERE rl.type = 'RELOAD' AND date(rl.created_at) = date('now') GROUP BY c.id LIMIT 20`)) {
+      out.push({ cardId: r.cardId, code: r.code, kind: 'شحن ثم تفريغ فوري', detail: 'شحن واستبدال كامل خلال ساعة' });
+    }
+    return out;
+  }
+
+  /** Sales & unused-balance report: issued/reloaded/redeemed totals, dormant balances, near-expiry balances. */
+  public getSalesReport(): { issued: number; issuedCount: number; reloaded: number; redeemed: number; cancelled: number; outstanding: number; dormantCount: number; dormantBalance: number; expiringSoonBalance: number; expiringSoonCount: number } {
+    const actor = AuthService.requireAuth();
+    PermissionService.requireAny(actor, ['restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.manage']);
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    const sum = (sql: string) => Number(this.db.query<{ v: number }>(sql, scope.params)[0]?.v ?? 0);
+    const issuedMinor = sum(`SELECT COALESCE(SUM(t.amount_minor),0) AS v FROM restaurant_gift_card_txns t JOIN restaurant_gift_cards c ON c.id = t.card_id WHERE t.type='ISSUE' AND ${scope.clause.replaceAll('branch_id', 'c.branch_id')}`);
+    const issuedCount = Number(this.db.query<{ v: number }>(`SELECT COUNT(*) AS v FROM restaurant_gift_cards WHERE ${scope.clause}`, scope.params)[0]?.v ?? 0);
+    const reloadedMinor = sum(`SELECT COALESCE(SUM(t.amount_minor),0) AS v FROM restaurant_gift_card_txns t JOIN restaurant_gift_cards c ON c.id = t.card_id WHERE t.type='RELOAD' AND ${scope.clause.replaceAll('branch_id', 'c.branch_id')}`);
+    const redeemedMinor = sum(`SELECT COALESCE(SUM(t.amount_minor),0) AS v FROM restaurant_gift_card_txns t JOIN restaurant_gift_cards c ON c.id = t.card_id WHERE t.type='REDEEM' AND ${scope.clause.replaceAll('branch_id', 'c.branch_id')}`);
+    const cancelledMinor = sum(`SELECT COALESCE(SUM(t.amount_minor),0) AS v FROM restaurant_gift_card_txns t JOIN restaurant_gift_cards c ON c.id = t.card_id WHERE t.type='CANCEL' AND ${scope.clause.replaceAll('branch_id', 'c.branch_id')}`);
+    const dormant = this.db.query<any>(`SELECT COUNT(*) AS n, COALESCE(SUM(balance_minor),0) AS s FROM restaurant_gift_cards WHERE status='ACTIVE' AND balance_minor > 0 AND date(created_at) < date('now','-180 days') AND ${scope.clause}`, scope.params)[0];
+    const expiring = this.db.query<any>(`SELECT COUNT(*) AS n, COALESCE(SUM(balance_minor),0) AS s FROM restaurant_gift_cards WHERE status='ACTIVE' AND balance_minor > 0 AND expires_at IS NOT NULL AND expires_at >= date('now') AND expires_at <= date('now','+30 days') AND ${scope.clause}`, scope.params)[0];
+    return {
+      issued: major(issuedMinor), issuedCount, reloaded: major(reloadedMinor), redeemed: major(redeemedMinor), cancelled: major(cancelledMinor),
+      outstanding: this.getOutstandingLiability().outstanding,
+      dormantCount: Number(dormant?.n ?? 0), dormantBalance: major(dormant?.s),
+      expiringSoonCount: Number(expiring?.n ?? 0), expiringSoonBalance: major(expiring?.s),
+    };
   }
 
   public list(filter: { status?: GiftCardStatus | 'ALL'; search?: string } = {}): GiftCard[] {

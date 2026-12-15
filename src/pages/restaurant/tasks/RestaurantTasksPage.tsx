@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardCheck, Eye, Plus, Upload } from 'lucide-react';
+import { ClipboardCheck, Eye, Plus, Upload, History, PenLine, UserRound } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -11,12 +11,16 @@ import { useToast } from '../../../components/ui/Toast';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import {
   RESTAURANT_TASK_CATEGORIES,
+  RESTAURANT_TASK_RECURRENCE_LABELS,
+  RESTAURANT_TASK_TEMPLATES,
   type RestaurantTask,
   type RestaurantTaskRecurrence,
   type RestaurantTaskPriority,
   type RestaurantTaskEmployee,
   type RestaurantTaskEvidence,
   type RestaurantTaskStatus,
+  type RestaurantTaskReportRow,
+  type RestaurantTaskHistoryEntry,
 } from '../../../services/domains/restaurant/RestaurantTaskService';
 import { createRoutedRestaurantTaskService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
@@ -37,7 +41,12 @@ const PRIORITY: Record<RestaurantTaskPriority, { label: string; className: strin
   URGENT: { label: 'عاجلة', className: 'bg-danger-soft text-danger' },
 };
 const categoryLabel = (id: string) => RESTAURANT_TASK_CATEGORIES.find((c) => c.id === id)?.label ?? id;
-const EMPTY_FORM: TaskForm = { checklistText: '', recurrence: 'NONE', title: '', description: '', assigneeEmployeeId: '', dueAt: '', priority: 'NORMAL', category: 'GENERAL', area: '', instructions: '' };
+const WEEKDAY_LABELS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const EMPTY_FORM: TaskForm = {
+  checklistText: '', recurrence: 'NONE', title: '', description: '', assigneeEmployeeId: '', dueAt: '', priority: 'NORMAL',
+  category: 'GENERAL', area: '', instructions: '', delegateEmployeeId: '', operationShiftId: '', requiredEvidenceCount: 1,
+  recurrenceDays: [], templateId: '',
+};
 
 interface TaskForm {
   checklistText: string;
@@ -50,6 +59,11 @@ interface TaskForm {
   description: string;
   assigneeEmployeeId: string;
   dueAt: string;
+  delegateEmployeeId: string;
+  operationShiftId: string;
+  requiredEvidenceCount: number;
+  recurrenceDays: number[];
+  templateId: string;
 }
 
 export const RestaurantTasksPage: React.FC = () => {
@@ -74,12 +88,29 @@ export const RestaurantTasksPage: React.FC = () => {
   const [fPriority, setFPriority] = useState<'ALL' | RestaurantTaskPriority>('ALL');
   const [fAssignee, setFAssignee] = useState('ALL');
   const [fSearch, setFSearch] = useState('');
+  const [taskShifts, setTaskShifts] = useState<Array<{ id: string; label: string }>>([]);
+  const [reportByEmployee, setReportByEmployee] = useState<RestaurantTaskReportRow[]>([]);
+  const [reportByCategory, setReportByCategory] = useState<RestaurantTaskReportRow[]>([]);
+  const [historyTask, setHistoryTask] = useState<RestaurantTask | null>(null);
+  const [history, setHistory] = useState<RestaurantTaskHistoryEntry[]>([]);
+  const [reassignTarget, setReassignTarget] = useState<RestaurantTask | null>(null);
+  const [reassignEmployeeId, setReassignEmployeeId] = useState('');
+  const sigCanvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  const sigDrawingRef = React.useRef(false);
 
   const load = useCallback(() => {
     setLoading(true);
     try {
       setTasks(service.getTasks());
       setEmployees(canManage ? service.getEmployees() : []);
+      if (canManage) {
+        try { setTaskShifts(service.listTaskShifts()); } catch { setTaskShifts([]); }
+        try {
+          const report = service.getTaskReport();
+          setReportByEmployee(report.byEmployee);
+          setReportByCategory(report.byCategory);
+        } catch { setReportByEmployee([]); setReportByCategory([]); }
+      }
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر تحميل المهام.');
@@ -90,11 +121,12 @@ export const RestaurantTasksPage: React.FC = () => {
 
   useEffect(() => {
     if (!canManage) { load(); return; }
-    // Daily series are materialised lazily: create today's occurrences, then load.
+    // Recurring series are materialised lazily, then overdue tasks escalate once.
     void Promise.resolve(service.generateRecurringTasks())
+      .then((created) => (created > 0 ? service.escalateOverdueTasks() : service.escalateOverdueTasks()))
+      .then((esc) => { if (esc?.escalated > 0) toast.success(`تم تصعيد ${esc.escalated} مهمة متأخرة`); })
       .catch((error) => {
-        toast.error('تعذر إنشاء مهام التكرار', error instanceof Error ? error.message : undefined);
-        return 0;
+        toast.error('تعذر تجهيز مهام التكرار والتصعيد', error instanceof Error ? error.message : undefined);
       })
       .finally(() => load());
   }, [load, canManage, service, toast]);
@@ -108,8 +140,20 @@ export const RestaurantTasksPage: React.FC = () => {
       dueAt: task.dueAt ? task.dueAt.slice(0, 16) : '', priority: task.priority, category: task.category,
       area: task.area ?? '', instructions: task.instructions ?? '', checklistText: task.checklist.map((i) => i.text).join('\n'),
       recurrence: task.recurrence,
+      delegateEmployeeId: task.delegateEmployeeId ?? '', operationShiftId: task.operationShiftId ?? '',
+      requiredEvidenceCount: task.requiredEvidenceCount || 1, recurrenceDays: task.recurrenceDays ?? [], templateId: '',
     });
     setFormOpen(true);
+  };
+
+  const applyTemplate = (templateId: string) => {
+    const t = RESTAURANT_TASK_TEMPLATES.find((x) => x.id === templateId);
+    if (!t) { setForm((f) => ({ ...f, templateId: '' })); return; }
+    setForm((f) => ({
+      ...f, templateId, title: t.label, category: t.category, area: t.area ?? '', instructions: t.instructions,
+      checklistText: t.checklist.join('\n'), recurrence: t.recurrence, priority: t.priority,
+      requiredEvidenceCount: t.requiredEvidenceCount,
+    }));
   };
 
   const saveTask = async () => {
@@ -118,6 +162,8 @@ export const RestaurantTasksPage: React.FC = () => {
       await service.updateTask(editingId, {
         title: form.title, description: form.description, dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
         priority: form.priority, category: form.category, area: form.area, instructions: form.instructions, checklist: checklistItems(),
+        delegateEmployeeId: form.delegateEmployeeId || null, operationShiftId: form.operationShiftId || null,
+        requiredEvidenceCount: form.requiredEvidenceCount,
       });
       setFormOpen(false); setEditingId(null); setForm(EMPTY_FORM);
       toast.success('تم تعديل المهمة.');
@@ -153,6 +199,10 @@ export const RestaurantTasksPage: React.FC = () => {
         instructions: form.instructions,
         checklist: checklistItems(),
         recurrence: form.recurrence,
+        recurrenceDays: form.recurrence === 'WEEKLY' ? form.recurrenceDays : null,
+        delegateEmployeeId: form.delegateEmployeeId || null,
+        operationShiftId: form.operationShiftId || null,
+        requiredEvidenceCount: form.requiredEvidenceCount,
       });
       setFormOpen(false);
       setForm(EMPTY_FORM);
@@ -197,6 +247,40 @@ export const RestaurantTasksPage: React.FC = () => {
     }
   };
 
+  const openHistory = (task: RestaurantTask) => {
+    try {
+      setHistory(service.getTaskHistory(task.id));
+      setHistoryTask(task);
+    } catch (e) { toast.error('تعذر تحميل سجل المهمة', e instanceof Error ? e.message : undefined); }
+  };
+
+  const doReassign = async () => {
+    if (!reassignTarget || !reassignEmployeeId) return;
+    try {
+      await service.reassignTask(reassignTarget.id, reassignEmployeeId);
+      toast.success('أُعيد إسناد المهمة');
+      setReassignTarget(null);
+      load();
+    } catch (e) { toast.error('تعذر إعادة الإسناد', e instanceof Error ? e.message : undefined); }
+  };
+
+  const clearSignature = () => {
+    const canvas = sigCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  };
+
+  const saveSignature = async (task: RestaurantTask) => {
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    try {
+      await service.addEvidence(task.id, { fileName: 'توقيع الموظف.png', mimeType: 'image/png', dataUrl: canvas.toDataURL('image/png') });
+      toast.success('تم حفظ التوقيع كدليل');
+      setEvidence(service.getEvidence(task.id));
+      load();
+    } catch (e) { toast.error('تعذر حفظ التوقيع', e instanceof Error ? e.message : undefined); }
+  };
+
   const submitTask = async (task: RestaurantTask) => {
     try {
       await service.submitTask(task.id);
@@ -222,7 +306,7 @@ export const RestaurantTasksPage: React.FC = () => {
 
   const columns: DataTableColumn<RestaurantTask>[] = [
     { key: 'number', header: 'رقم المهمة', render: (task) => <span className="font-mono text-xs">{task.taskNumber}</span> },
-    { key: 'title', header: 'المهمة', render: (task) => <div className="font-semibold">{task.title}<div className="text-xs font-normal text-muted">{categoryLabel(task.category)}{task.area ? ` — ${task.area}` : ''}</div><div className="text-xs font-normal text-muted">{task.description}</div>{task.recurrence === 'DAILY' && <div className="text-xs font-normal text-primary">↻ تتكرر يوميًا</div>}
+    { key: 'title', header: 'المهمة', render: (task) => <div className="font-semibold">{task.title}<div className="text-xs font-normal text-muted">{categoryLabel(task.category)}{task.area ? ` — ${task.area}` : ''}</div><div className="text-xs font-normal text-muted">{task.description}</div>{task.recurrence !== 'NONE' && <div className="text-xs font-normal text-primary">↻ {RESTAURANT_TASK_RECURRENCE_LABELS[task.recurrence]}{task.recurrence === 'WEEKLY' && task.recurrenceDays?.length ? ` (${task.recurrenceDays.map((d) => WEEKDAY_LABELS[d]).join('، ')})` : ''}</div>}{task.escalatedAt && <div className="text-xs font-normal text-danger">تم تصعيدها كمتأخرة</div>}
       {task.checklist.length > 0 && (
         <ul className="mt-1 space-y-0.5 text-xs font-normal">
           {task.checklist.map((item, i) => (
@@ -235,9 +319,12 @@ export const RestaurantTasksPage: React.FC = () => {
       )}
       {task.instructions && <details className="text-xs font-normal"><summary className="cursor-pointer text-primary">دليل التنفيذ</summary><p className="whitespace-pre-wrap">{task.instructions}</p></details>}</div> },
     { key: 'priority', header: 'الأولوية', render: (task) => <span className={`rounded px-2 py-0.5 text-xs ${PRIORITY[task.priority]?.className ?? ''}`}>{PRIORITY[task.priority]?.label ?? task.priority}</span> },
-    { key: 'assignee', header: 'الموظف', render: (task) => task.assigneeName },
-    { key: 'due', header: 'الموعد', render: (task) => task.dueAt ? new Date(task.dueAt).toLocaleString('ar-EG') : '—' },
-    { key: 'evidence', header: 'الدليل', render: (task) => task.evidenceCount },
+    { key: 'assignee', header: 'الموظف', render: (task) => <>{task.assigneeName}{task.delegateName && <span className="block text-xs text-muted">البديل: {task.delegateName}</span>}</> },
+    { key: 'due', header: 'الموعد', render: (task) => {
+      const overdue = (task.status === 'ASSIGNED' || task.status === 'REJECTED') && task.dueAt && new Date(task.dueAt).getTime() < Date.now();
+      return <span className={overdue ? 'font-bold text-danger' : ''}>{task.dueAt ? new Date(task.dueAt).toLocaleString('ar-EG') : '—'}{overdue ? ' (متأخرة)' : ''}</span>;
+    } },
+    { key: 'evidence', header: 'الدليل', render: (task) => <span className={task.evidenceCount < (task.requiredEvidenceCount || 1) ? 'text-warning font-bold' : 'text-success font-bold'}>{task.evidenceCount} / {task.requiredEvidenceCount || 1}</span> },
     { key: 'status', header: 'الحالة', render: (task) => <span className={`rounded px-2 py-0.5 text-xs ${STATUS[task.status].className}`}>{STATUS[task.status].label}</span> },
     {
       key: 'actions', header: 'الإجراء', render: (task) => (
@@ -253,9 +340,11 @@ export const RestaurantTasksPage: React.FC = () => {
                     event.currentTarget.value = '';
                   }} />
               </label>
-              <Button size="sm" variant="primary" disabled={task.evidenceCount < 1} onClick={() => submitTask(task)}>إرسال للمراجعة</Button>
+              <Button size="sm" variant="primary" disabled={task.evidenceCount < (task.requiredEvidenceCount || 1)} onClick={() => submitTask(task)}>إرسال للمراجعة</Button>
             </>
           ) : null}
+          <Button size="sm" variant="ghost" leadingIcon={<History size={13} />} onClick={() => openHistory(task)}>السجل</Button>
+          {canManage && (task.status === 'ASSIGNED' || task.status === 'REJECTED') && <Button size="sm" variant="ghost" leadingIcon={<UserRound size={13} />} onClick={() => { setReassignTarget(task); setReassignEmployeeId(''); }}>إعادة إسناد</Button>}
           {canManage && (task.status === 'ASSIGNED' || task.status === 'REJECTED') && <Button size="sm" variant="ghost" onClick={() => openEdit(task)}>تعديل</Button>}
           {canManage && task.status !== 'APPROVED' && task.status !== 'CANCELLED' && <Button size="sm" variant="ghost" onClick={() => setCancelTarget({ task, note: '' })}>إلغاء</Button>}
           {canManage && task.status === 'SUBMITTED' && (
@@ -301,6 +390,34 @@ export const RestaurantTasksPage: React.FC = () => {
         )}
         <span className="text-ink-secondary">{visible.length} / {tasks.length}</span>
       </Card>
+      {canManage && (reportByEmployee.length > 0 || reportByCategory.length > 0) && (
+        <Card className="p-3 space-y-3">
+          <h3 className="font-bold text-sm">تقارير الإنجاز والتأخير</h3>
+          <DataTable<RestaurantTaskReportRow>
+            ariaLabel="إنجاز المهام حسب الموظف"
+            columns={[
+              { key: 'label', header: 'الموظف', render: (r) => <span className="font-medium">{r.label}</span> },
+              { key: 'assigned', header: 'مسندة', render: (r) => r.assigned },
+              { key: 'approved', header: 'معتمدة', render: (r) => r.approved },
+              { key: 'completion', header: 'نسبة الإنجاز', render: (r) => <span className={r.completionPct >= 80 ? 'text-success font-bold' : r.completionPct >= 50 ? 'text-warning font-bold' : 'text-danger font-bold'}>{r.completionPct}%</span> },
+              { key: 'onTime', header: 'اعتماد في الموعد', render: (r) => r.onTimeApprovedPct == null ? '—' : `${r.onTimeApprovedPct}%` },
+              { key: 'overdue', header: 'متأخرة مفتوحة', render: (r) => <span className={r.openOverdue ? 'text-danger font-bold' : ''}>{r.openOverdue}</span> },
+              { key: 'rejected', header: 'مرفوضة', render: (r) => r.rejected },
+            ]}
+            rows={reportByEmployee}
+            rowKey={(r) => r.key}
+            emptyTitle="لا بيانات"
+          />
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            <span className="font-bold">حسب القسم:</span>
+            {reportByCategory.map((r) => (
+              <span key={r.key} className="rounded-full bg-surface-muted px-2 py-0.5 font-bold">
+                {r.label}: {r.approved}/{r.assigned} ({r.completionPct}%){r.openOverdue > 0 ? ` · متأخرة ${r.openOverdue}` : ''}
+              </span>
+            ))}
+          </div>
+        </Card>
+      )}
       <Card className="p-3">
         <DataTable
           ariaLabel="مهام المطعم"
@@ -313,8 +430,16 @@ export const RestaurantTasksPage: React.FC = () => {
       </Card>
 
       <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editingId ? 'تعديل مهمة' : 'إنشاء مهمة'} size="md"
-        footer={<><Button variant="secondary" onClick={() => { setFormOpen(false); setEditingId(null); }}>إلغاء</Button><Button variant="primary" disabled={!form.title.trim() || !form.assigneeEmployeeId} onClick={saveTask}>{editingId ? 'حفظ التعديل' : 'إسناد المهمة'}</Button></>}>
+        footer={<><Button variant="secondary" onClick={() => { setFormOpen(false); setEditingId(null); }}>إلغاء</Button><Button variant="primary" disabled={!form.title.trim() || !form.assigneeEmployeeId || !form.dueAt} onClick={saveTask}>{editingId ? 'حفظ التعديل' : 'إسناد المهمة'}</Button></>}>
         <div className="space-y-3">
+          {!editingId && (
+            <FormField label="قالب جاهز (يملأ العنوان والقائمة والدليل)">
+              <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.templateId} onChange={(event) => applyTemplate(event.target.value)}>
+                <option value="">بدون قالب — إدخال يدوي</option>
+                {RESTAURANT_TASK_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label} — {RESTAURANT_TASK_RECURRENCE_LABELS[t.recurrence]}</option>)}
+              </select>
+            </FormField>
+          )}
           <FormField label="عنوان المهمة" required><input className="w-full rounded-lg border px-3 py-2" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></FormField>
           <FormField label="التفاصيل"><textarea className="w-full rounded-lg border px-3 py-2" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></FormField>
           <FormField label="الموظف" required>
@@ -323,6 +448,20 @@ export const RestaurantTasksPage: React.FC = () => {
               {employees.map((employee) => <option key={employee.employeeId} value={employee.employeeId}>{employee.name}</option>)}
             </select>
           </FormField>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="الموظف البديل (عند التأخير)">
+              <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.delegateEmployeeId} onChange={(event) => setForm({ ...form, delegateEmployeeId: event.target.value })}>
+                <option value="">بدون بديل</option>
+                {employees.filter((e) => e.employeeId !== form.assigneeEmployeeId).map((employee) => <option key={employee.employeeId} value={employee.employeeId}>{employee.name}</option>)}
+              </select>
+            </FormField>
+            <FormField label="وردية التشغيل المرتبطة">
+              <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.operationShiftId} onChange={(event) => setForm({ ...form, operationShiftId: event.target.value })}>
+                <option value="">بدون وردية محددة</option>
+                {taskShifts.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              </select>
+            </FormField>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <FormField label="الفئة">
               <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
@@ -341,11 +480,32 @@ export const RestaurantTasksPage: React.FC = () => {
           {!editingId && (
             <FormField label="التكرار">
               <select className="w-full rounded-lg border bg-surface px-3 py-2" value={form.recurrence} onChange={(event) => setForm({ ...form, recurrence: event.target.value as RestaurantTaskRecurrence })}>
-                <option value="NONE">مرة واحدة</option><option value="DAILY">يوميًا (يحتاج موعد تسليم)</option>
+                {(Object.keys(RESTAURANT_TASK_RECURRENCE_LABELS) as RestaurantTaskRecurrence[]).map((r) => (
+                  <option key={r} value={r}>{RESTAURANT_TASK_RECURRENCE_LABELS[r]}</option>
+                ))}
               </select>
             </FormField>
           )}
-          <FormField label="موعد التسليم"><input type="datetime-local" className="w-full rounded-lg border px-3 py-2" value={form.dueAt} onChange={(event) => setForm({ ...form, dueAt: event.target.value })} /></FormField>
+          {form.recurrence === 'WEEKLY' && !editingId && (
+            <FormField label="أيام الأسبوع">
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAY_LABELS.map((label, day) => (
+                  <label key={day} className="flex items-center gap-1 text-sm">
+                    <input type="checkbox" checked={form.recurrenceDays.includes(day)}
+                      onChange={(e) => setForm({ ...form, recurrenceDays: e.target.checked ? [...form.recurrenceDays, day].sort() : form.recurrenceDays.filter((d) => d !== day) })} />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </FormField>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="موعد التسليم" required><input type="datetime-local" className="w-full rounded-lg border px-3 py-2" value={form.dueAt} onChange={(event) => setForm({ ...form, dueAt: event.target.value })} /></FormField>
+            <FormField label="أدلة إلزامية قبل الإرسال">
+              <input type="number" min={1} max={5} className="w-full rounded-lg border px-3 py-2" value={form.requiredEvidenceCount}
+                onChange={(event) => setForm({ ...form, requiredEvidenceCount: Math.min(5, Math.max(1, Number(event.target.value) || 1)) })} />
+            </FormField>
+          </div>
         </div>
       </Modal>
 
@@ -358,7 +518,66 @@ export const RestaurantTasksPage: React.FC = () => {
             </div>
           ))}
           {!evidence.length && <p className="text-center text-sm text-muted">لا توجد أدلة مرفقة.</p>}
+          {evidenceTask && evidenceTask.assigneeUserId === currentUserId && (evidenceTask.status === 'ASSIGNED' || evidenceTask.status === 'REJECTED') && (
+            <div className="rounded border p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="flex items-center gap-1 text-sm font-semibold"><PenLine size={14} /> توقيع الموظف</span>
+                <span className="flex gap-1">
+                  <Button size="sm" variant="ghost" onClick={clearSignature}>مسح</Button>
+                  <Button size="sm" variant="secondary" onClick={() => void saveSignature(evidenceTask)}>حفظ التوقيع كدليل</Button>
+                </span>
+              </div>
+              <canvas
+                ref={sigCanvasRef} width={480} height={140}
+                className="w-full rounded border bg-white touch-none"
+                onPointerDown={(e) => {
+                  sigDrawingRef.current = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const ctx = e.currentTarget.getContext('2d');
+                  if (ctx) { ctx.beginPath(); const rect = e.currentTarget.getBoundingClientRect(); ctx.moveTo(((e.clientX - rect.left) / rect.width) * e.currentTarget.width, ((e.clientY - rect.top) / rect.height) * e.currentTarget.height); }
+                }}
+                onPointerMove={(e) => {
+                  if (!sigDrawingRef.current) return;
+                  const ctx = e.currentTarget.getContext('2d');
+                  if (ctx) { const rect = e.currentTarget.getBoundingClientRect(); ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111827'; ctx.lineTo(((e.clientX - rect.left) / rect.width) * e.currentTarget.width, ((e.clientY - rect.top) / rect.height) * e.currentTarget.height); ctx.stroke(); }
+                }}
+                onPointerUp={() => { sigDrawingRef.current = false; }}
+              />
+              <p className="mt-1 text-xs text-muted">ارسم توقيعك ثم احفظه — سيُرفق كصورة دليل مع المهمة.</p>
+            </div>
+          )}
         </div>
+      </Modal>
+
+      <Modal open={!!historyTask} onClose={() => setHistoryTask(null)} title={`سجل تغييرات المهمة: ${historyTask?.title ?? ''}`} size="lg">
+        <div className="space-y-2">
+          {history.length === 0 && <p className="text-center text-sm text-muted">لا توجد تغييرات مسجلة.</p>}
+          {history.map((h) => (
+            <div key={h.id} className="rounded border p-2 text-xs">
+              <div className="flex flex-wrap gap-x-2">
+                <span className="font-bold">{h.action}</span>
+                <span className="text-muted">{h.userName} — {new Date(h.createdAt).toLocaleString('ar-EG')}</span>
+              </div>
+              {(h.oldValues || h.newValues) && (
+                <div className="mt-1 grid grid-cols-2 gap-2 text-muted">
+                  {h.oldValues && <div><b>قبل:</b> <span dir="ltr" className="break-all">{JSON.stringify(h.oldValues)}</span></div>}
+                  {h.newValues && <div><b>بعد:</b> <span dir="ltr" className="break-all">{JSON.stringify(h.newValues)}</span></div>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </Modal>
+
+      <Modal open={!!reassignTarget} onClose={() => setReassignTarget(null)} title="إعادة إسناد المهمة" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setReassignTarget(null)}>إلغاء</Button><Button variant="primary" disabled={!reassignEmployeeId} onClick={() => void doReassign()}>إعادة الإسناد</Button></>}>
+        <p className="mb-2 text-sm">من: <b>{reassignTarget?.assigneeName}</b> — ستُصفَّر بنود القائمة المنجزة وتُسجل العملية في سجل المهمة.</p>
+        <FormField label="الموظف الجديد" required>
+          <select className="w-full rounded-lg border bg-surface px-3 py-2" value={reassignEmployeeId} onChange={(e) => setReassignEmployeeId(e.target.value)}>
+            <option value="">اختر الموظف</option>
+            {employees.filter((e) => e.userId !== reassignTarget?.assigneeUserId).map((e) => <option key={e.employeeId} value={e.employeeId}>{e.name}</option>)}
+          </select>
+        </FormField>
       </Modal>
 
       <Modal open={!!reviewTask} onClose={() => setReviewTask(null)} title="مراجعة دليل التنفيذ" size="md"
@@ -377,7 +596,7 @@ export const RestaurantTasksPage: React.FC = () => {
 
       <Modal open={!!cancelTarget} onClose={() => setCancelTarget(null)} title="إلغاء المهمة" size="sm"
         footer={<><Button variant="secondary" onClick={() => setCancelTarget(null)}>رجوع</Button><Button variant="primary" disabled={!cancelTarget?.note.trim()} onClick={confirmCancel}>تأكيد الإلغاء</Button></>}>
-        <p className="mb-2 text-sm">{cancelTarget?.task.title}{cancelTarget?.task.recurrence === 'DAILY' ? ' — سيتوقف تكرارها أيضًا.' : ''}</p>
+        <p className="mb-2 text-sm">{cancelTarget?.task.title}{cancelTarget?.task.recurrence !== 'NONE' ? ' — سيتوقف تكرارها أيضًا.' : ''}</p>
         <FormField label="سبب الإلغاء" required><input className="w-full rounded-lg border px-3 py-2" value={cancelTarget?.note ?? ''} onChange={(e) => setCancelTarget(cancelTarget ? { ...cancelTarget, note: e.target.value } : null)} /></FormField>
       </Modal>
     </div>

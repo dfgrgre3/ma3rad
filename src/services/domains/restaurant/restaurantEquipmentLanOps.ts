@@ -4,6 +4,8 @@ import { RestaurantEquipmentService } from './RestaurantEquipmentService';
 /** Specialised equipment writes routed to the Host as `restaurantEquipment.*`. */
 export const RESTAURANT_EQUIPMENT_LAN_OPS = [
   'saveEquipment', 'addCalibration', 'saveContract', 'saveSparePart',
+  'savePmPlan', 'completePmPlan', 'addReading', 'createWorkOrder', 'startWorkOrder',
+  'addWorkOrderPart', 'closeWorkOrder', 'cancelWorkOrder', 'addAttachment',
 ] as const satisfies readonly (keyof RestaurantEquipmentService)[];
 
 export type RoutedRestaurantEquipmentService = {

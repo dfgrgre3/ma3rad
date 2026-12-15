@@ -18,10 +18,10 @@ const STATUS_LABEL: Record<GiftCardStatus, string> = { ACTIVE: 'فعالة', RED
 const STATUS_CLASS: Record<GiftCardStatus, string> = {
   ACTIVE: 'bg-success-soft text-success', REDEEMED: 'bg-surface-muted text-muted', CANCELLED: 'bg-danger-soft text-danger',
 };
-const TXN_LABEL = { ISSUE: 'بيع', REDEEM: 'استبدال', CANCEL: 'إلغاء/استرداد', FREEZE: 'تجميد', UNFREEZE: 'رفع التجميد' } as const;
+const TXN_LABEL = { ISSUE: 'بيع', RELOAD: 'شحن', REDEEM: 'استبدال', CANCEL: 'إلغاء/استرداد', FREEZE: 'تجميد', UNFREEZE: 'رفع التجميد', TRANSFER: 'تحويل' } as const;
 
-interface IssueForm { amount: string; method: 'CASH' | 'CARD'; expiresAt: string; recipientName: string; purchaserName: string; notes: string }
-const EMPTY_FORM: IssueForm = { amount: '', method: 'CASH', expiresAt: '', recipientName: '', purchaserName: '', notes: '' };
+interface IssueForm { amount: string; method: 'CASH' | 'CARD'; expiresAt: string; recipientName: string; purchaserName: string; notes: string; cardKind: 'PHYSICAL' | 'ELECTRONIC'; recipientEmail: string; recipientPhone: string }
+const EMPTY_FORM: IssueForm = { amount: '', method: 'CASH', expiresAt: '', recipientName: '', purchaserName: '', notes: '', cardKind: 'PHYSICAL', recipientEmail: '', recipientPhone: '' };
 
 export const RestaurantGiftCardsPage: React.FC = () => {
   const toast = useToast();
@@ -40,12 +40,20 @@ export const RestaurantGiftCardsPage: React.FC = () => {
   const [lookupCode, setLookupCode] = useState('');
   const [lookupResult, setLookupResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reloadForm, setReloadForm] = useState<{ amount: string; method: 'CASH' | 'CARD' } | null>(null);
+  const [transferForm, setTransferForm] = useState<{ name: string; email: string; phone: string } | null>(null);
+  const [integrity, setIntegrity] = useState<{ checked: number; mismatches: Array<{ code: string; difference: number }> } | null>(null);
+  const [fraud, setFraud] = useState<Array<{ code: string; kind: string; detail: string }>>([]);
+  const [salesReport, setSalesReport] = useState<ReturnType<RestaurantService['getGiftCardSalesReport']> | null>(null);
 
   const load = useCallback(() => {
     setLoading(true);
     try {
       setCards(service.listGiftCards({ status, search }));
       setLiability(service.getGiftCardLiability());
+      try { setIntegrity(service.getGiftCardIntegrity()); } catch { setIntegrity(null); }
+      try { setFraud(service.getGiftCardFraudSignals()); } catch { setFraud([]); }
+      try { setSalesReport(service.getGiftCardSalesReport()); } catch { setSalesReport(null); }
     } catch (e: any) { toast.error('تعذر تحميل البطاقات', e?.message); }
     finally { setLoading(false); }
   }, [service, status, search, toast]);
@@ -63,6 +71,7 @@ export const RestaurantGiftCardsPage: React.FC = () => {
       const card = await routeRestaurant(service, 'issueGiftCard', {
         amount: Number(form.amount), method: form.method, expiresAt: form.expiresAt || null,
         recipientName: form.recipientName, purchaserName: form.purchaserName, notes: form.notes,
+        cardKind: form.cardKind, recipientEmail: form.recipientEmail, recipientPhone: form.recipientPhone,
       });
       setForm(null); setIssued(card); load();
     } catch (e: any) { toast.error('تعذر إصدار البطاقة', e?.message); }
@@ -100,7 +109,7 @@ export const RestaurantGiftCardsPage: React.FC = () => {
 
   const columns: DataTableColumn<GiftCard>[] = [
     { key: 'code', header: 'الكود', render: (c) => <span className="font-mono font-bold">{c.code}</span> },
-    { key: 'recipient', header: 'المستلم', render: (c) => c.recipientName ?? '—' },
+    { key: 'recipient', header: 'المستلم', render: (c) => <>{c.recipientName ?? '—'}<span className="block text-[10px] text-muted">{c.cardKind === 'ELECTRONIC' ? 'إلكترونية' : 'مادية'}</span></> },
     { key: 'initial', header: 'القيمة', align: 'end', render: (c) => currency.format(c.initialAmount) },
     { key: 'balance', header: 'الرصيد', align: 'end', render: (c) => <b>{currency.format(c.balance)}</b> },
     { key: 'expires', header: 'الانتهاء', render: (c) => c.expiresAt ? <span className={c.expired ? 'text-danger' : ''}>{c.expiresAt}{c.expired ? ' (منتهية)' : ''}</span> : '—' },
@@ -118,7 +127,20 @@ export const RestaurantGiftCardsPage: React.FC = () => {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <StatCard label="بطاقات فعالة" value={liability.activeCards} icon={<Gift size={16} />} />
         <StatCard label="الالتزام القائم (حساب 2108)" value={currency.format(liability.outstanding)} />
+        {salesReport && <StatCard label="أرصدة خاملة >180 يومًا" value={`${salesReport.dormantCount} (${currency.format(salesReport.dormantBalance)})`} tone={salesReport.dormantCount ? 'warning' : 'success'} />}
+        {salesReport && <StatCard label="تنتهي خلال 30 يومًا" value={`${salesReport.expiringSoonCount} (${currency.format(salesReport.expiringSoonBalance)})`} tone={salesReport.expiringSoonCount ? 'warning' : 'success'} />}
       </div>
+      {integrity && (
+        <div className={`rounded-xl border p-3 text-sm ${integrity.mismatches.length ? 'border-danger-border bg-danger-soft text-danger' : 'border-success-border bg-success-soft text-success'}`}>
+          {integrity.mismatches.length ? <span><b>⛔ سلامة الرصيد:</b> {integrity.mismatches.length} بطاقة رصيدها لا يطابق دفترها: {integrity.mismatches.slice(0, 5).map((m) => `${m.code} (فرق ${m.difference})`).join(' · ')}</span> : <span><b>✓ سلامة الرصيد:</b> كل الأرصدة ({integrity.checked} بطاقة) تطابق دفاترها — لا زيادة بلا حركة موثقة.</span>}
+          {salesReport && <span className="block text-xs mt-1">مبيعات: بيع {currency.format(salesReport.issued)} ({salesReport.issuedCount}) • شحن {currency.format(salesReport.reloaded)} • استبدال {currency.format(salesReport.redeemed)} • إلغاء {currency.format(salesReport.cancelled)}</span>}
+        </div>
+      )}
+      {fraud.length > 0 && (
+        <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-sm text-danger">
+          <b>🚨 مؤشرات احتيال/إساءة:</b>{fraud.map((f, i) => <span key={i} className="block text-xs">{f.code}: {f.kind} — {f.detail}</span>)}
+        </div>
+      )}
       <Card className="p-4">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <b>استعلام عن رصيد بطاقة:</b>
@@ -155,7 +177,16 @@ export const RestaurantGiftCardsPage: React.FC = () => {
               </select>
             </FormField>
             <FormField label="تاريخ الانتهاء (اختياري)"><input type="date" className="w-full rounded-lg border px-2 py-1.5" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></FormField>
+            <FormField label="نوع البطاقة">
+              <select className="w-full rounded-lg border px-2 py-1.5" value={form.cardKind} onChange={(e) => setForm({ ...form, cardKind: e.target.value as IssueForm['cardKind'] })}>
+                <option value="PHYSICAL">مادية</option><option value="ELECTRONIC">إلكترونية (تُرسل للعميل)</option>
+              </select>
+            </FormField>
             <FormField label="اسم المستلم"><input className="w-full rounded-lg border px-2 py-1.5" value={form.recipientName} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} /></FormField>
+            {form.cardKind === 'ELECTRONIC' && <>
+              <FormField label="بريد المستلم"><input type="email" dir="ltr" className="w-full rounded-lg border px-2 py-1.5" value={form.recipientEmail} onChange={(e) => setForm({ ...form, recipientEmail: e.target.value })} /></FormField>
+              <FormField label="هاتف المستلم (واتساب)"><input dir="ltr" className="w-full rounded-lg border px-2 py-1.5" value={form.recipientPhone} onChange={(e) => setForm({ ...form, recipientPhone: e.target.value })} /></FormField>
+            </>}
             <FormField label="اسم المشتري"><input className="w-full rounded-lg border px-2 py-1.5" value={form.purchaserName} onChange={(e) => setForm({ ...form, purchaserName: e.target.value })} /></FormField>
             <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></FormField>
           </div>
@@ -168,7 +199,9 @@ export const RestaurantGiftCardsPage: React.FC = () => {
           <div className="space-y-2 text-center">
             <div className="text-xs text-muted">سلّم هذا الكود للعميل — يُستخدم عند الدفع</div>
             <div className="rounded-xl border-2 border-dashed border-primary p-4 font-mono text-2xl font-black tracking-widest" dir="ltr">{issued.code}</div>
-            <div className="text-sm font-bold">القيمة: {currency.format(issued.initialAmount)}</div>
+            <div className="text-sm font-bold">القيمة: {currency.format(issued.initialAmount)} — {issued.cardKind === 'ELECTRONIC' ? 'إلكترونية' : 'مادية'}</div>
+            {issued.recipientPhone && <a className="inline-block rounded-lg border px-3 py-1.5 text-xs font-bold" target="_blank" rel="noreferrer" href={`https://wa.me/${issued.recipientPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`بطاقة هدية بقيمة ${currency.format(issued.initialAmount)} — الكود: ${issued.code}`)}`}>إرسال عبر واتساب</a>}
+            {issued.recipientEmail && <a className="inline-block rounded-lg border px-3 py-1.5 text-xs font-bold" href={`mailto:${issued.recipientEmail}?subject=${encodeURIComponent('بطاقة هدية')}&body=${encodeURIComponent(`كود البطاقة: ${issued.code}\nالقيمة: ${currency.format(issued.initialAmount)}`)}`}>إرسال بالبريد</a>}
           </div>
         )}
       </Modal>
@@ -193,6 +226,23 @@ export const RestaurantGiftCardsPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
+            {detail.status === 'ACTIVE' && !detail.expired && (
+              <div className="space-y-2 rounded-lg border p-2">
+                <div className="text-xs font-bold">شحن رصيد البطاقة</div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <FormField label="المبلغ" required><input type="number" min={0.01} step="0.01" className="w-28 rounded-lg border px-2 py-1.5" value={reloadForm?.amount ?? ''} onChange={(e) => setReloadForm({ amount: e.target.value, method: reloadForm?.method ?? 'CASH' })} /></FormField>
+                  <FormField label="الدفع"><select className="rounded-lg border px-2 py-1.5" value={reloadForm?.method ?? 'CASH'} onChange={(e) => setReloadForm({ amount: reloadForm?.amount ?? '', method: e.target.value as 'CASH' | 'CARD' })}><option value="CASH">نقدي</option><option value="CARD">بطاقة</option></select></FormField>
+                  <Button variant="secondary" loading={busy} disabled={!(Number(reloadForm?.amount) > 0)} onClick={async () => { if (!reloadForm) return; try { const updated = await routeRestaurant(service, 'reloadGiftCard', detail.id, Number(reloadForm.amount), reloadForm.method); toast.success('تم شحن البطاقة'); setDetail(updated); setTxns(service.getGiftCardTransactions(updated.id)); load(); } catch (e: any) { toast.error(e?.message); } }}>شحن وتحصيل</Button>
+                </div>
+                <div className="text-xs font-bold pt-1">تحويل البطاقة لشخص آخر</div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <FormField label="اسم المستلم الجديد"><input className="w-36 rounded-lg border px-2 py-1.5" value={transferForm?.name ?? ''} onChange={(e) => setTransferForm({ name: e.target.value, email: transferForm?.email ?? '', phone: transferForm?.phone ?? '' })} /></FormField>
+                  <FormField label="بريد المستلم"><input dir="ltr" className="w-36 rounded-lg border px-2 py-1.5" value={transferForm?.email ?? ''} onChange={(e) => setTransferForm({ name: transferForm?.name ?? '', email: e.target.value, phone: transferForm?.phone ?? '' })} /></FormField>
+                  <FormField label="هاتف المستلم"><input dir="ltr" className="w-32 rounded-lg border px-2 py-1.5" value={transferForm?.phone ?? ''} onChange={(e) => setTransferForm({ name: transferForm?.name ?? '', email: transferForm?.email ?? '', phone: e.target.value })} /></FormField>
+                  <Button variant="secondary" loading={busy} disabled={!transferForm?.name.trim() && !transferForm?.email.trim() && !transferForm?.phone.trim()} onClick={async () => { if (!transferForm) return; try { const updated = await routeRestaurant(service, 'transferGiftCard', detail.id, transferForm.name, transferForm.email || undefined, transferForm.phone || undefined); toast.success('تم تحويل البطاقة'); setDetail(updated); setTxns(service.getGiftCardTransactions(updated.id)); load(); } catch (e: any) { toast.error(e?.message); } }}>تحويل</Button>
+                </div>
+              </div>
+            )}
             {detail.status === 'ACTIVE' && (
               <div className="flex items-end gap-2">
                 {!detail.frozen && (

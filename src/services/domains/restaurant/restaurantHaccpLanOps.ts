@@ -5,6 +5,11 @@ import { RestaurantHaccpService } from './RestaurantHaccpService';
 export const RESTAURANT_HACCP_LAN_OPS = [
   'saveCheckpoint',
   'recordCheck',
+  'completeCorrective',
+  'approveLog',
+  'saveDevice',
+  'recordCalibration',
+  'seedDefaultCheckpoints',
 ] as const satisfies readonly (keyof RestaurantHaccpService)[];
 export type RoutedRestaurantHaccpService = {
   [K in keyof RestaurantHaccpService]: K extends typeof RESTAURANT_HACCP_LAN_OPS[number]

@@ -16,6 +16,9 @@ export interface RestaurantTimePriceRule {
   adjustPct: number;
   /** معرّفات تصنيفات المنيو. فارغ = كل الأصناف. */
   categoryIds: string[];
+  /** Validity window (YYYY-MM-DD) for offers; empty = unbounded. */
+  validFrom?: string;
+  validTo?: string;
 }
 
 export const DAY_LABELS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'] as const;
@@ -34,12 +37,17 @@ export function normalizeTimePriceRule(raw: Partial<RestaurantTimePriceRule>, in
     until: HHMM.test(String(raw.until ?? '')) ? String(raw.until) : '',
     adjustPct: Number.isFinite(pct) ? Math.max(-90, Math.min(100, pct)) : 0,
     categoryIds: Array.isArray(raw.categoryIds) ? raw.categoryIds.map(String) : [],
+    validFrom: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.validFrom ?? '')) ? String(raw.validFrom) : undefined,
+    validTo: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.validTo ?? '')) ? String(raw.validTo) : undefined,
   };
 }
 
 /** هل القاعدة سارية الآن (يوم + وقت) — بغضّ النظر عن التصنيف؟ */
 export function isTimePriceRuleActive(rule: RestaurantTimePriceRule, now: Date = new Date()): boolean {
   if (!rule.active || !rule.adjustPct) return false;
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  if (rule.validFrom && todayStr < rule.validFrom) return false;
+  if (rule.validTo && todayStr > rule.validTo) return false;
   const hhmm = hhmmOf(now);
   const windowed = !!rule.from && !!rule.until && rule.from !== rule.until;
   const overnight = windowed && rule.from > rule.until;

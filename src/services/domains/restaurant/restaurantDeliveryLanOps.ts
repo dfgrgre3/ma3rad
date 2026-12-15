@@ -18,6 +18,9 @@ export const RESTAURANT_DELIVERY_LAN_OPS = [
   'createDriverSettlement',
   'settleDriverSettlement',
   'rejectOnlineOrder',
+  'updateDriverLocation',
+  'autoAssign',
+  'confirmPickup',
 ] as const satisfies readonly (keyof RestaurantDeliveryService)[];
 export type RoutedRestaurantDeliveryService = {
   [K in keyof RestaurantDeliveryService]: K extends typeof RESTAURANT_DELIVERY_LAN_OPS[number]

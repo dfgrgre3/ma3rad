@@ -17,9 +17,14 @@ import { RestaurantDashboardLiveService } from './RestaurantDashboardLiveService
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { RestaurantReportsService } from './RestaurantReportsService';
 import { RestaurantService } from './RestaurantService';
+import { RestaurantHaccpService } from './RestaurantHaccpService';
+import { RestaurantEquipmentService } from './RestaurantEquipmentService';
+import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import type { RestaurantReportFilters } from './reportFilters';
 
-export type AlertSeverity = 'CRITICAL' | 'WARNING' | 'INFO';
+/** Five levels; WARNING is kept as a legacy alias of MEDIUM for older callers. */
+export type AlertSeverity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'WARNING' | 'LOW' | 'INFO';
+export type AlertChannel = 'IN_APP' | 'PUSH' | 'EMAIL';
 
 export interface DashboardAlert {
   id: string;
@@ -30,6 +35,21 @@ export interface DashboardAlert {
   owner: string;
   actionLabel: string;
   actionPath: string;
+  category?: string;
+  slaDueAt?: string | null;
+}
+export interface AlertRule {
+  alertKey: string; branchId: string; severity: AlertSeverity | null; enabled: boolean;
+  slaMinutes: number | null; escalateAfterMinutes: number | null; escalateTo: string | null;
+  channels: AlertChannel[]; cooldownMinutes: number;
+}
+export interface AlertStats {
+  openBySeverity: Record<string, number>;
+  avgResolutionMinutes: number | null;
+  avgAckMinutes: number | null;
+  slaBreaches: number;
+  closedCount: number;
+  recurring: { alertKey: string; occurrences: number; reopens: number }[];
 }
 
 export type AlertLifecycleStatus = 'OPEN' | 'ACKNOWLEDGED' | 'CLOSED';
@@ -41,6 +61,17 @@ export interface AlertState {
   firstSeenAt: string;
   closedAt: string | null;
   closeNote: string | null;
+  severity?: string | null;
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  lastSeenAt?: string | null;
+  occurrenceCount?: number;
+  escalationLevel?: number;
+  escalatedAt?: string | null;
+  slaDueAt?: string | null;
+  lastNotifiedAt?: string | null;
+  notificationCount?: number;
+  closeOutcome?: string | null;
 }
 export interface AlertLogEntry {
   id: string; alertKey: string; action: 'FIRST_SEEN' | 'ACKNOWLEDGE' | 'ASSIGN' | 'CLOSE' | 'REOPEN';
@@ -64,7 +95,9 @@ export interface AlertScan {
   unavailable: string[];
 }
 
-const SEVERITY_RANK: Record<AlertSeverity, number> = { CRITICAL: 0, WARNING: 1, INFO: 2 };
+const SEVERITY_RANK: Record<AlertSeverity, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, WARNING: 2, LOW: 3, INFO: 4 };
+export const DEFAULT_SLA_MINUTES: Record<AlertSeverity, number> = { CRITICAL: 30, HIGH: 120, MEDIUM: 480, WARNING: 480, LOW: 1440, INFO: 4320 };
+export const normalizeSeverity = (s: string): AlertSeverity => (s === 'WARNING' ? 'MEDIUM' : (['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].includes(s) ? s as AlertSeverity : 'MEDIUM'));
 const major2 = (n: number) => (Math.round(n * 100) / 100).toLocaleString('ar-EG');
 
 /**
@@ -108,18 +141,27 @@ export class RestaurantAlertsService {
    * Records the alerts currently firing: first sighting creates an OPEN state, and an alert that was
    * closed on a previous day but still fires is reopened. Returns the state of every given key.
    */
-  public syncStates(alertKeys: string[]): Record<string, AlertState> {
+  public syncStates(alertKeys: string[], alerts?: DashboardAlert[]): Record<string, AlertState> {
     const actor = this.requirePermission('restaurant.view');
     const branch = this.branchKey(actor);
     const today = localDateString(new Date());
+    const byId = new Map((alerts ?? []).map((a) => [a.id, a]));
+    const rules = this.getRulesMap(branch);
     for (const key of alertKeys) {
+      const alert = byId.get(key);
+      const sev = alert ? normalizeSeverity(String(rules.get(key)?.severity ?? alert.severity)) : null;
+      const slaMin = rules.get(key)?.slaMinutes ?? (sev ? DEFAULT_SLA_MINUTES[sev] : null);
+      const slaDue = slaMin ? new Date(Date.now() + slaMin * 60000).toISOString() : null;
       const cur = this.db.query<any>(`SELECT status, closed_at AS closedAt FROM restaurant_alert_states WHERE alert_key = ? AND branch_id = ?`, [key, branch])[0];
       if (!cur) {
-        this.db.run(`INSERT INTO restaurant_alert_states (alert_key, branch_id) VALUES (?, ?)`, [key, branch]);
+        this.db.run(`INSERT INTO restaurant_alert_states (alert_key, branch_id, severity, sla_due_at, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, [key, branch, sev, slaDue]);
         this.logAction(key, branch, 'FIRST_SEEN', null);
       } else if (cur.status === 'CLOSED' && cur.closedAt && String(cur.closedAt).slice(0, 10) < today) {
-        this.db.run(`UPDATE restaurant_alert_states SET status = 'OPEN', closed_at = NULL, closed_by = NULL, close_note = NULL, first_seen_at = CURRENT_TIMESTAMP WHERE alert_key = ? AND branch_id = ?`, [key, branch]);
+        this.db.run(`UPDATE restaurant_alert_states SET status = 'OPEN', closed_at = NULL, closed_by = NULL, close_note = NULL, close_outcome = NULL, first_seen_at = CURRENT_TIMESTAMP, last_seen_at = CURRENT_TIMESTAMP, severity = COALESCE(?, severity), sla_due_at = COALESCE(?, sla_due_at), occurrence_count = occurrence_count + 1, escalation_level = 0, escalated_at = NULL WHERE alert_key = ? AND branch_id = ?`, [sev, slaDue, key, branch]);
         this.logAction(key, branch, 'REOPEN', null, { note: 'ما زال الشرط قائمًا بعد الإغلاق' });
+      } else if (cur.status !== 'CLOSED') {
+        // Same problem still firing: count the occurrence instead of creating a duplicate (dedupe).
+        this.db.run(`UPDATE restaurant_alert_states SET last_seen_at = CURRENT_TIMESTAMP, occurrence_count = occurrence_count + 1, severity = COALESCE(?, severity) WHERE alert_key = ? AND branch_id = ?`, [sev, key, branch]);
       }
     }
     return this.getStates();
@@ -129,7 +171,11 @@ export class RestaurantAlertsService {
     const actor = this.requirePermission('restaurant.view');
     const rows = this.db.query<any>(
       `SELECT s.alert_key AS alertKey, s.status, s.assignee_id AS assigneeId, u.full_name AS assigneeName,
-              s.first_seen_at AS firstSeenAt, s.closed_at AS closedAt, s.close_note AS closeNote
+              s.first_seen_at AS firstSeenAt, s.closed_at AS closedAt, s.close_note AS closeNote,
+              s.severity, s.acknowledged_at AS acknowledgedAt, s.acknowledged_by AS acknowledgedBy,
+              s.last_seen_at AS lastSeenAt, COALESCE(s.occurrence_count,1) AS occurrenceCount,
+              COALESCE(s.escalation_level,0) AS escalationLevel, s.escalated_at AS escalatedAt, s.sla_due_at AS slaDueAt,
+              s.last_notified_at AS lastNotifiedAt, COALESCE(s.notification_count,0) AS notificationCount, s.close_outcome AS closeOutcome
        FROM restaurant_alert_states s LEFT JOIN users u ON u.id = s.assignee_id WHERE s.branch_id = ?`, [this.branchKey(actor)]);
     return Object.fromEntries(rows.map((r) => [r.alertKey, r as AlertState]));
   }
@@ -145,7 +191,7 @@ export class RestaurantAlertsService {
     const branch = this.branchKey(actor);
     const s = this.requireState(alertKey, branch);
     if (s.status === 'CLOSED') throw new Error('التنبيه مغلق.');
-    this.db.run(`UPDATE restaurant_alert_states SET status = 'ACKNOWLEDGED' WHERE alert_key = ? AND branch_id = ?`, [alertKey, branch]);
+    this.db.run(`UPDATE restaurant_alert_states SET status = 'ACKNOWLEDGED', acknowledged_at = CURRENT_TIMESTAMP, acknowledged_by = ? WHERE alert_key = ? AND branch_id = ?`, [actor.id, alertKey, branch]);
     this.logAction(alertKey, branch, 'ACKNOWLEDGE', actor.id);
   }
 
@@ -160,14 +206,14 @@ export class RestaurantAlertsService {
     this.logAction(alertKey, branch, 'ASSIGN', actor.id, { assigneeId: userId });
   }
 
-  /** Closing needs a handling note; the alert returns the next day if the condition still holds. */
-  public close(alertKey: string, note: string): void {
+  /** Closing needs a handling note (cause) and documented outcome; the alert returns the next day if the condition still holds. */
+  public close(alertKey: string, note: string, outcome?: string): void {
     const actor = this.requirePermission('restaurant.manage');
     const branch = this.branchKey(actor);
     const s = this.requireState(alertKey, branch);
     if (s.status === 'CLOSED') throw new Error('التنبيه مغلق بالفعل.');
-    if (!note?.trim()) throw new Error('اكتب ما تم لمعالجة التنبيه.');
-    this.db.run(`UPDATE restaurant_alert_states SET status = 'CLOSED', closed_at = CURRENT_TIMESTAMP, closed_by = ?, close_note = ? WHERE alert_key = ? AND branch_id = ?`, [actor.id, note.trim(), alertKey, branch]);
+    if (!note?.trim()) throw new Error('اكتب سبب التنبيه وما تم لمعالجته.');
+    this.db.run(`UPDATE restaurant_alert_states SET status = 'CLOSED', closed_at = CURRENT_TIMESTAMP, closed_by = ?, close_note = ?, close_outcome = ? WHERE alert_key = ? AND branch_id = ?`, [actor.id, note.trim(), outcome?.trim() || null, alertKey, branch]);
     this.logAction(alertKey, branch, 'CLOSE', actor.id, { note });
     writeAuditLog({ userId: actor.id, userName: actor.fullName, action: 'إغلاق تنبيه مطعم', module: 'RESTAURANT', recordId: alertKey, newValues: JSON.stringify({ note: note.trim() }), source: 'RESTAURANT' });
   }
@@ -186,6 +232,142 @@ export class RestaurantAlertsService {
   public getAssignableUsers(): Array<{ id: string; fullName: string }> {
     this.requirePermission('restaurant.view');
     return this.db.query(`SELECT id, full_name AS fullName FROM users WHERE is_active = 1 ORDER BY full_name`);
+  }
+
+  /** SQLite CURRENT_TIMESTAMP is UTC 'YYYY-MM-DD HH:MM:SS' — parse it as UTC, not local time. */
+  static dbTime(s: string): number {
+    const str = String(s);
+    return new Date(str.includes('T') ? str : `${str.replace(' ', 'T')}Z`).getTime();
+  }
+
+  // ── Customizable rules, escalation, notifications, stats ────────────────────
+  private getRulesMap(branch: string): Map<string, AlertRule> {
+    const rows = this.db.query<any>(`SELECT alert_key AS alertKey, branch_id AS branchId, severity, enabled, sla_minutes AS slaMinutes, escalate_after_minutes AS escalateAfterMinutes, escalate_to AS escalateTo, channels_json AS channelsJson, cooldown_minutes AS cooldownMinutes FROM restaurant_alert_rules WHERE branch_id IN (?, '')`, [branch]);
+    const map = new Map<string, AlertRule>();
+    for (const r of rows) map.set(r.alertKey, { alertKey: r.alertKey, branchId: r.branchId, severity: r.severity ? normalizeSeverity(r.severity) : null, enabled: Number(r.enabled) === 1, slaMinutes: r.slaMinutes === null ? null : Number(r.slaMinutes), escalateAfterMinutes: r.escalateAfterMinutes === null ? null : Number(r.escalateAfterMinutes), escalateTo: r.escalateTo, channels: JSON.parse(r.channelsJson || '["IN_APP"]'), cooldownMinutes: Number(r.cooldownMinutes ?? 60) });
+    return map;
+  }
+
+  public getRules(): AlertRule[] {
+    const actor = this.requirePermission('restaurant.view');
+    return [...this.getRulesMap(this.branchKey(actor)).values()];
+  }
+
+  public saveRule(input: { alertKey: string; severity?: AlertSeverity | null; enabled?: boolean; slaMinutes?: number | null; escalateAfterMinutes?: number | null; escalateTo?: string | null; channels?: AlertChannel[]; cooldownMinutes?: number }): AlertRule {
+    const actor = this.requirePermission('restaurant.manage');
+    const branch = this.branchKey(actor);
+    if (!input.alertKey?.trim()) throw new Error('مفتاح التنبيه مطلوب.');
+    if (input.slaMinutes != null && input.slaMinutes < 0) throw new Error('مهلة SLA غير صالحة.');
+    const channels = (input.channels ?? ['IN_APP']).filter((c) => ['IN_APP', 'PUSH', 'EMAIL'].includes(c));
+    this.db.run(`INSERT INTO restaurant_alert_rules (alert_key, branch_id, severity, enabled, sla_minutes, escalate_after_minutes, escalate_to, channels_json, cooldown_minutes, updated_by, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+      ON CONFLICT(alert_key) DO UPDATE SET severity=excluded.severity, enabled=excluded.enabled, sla_minutes=excluded.sla_minutes, escalate_after_minutes=excluded.escalate_after_minutes, escalate_to=excluded.escalate_to, channels_json=excluded.channels_json, cooldown_minutes=excluded.cooldown_minutes, updated_by=excluded.updated_by, updated_at=CURRENT_TIMESTAMP`,
+      [input.alertKey.trim(), branch, input.severity ? normalizeSeverity(input.severity) : null, input.enabled === false ? 0 : 1, input.slaMinutes ?? null, input.escalateAfterMinutes ?? null, input.escalateTo?.trim() || null, JSON.stringify(channels.length ? channels : ['IN_APP']), input.cooldownMinutes ?? 60, actor.id]);
+    writeAuditLog({ userId: actor.id, userName: actor.fullName, action: 'تخصيص قاعدة تنبيه مطعم', module: 'RESTAURANT', recordId: input.alertKey, newValues: JSON.stringify({ severity: input.severity ?? null, slaMinutes: input.slaMinutes ?? null, channels } ), source: 'RESTAURANT' });
+    return this.getRules().find((r) => r.alertKey === input.alertKey.trim())!;
+  }
+
+  /** Apply rules to scanned alerts: disabled rules suppress, severity overrides, SLA due attached. */
+  public applyRules(alerts: DashboardAlert[]): DashboardAlert[] {
+    const actor = this.requirePermission('restaurant.view');
+    const rules = this.getRulesMap(this.branchKey(actor));
+    return alerts.filter((a) => rules.get(a.id)?.enabled !== false).map((a) => {
+      const rule = rules.get(a.id);
+      const severity = rule?.severity ?? normalizeSeverity(a.severity);
+      const slaMin = rule?.slaMinutes ?? DEFAULT_SLA_MINUTES[severity];
+      return { ...a, severity, slaDueAt: a.slaDueAt ?? new Date(Date.now() + slaMin * 60000).toISOString() };
+    }).sort((x, y) => SEVERITY_RANK[x.severity] - SEVERITY_RANK[y.severity]);
+  }
+
+  public escalateAlert(alertKey: string, toUserId?: string, note?: string): void {
+    const actor = this.requirePermission('restaurant.manage');
+    const branch = this.branchKey(actor);
+    const s = this.requireState(alertKey, branch);
+    if (s.status === 'CLOSED') throw new Error('التنبيه مغلق.');
+    let target = toUserId || null;
+    if (!target) {
+      const rule = this.getRulesMap(branch).get(alertKey);
+      if (rule?.escalateTo && this.db.query(`SELECT id FROM users WHERE id=? AND is_active=1`, [rule.escalateTo]).length) target = rule.escalateTo;
+    }
+    if (!target) {
+      const mgr = this.db.query<any>(`SELECT u.id FROM users u WHERE u.is_active=1 AND (u.role LIKE '%manager%' OR u.role LIKE '%branch%' OR u.role='admin') ORDER BY u.id LIMIT 1`)[0];
+      target = mgr?.id ?? actor.id;
+    }
+    this.db.run(`UPDATE restaurant_alert_states SET assignee_id=?, status='ACKNOWLEDGED', escalation_level=COALESCE(escalation_level,0)+1, escalated_at=CURRENT_TIMESTAMP WHERE alert_key=? AND branch_id=?`, [target, alertKey, branch]);
+    this.logAction(alertKey, branch, 'ASSIGN', actor.id, { assigneeId: target, note: `تصعيد: ${note?.trim() || 'تجاوز مهلة SLA/المعالجة'}` });
+    writeAuditLog({ userId: actor.id, userName: actor.fullName, action: 'تصعيد تنبيه مطعم', module: 'RESTAURANT', recordId: alertKey, newValues: JSON.stringify({ to: target, note: note ?? null }), source: 'RESTAURANT' });
+  }
+
+  /** Escalate every open alert past its SLA/escalation threshold (called on scan/page load). Returns escalated keys. */
+  public autoEscalateOverdue(): string[] {
+    const actor = this.requirePermission('restaurant.view');
+    const branch = this.branchKey(actor);
+    const rules = this.getRulesMap(branch);
+    const states = this.getStates();
+    const done: string[] = [];
+    for (const [key, s] of Object.entries(states)) {
+      if (s.status === 'CLOSED') continue;
+      const rule = rules.get(key);
+      const sev = normalizeSeverity(String(s.severity ?? 'MEDIUM'));
+      const thresholdMin = rule?.escalateAfterMinutes ?? rule?.slaMinutes ?? DEFAULT_SLA_MINUTES[sev];
+      const ref = s.acknowledgedAt ?? s.firstSeenAt;
+      if (!ref) continue;
+      const ageMin = (Date.now() - RestaurantAlertsService.dbTime(ref)) / 60000;
+      if (ageMin >= thresholdMin && (s.escalationLevel ?? 0) < 3) {
+        this.escalateAlert(key, rule?.escalateTo && this.db.query(`SELECT id FROM users WHERE id=? AND is_active=1`, [rule.escalateTo]).length ? rule.escalateTo : undefined, `تجاوز تلقائي لمهلة ${thresholdMin} دقيقة`);
+        done.push(key);
+      }
+    }
+    void actor;
+    return done;
+  }
+
+  /** Dispatch notifications per rule channels (in-app recorded; push/email queued for the notification worker). Cooldown prevents spam. */
+  public notifyAlert(alertKey: string, channels?: AlertChannel[]): { sent: number; skipped: boolean } {
+    const actor = this.requirePermission('restaurant.manage');
+    const branch = this.branchKey(actor);
+    const s = this.requireState(alertKey, branch);
+    if (s.status === 'CLOSED') throw new Error('التنبيه مغلق.');
+    const rule = this.getRulesMap(branch).get(alertKey);
+    const cooldown = rule?.cooldownMinutes ?? 60;
+    if (s.lastNotifiedAt && Date.now() - RestaurantAlertsService.dbTime(s.lastNotifiedAt) < cooldown * 60000) return { sent: 0, skipped: true };
+    const list = channels ?? rule?.channels ?? ['IN_APP'];
+    let sent = 0;
+    for (const ch of list) {
+      const status = ch === 'IN_APP' ? 'SENT' : 'PENDING';
+      this.db.run(`INSERT INTO restaurant_alert_notifications (id, alert_key, branch_id, channel, recipient, status, created_by) VALUES (?,?,?,?,?,?,?)`,
+        [`ran_${uuidv4().replace(/-/g, '').slice(0, 12)}`, alertKey, branch, ch, s.assigneeId ?? actor.id, status, actor.id]);
+      if (status === 'SENT') sent++;
+    }
+    this.db.run(`UPDATE restaurant_alert_states SET last_notified_at=CURRENT_TIMESTAMP, notification_count=COALESCE(notification_count,0)+? WHERE alert_key=? AND branch_id=?`, [list.length, alertKey, branch]);
+    return { sent, skipped: false };
+  }
+
+  public getAlertStats(): AlertStats {
+    this.requirePermission('restaurant.view');
+    const branch = this.branchKey(this.requirePermission('restaurant.view'));
+    const rows = this.db.query<any>(`SELECT severity, status, first_seen_at AS firstSeenAt, acknowledged_at AS ackAt, closed_at AS closedAt, alert_key AS alertKey, COALESCE(occurrence_count,1) AS occ FROM restaurant_alert_states WHERE branch_id=?`, [branch]);
+    const openBySeverity: Record<string, number> = {};
+    let resSum = 0, resN = 0, ackSum = 0, ackN = 0, breaches = 0, closed = 0;
+    for (const r of rows) {
+      if (r.status !== 'CLOSED') {
+        const sev = r.severity ? String(r.severity) : 'MEDIUM';
+        openBySeverity[sev] = (openBySeverity[sev] ?? 0) + 1;
+        const due = this.db.query<any>(`SELECT sla_due_at AS d FROM restaurant_alert_states WHERE alert_key=? AND branch_id=?`, [r.alertKey, branch])[0]?.d;
+        if (due && new Date(due).getTime() < Date.now() && new Date(String(r.firstSeenAt).replace(' ', 'T')).getTime() < new Date(due).getTime()) breaches++;
+      } else {
+        closed++;
+        const mins = (new Date(String(r.closedAt).replace(' ', 'T')).getTime() - new Date(String(r.firstSeenAt).replace(' ', 'T')).getTime()) / 60000;
+        if (Number.isFinite(mins) && mins >= 0) { resSum += mins; resN++; }
+        if (r.ackAt) { const am = (new Date(String(r.ackAt).replace(' ', 'T')).getTime() - new Date(String(r.firstSeenAt).replace(' ', 'T')).getTime()) / 60000; if (Number.isFinite(am) && am >= 0) { ackSum += am; ackN++; } }
+      }
+    }
+    const reopens = new Map<string, number>();
+    for (const r of this.db.query<any>(`SELECT alert_key AS k, COUNT(*) AS n FROM restaurant_alert_log WHERE branch_id=? AND action='REOPEN' GROUP BY alert_key`, [branch])) reopens.set(r.k, Number(r.n));
+    const recurringMap = new Map<string, { alertKey: string; occurrences: number; reopens: number }>();
+    for (const r of rows) recurringMap.set(r.alertKey, { alertKey: r.alertKey, occurrences: Number(r.occ) || 0, reopens: reopens.get(r.alertKey) ?? 0 });
+    return { openBySeverity, avgResolutionMinutes: resN ? Math.round(resSum / resN) : null, avgAckMinutes: ackN ? Math.round(ackSum / ackN) : null, slaBreaches: breaches, closedCount: closed,
+      recurring: [...recurringMap.values()].filter((x) => x.occurrences > 1 || x.reopens > 0).sort((a, b) => (b.occurrences + b.reopens) - (a.occurrences + a.reopens)) };
   }
 
   public scan(options: AlertScanOptions = {}): AlertScan {
@@ -221,6 +403,8 @@ export class RestaurantAlertsService {
     });
     const printFailures = read('طباعة المطبخ', () => new RestaurantPrintFailureService().getOpen(24));
     const failedDeductions = read('خصم مكونات الوصفات', () => this.recipes.getFailedConsumptions());
+    const haccpViolations = read('سلامة الغذاء والحرارة', () => new RestaurantHaccpService().getOpenViolations(50));
+    const equipmentEmergencies = read('تعطل المعدات', () => new RestaurantEquipmentService().getWorkOrders().filter((w) => w.type === 'EMERGENCY' && w.status !== 'CLOSED' && w.status !== 'CANCELLED'));
 
     const list: DashboardAlert[] = [];
 
@@ -364,6 +548,18 @@ export class RestaurantAlertsService {
       });
     }
 
+    const stuck = read('الطلبات العالقة', () => this.service.getStuckOrders(30));
+    if (stuck && stuck.length > 0) {
+      const worst = stuck[0];
+      list.push({
+        id: 'stuck-orders', severity: worst.ageMin >= 60 ? 'CRITICAL' : 'WARNING', title: 'طلبات عالقة تجاوزت زمن الخدمة',
+        detail: stuck.slice(0, 3).map((s) => `${s.orderNumber} (${s.reason} منذ ${s.ageMin} د)`).join('؛ ')
+          + (stuck.length > 3 ? ` — و${stuck.length - 3} أخرى` : ''),
+        owner: worst.source === 'المطبخ' ? 'مدير المطبخ' : worst.source === 'الكاشير' ? 'الكاشير' : 'مدير الفرع',
+        actionLabel: 'مراجعة الطلبات العالقة', actionPath: '/restaurant/orders',
+      });
+    }
+
     const lateRes = (reservations ?? []).filter((r) => {
       if ((r.status !== 'PENDING' && r.status !== 'CONFIRMED') || !r.reservationTime) return false;
       const due = new Date(`${r.reservationDate}T${r.reservationTime.slice(0, 5)}:00`).getTime();
@@ -431,7 +627,55 @@ export class RestaurantAlertsService {
       });
     }
 
-    list.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
-    return { alerts: list, scannedAt: new Date().toISOString(), unavailable };
+    const tempViolations = (haccpViolations ?? []).filter((v: any) => Number(v.value) > 0);
+    if (tempViolations.length > 0) {
+      list.push({
+        id: 'temperature-nonconformance', severity: 'CRITICAL', category: 'حرارة وسلامة غذاء', title: 'درجات حرارة غير مطابقة (HACCP)',
+        detail: tempViolations.slice(0, 3).map((v: any) => `${v.checkpointName ?? 'نقطة فحص'}: ${v.value}`).join('، ') + (tempViolations.length > 3 ? ` و${tempViolations.length - 3} أخرى` : ''),
+        owner: 'مسؤول سلامة الغذاء', actionLabel: 'فتح HACCP', actionPath: '/restaurant/haccp',
+      });
+    }
+    if ((equipmentEmergencies ?? []).length > 0) {
+      list.push({
+        id: 'equipment-breakdown', severity: 'CRITICAL', category: 'تعطل معدات', title: 'أعطال معدات طارئة مفتوحة',
+        detail: equipmentEmergencies!.slice(0, 3).map((w: any) => w.title).join('، ') + (equipmentEmergencies!.length > 3 ? ` و${equipmentEmergencies!.length - 3} أخرى` : ''),
+        owner: 'مسؤول الصيانة', actionLabel: 'فتح الصيانة', actionPath: '/restaurant/maintenance',
+      });
+    }
+
+    // Audit-chain integrity: run the periodic verification when the last recorded
+    // one is missing or older than 24h, then alert on a recorded failure.
+    try {
+      const integrity = new RestaurantAuditIntegrityService();
+      let lastVerification = integrity.getLastVerification();
+      const isStale = (v: typeof lastVerification) => !v
+        || Date.now() - new Date(String(v.checkedAt).replace(' ', 'T')).getTime() > 24 * 3_600_000;
+      let staleVerification = isStale(lastVerification);
+      if (staleVerification) {
+        try {
+          integrity.verifyAndRecord();
+          lastVerification = integrity.getLastVerification();
+          staleVerification = isStale(lastVerification);
+        } catch { /* actor may lack audit.verify — the stale warning below still applies */ }
+      }
+      if (lastVerification && !lastVerification.healthy) {
+        list.push({
+          id: 'audit-chain-integrity', severity: 'CRITICAL', category: 'سلامة البيانات', title: 'خلل في سلامة سجل التدقيق',
+          detail: `آخر تحقق للسلسلة كشف ${lastVerification.issues} مخالفة من ${lastVerification.checked} سجلاً — راجع السجل فوراً.`,
+          owner: 'مسؤول النظام / المدير المالي', actionLabel: 'فتح سجل التدقيق', actionPath: '/restaurant/audit',
+        });
+      } else if (!lastVerification || staleVerification) {
+        list.push({
+          id: 'audit-chain-stale', severity: 'WARNING', category: 'سلامة البيانات', title: 'تحقق سلامة السجل متأخر',
+          detail: 'لم يُسجَّل تحقق كامل من سلسلة بصمات التدقيق خلال آخر 24 ساعة.',
+          owner: 'مسؤول النظام', actionLabel: 'تشغيل التحقق الآن', actionPath: '/restaurant/audit',
+        });
+      }
+    } catch { /* audit source unavailable for this actor — reported via the audit page itself */ }
+
+    // Customizable rules (severity override / disable / SLA) are applied centrally, never per-source.
+    let ruled = list;
+    try { ruled = this.applyRules(list); } catch { /* rules table optional on legacy DBs */ }
+    return { alerts: ruled, scannedAt: new Date().toISOString(), unavailable };
   }
 }

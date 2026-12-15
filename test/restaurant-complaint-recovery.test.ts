@@ -28,19 +28,19 @@ test('complaint recovery: lifecycle, one compensation, points, coupon, follow-up
 
   const guest = svc.saveFeedback({ rating: 2, isComplaint: true, customerId: 'cust_cash' });
   assert.equal(guest.customerId, null, 'shared cash customer must never be rewarded');
-  assert.throws(() => svc.grantCompensation(guest.id, { type: 'POINTS', value: 50 }), /عميل محدد/);
+  await assert.rejects(svc.grantCompensation(guest.id, { type: 'POINTS', value: 50 }), /عميل محدد/);
 
-  svc.grantCompensation(a.id, { type: 'POINTS', value: 100, note: 'اعتذار' });
+  await svc.grantCompensation(a.id, { type: 'POINTS', value: 100, note: 'اعتذار' });
   assert.equal(svc.getLoyaltyBalance('cus_cmp'), 100);
-  assert.throws(() => svc.grantCompensation(a.id, { type: 'POINTS', value: 10 }), /مسبقاً/);
+  await assert.rejects(svc.grantCompensation(a.id, { type: 'POINTS', value: 10 }), /مسبقاً/);
   assert.equal(svc.getFeedback().find((f) => f.id === a.id)!.status, 'IN_PROGRESS');
 
   const b = svc.saveFeedback({ rating: 2, isComplaint: true, category: 'DELAY', customerId: 'cus_cmp' });
-  const note = svc.grantCompensation(b.id, { type: 'COUPON', value: 20 });
+  const note = await svc.grantCompensation(b.id, { type: 'COUPON', value: 20 });
   assert.match(note ?? '', /SORRY-/);
   assert.ok(svc.getCoupons().some((c) => note!.includes(c.code)));
 
-  svc.updateComplaint(a.id, { status: 'RESOLVED' });
+  svc.updateComplaint(a.id, { status: 'RESOLVED', rootCause: 'خطأ تحضير — عُدّلت وصفة التسخين' });
   svc.recordFollowUp(a.id, 5);
   assert.throws(() => svc.recordFollowUp(a.id, 9), /بين 1 و 5/);
   const plain = svc.saveFeedback({ rating: 5, comment: 'ممتاز' });

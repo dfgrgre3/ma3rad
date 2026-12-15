@@ -26,7 +26,7 @@ const COUNT_STATUS_CLASS: Record<CountStatus, string> = {
 };
 const QUARANTINE_LABEL = { HELD: 'محجور', DISPOSAL_PENDING: 'التخلص قيد الاعتماد', RELEASED: 'مُفرج عنه', DISPOSED: 'تم التخلص' } as const;
 
-type Tab = 'expiry' | 'counts';
+type Tab = 'expiry' | 'counts' | 'dead';
 type LotFilter = 'attention' | 'expired' | 'near' | 'held' | 'all';
 
 export const RestaurantStockControlPage: React.FC = () => {
@@ -49,7 +49,9 @@ export const RestaurantStockControlPage: React.FC = () => {
   const [holding, setHolding] = useState<ExpiryLotRow | null>(null);
   const [releasing, setReleasing] = useState<ExpiryLotRow | null>(null);
   const [disposing, setDisposing] = useState<ExpiryLotRow | null>(null);
-  const [newCount, setNewCount] = useState<{ countType: CountType; warehouseId: string; notes: string; sampleSize: string; productIds: string[]; search: string } | null>(null);
+  const [newCount, setNewCount] = useState<{ countType: CountType; warehouseId: string; notes: string; sampleSize: string; productIds: string[]; search: string; isBlind: boolean; freezeMovements: boolean } | null>(null);
+  const [secondEntries, setSecondEntries] = useState<Record<string, string>>({});
+  const [deadStock, setDeadStock] = useState<Array<{ productId: string; productName: string; warehouseName: string | null; qty: number; unitCost: number; value: number; lastOutAt: string | null }>>([]);
   const [products, setProducts] = useState<Array<{ id: string; name: string; sku?: string | null }>>([]);
   const [active, setActive] = useState<StockCount | null>(null);
   const [entries, setEntries] = useState<Record<string, string>>({});
@@ -63,6 +65,7 @@ export const RestaurantStockControlPage: React.FC = () => {
       setCounts(service.getCounts());
       setWarehouses(inventory.getAllWarehouses());
       setProducts(new ProductService().getProductOptions());
+      try { setDeadStock(service.getDeadStockReport(30)); } catch { setDeadStock([]); }
     } catch (e: any) { toast.error('تعذر تحميل البيانات', e?.message); }
     finally { setLoading(false); }
   };
@@ -80,6 +83,7 @@ export const RestaurantStockControlPage: React.FC = () => {
       const full = service.getCount(c.id);
       setActive(full);
       setEntries(Object.fromEntries((full.lines ?? []).map((l) => [l.id, l.countedQty == null ? '' : String(l.countedQty)])));
+      setSecondEntries(Object.fromEntries((full.lines ?? []).map((l) => [l.id, l.secondCountedQty == null ? '' : String(l.secondCountedQty)])));
     } catch (e: any) { toast.error(e?.message); }
   };
 
@@ -90,6 +94,8 @@ export const RestaurantStockControlPage: React.FC = () => {
       await service.saveCountLines(active.id, (active.lines ?? []).map((l) => ({
         lineId: l.id, countedQty: entries[l.id] === '' || entries[l.id] == null ? null : Number(entries[l.id]),
       })));
+      const sec = (active.lines ?? []).filter((l) => secondEntries[l.id] !== '' && secondEntries[l.id] != null && (l.needsSecondCount || (!active.isBlind && entries[l.id] !== '' && Math.abs(Number(entries[l.id]) - l.bookQty) > 0.0001)));
+      if (sec.length) await service.saveSecondCount(active.id, sec.map((l) => ({ lineId: l.id, secondCountedQty: Number(secondEntries[l.id]) })));
       if (submit) await service.submitCount(active.id);
       toast.success(submit ? 'تم الحفظ والإرسال للاعتماد' : 'تم حفظ الكميات');
       const refreshed = service.getCount(active.id);
@@ -169,7 +175,7 @@ export const RestaurantStockControlPage: React.FC = () => {
         actions={(
           <div className="flex flex-wrap gap-2">
             {canManage && tab === 'counts' && (
-              <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setNewCount({ countType: 'PARTIAL', warehouseId: warehouses[0]?.id ?? '', notes: '', sampleSize: '10', productIds: [], search: '' })}>جرد جديد</Button>
+              <Button variant="primary" leadingIcon={<Plus size={16} />} onClick={() => setNewCount({ countType: 'PARTIAL', warehouseId: warehouses[0]?.id ?? '', notes: '', sampleSize: '10', productIds: [], search: '', isBlind: false, freezeMovements: false })}>جرد جديد</Button>
             )}
           </div>
         )} />
@@ -177,6 +183,7 @@ export const RestaurantStockControlPage: React.FC = () => {
       <div className="flex gap-2">
         <Button variant={tab === 'expiry' ? 'primary' : 'secondary'} leadingIcon={<CalendarClock size={14} />} onClick={() => setTab('expiry')}>الصلاحية وFEFO</Button>
         <Button variant={tab === 'counts' ? 'primary' : 'secondary'} leadingIcon={<ClipboardList size={14} />} onClick={() => setTab('counts')}>عمليات الجرد</Button>
+        <Button variant={tab === 'dead' ? 'primary' : 'secondary'} leadingIcon={<AlertTriangle size={14} />} onClick={() => setTab('dead')}>المخزون الراكد (30 يومًا)</Button>
       </div>
 
       {loading ? <LoadingState /> : tab === 'expiry' ? (
@@ -197,12 +204,28 @@ export const RestaurantStockControlPage: React.FC = () => {
               <label className="flex items-center gap-1">تنبيه قبل
                 <input type="number" min={1} max={90} className="w-16 rounded-lg border px-2 py-1" value={alertDays}
                   onChange={(e) => setAlertDays(Math.max(1, Number(e.target.value) || 7))} /> يوم</label>
-              <span className="text-muted">FEFO: الأقدم صلاحية يُصرف أولًا — الحجر يمنع صرف التشغيلة، والتخلص يمر بالهالك المعتمد فقط.</span>
+              <span className="text-muted">FEFO: الأقدم صلاحية يُصرف أولًا — الحجر يمنع صرف التشغيلة، والتخلص يمر بالهالك المعتمد فقط. المنتهية تُمنع من البيع.</span>
+              {canManage && <Button size="sm" variant="secondary" onClick={() => run(async () => { const n = await service.sweepExpiredLots(); toast.success(`تم حجر ${n} تشغيلة منتهية تلقائيًا`); }, 'اكتمل الحجز التلقائي')}>حجر تلقائي للمنتهي</Button>}
             </div>
             <DataTable ariaLabel="تشغيلات الصلاحية" columns={lotColumns} rows={lots} rowKey={(l) => l.lotId}
               emptyTitle="لا توجد تشغيلات تحتاج إجراء" emptyDescription="سجّل تواريخ الصلاحية عند الاستلام لتفعيل التنبيهات" />
           </Card>
         </>
+      ) : tab === 'dead' ? (
+        <Card className="p-4">
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            <StatCard label="أصناف راكدة" value={String(deadStock.length)} tone={deadStock.length ? 'warning' : 'success'} />
+            <StatCard label="قيمة الراكد المجمدة" value={currency.format(deadStock.reduce((s, d) => s + d.value, 0))} tone="default" />
+          </div>
+          <DataTable ariaLabel="المخزون الراكد" rows={deadStock} rowKey={(d) => `${d.productId}|${d.warehouseName ?? ''}`}
+            columns={[
+              { key: 'p', header: 'الصنف', render: (d) => d.productName },
+              { key: 'w', header: 'المخزن', render: (d) => d.warehouseName ?? '—' },
+              { key: 'q', header: 'الكمية', render: (d) => d.qty },
+              { key: 'v', header: 'القيمة', render: (d) => currency.format(d.value) },
+              { key: 'l', header: 'آخر صرف', render: (d) => d.lastOutAt ?? 'أبدًا' },
+            ]} emptyTitle="لا مخزون راكد" emptyDescription="كل الأصناف ذات الرصيد صُرفت خلال 30 يومًا" />
+        </Card>
       ) : (
         <Card className="p-4">
           <DataTable ariaLabel="عمليات الجرد" columns={countColumns} rows={counts} rowKey={(c) => c.id}
@@ -223,6 +246,7 @@ export const RestaurantStockControlPage: React.FC = () => {
                     countType: newCount.countType, warehouseId: newCount.warehouseId, notes: newCount.notes,
                     sampleSize: Number(newCount.sampleSize) || 10,
                     productIds: newCount.countType === 'PARTIAL' ? newCount.productIds : undefined,
+                    isBlind: newCount.isBlind, freezeMovements: newCount.freezeMovements,
                   });
                   setNewCount(null); openCount(created);
                 }, 'تم فتح الجرد');
@@ -266,6 +290,10 @@ export const RestaurantStockControlPage: React.FC = () => {
                 <div className="text-xs text-muted">المحدد: {newCount.productIds.length}</div>
               </div>
             )}
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={newCount.isBlind} onChange={(e) => setNewCount({ ...newCount, isBlind: e.target.checked })} /> جرد أعمى (Blind Count) — إخفاء الكميات الدفترية</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={newCount.freezeMovements} onChange={(e) => setNewCount({ ...newCount, freezeMovements: e.target.checked })} /> تجميد الحركات المتعارضة خلال الجرد</label>
+            </div>
             <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={newCount.notes} onChange={(e) => setNewCount({ ...newCount, notes: e.target.value })} /></FormField>
           </div>
         )}
@@ -297,12 +325,15 @@ export const RestaurantStockControlPage: React.FC = () => {
               <span>المخزن: <b>{active.warehouseName}</b></span><span>التاريخ: <b>{active.date}</b></span>
               <span>أنشأه: <b>{active.createdByName ?? '—'}</b></span>{active.approvedByName && <span>اعتمده: <b>{active.approvedByName}</b></span>}
               <span>قيمة الفرق: <b className={active.differenceValue < 0 ? 'text-danger' : ''}>{currency.format(active.differenceValue)}</b></span>
+              {active.isBlind && <span className="rounded bg-warning-soft px-2 py-0.5 text-xs text-warning">جرد أعمى</span>}
+              {active.freezeMovements && <span className="rounded bg-warning-soft px-2 py-0.5 text-xs text-warning">حركات مجمّدة</span>}
             </div>
+            <p className="text-xs text-muted">نقص: {active.shortageQty} × ({currency.format(active.shortageValue)}) • زيادة: {active.overageQty} × ({currency.format(active.overageValue)}) • أصناف تحتاج عدًّا ثانيًا: {active.linesNeedingSecondCount}</p>
             {active.rejectionReason && <p className="rounded bg-danger-soft p-2 text-danger">سبب الرفض: {active.rejectionReason}</p>}
             <div className="max-h-[50vh] overflow-auto">
               <table className="w-full text-xs">
                 <thead><tr className="sticky top-0 bg-surface text-muted">
-                  <th className="p-1 text-start">الصنف</th><th className="p-1 text-start">الدفتري</th><th className="p-1 text-start">الفعلي</th>
+                  <th className="p-1 text-start">الصنف</th><th className="p-1 text-start">الدفتري</th><th className="p-1 text-start">العدّ الأول</th><th className="p-1 text-start">العدّ الثاني</th>
                   <th className="p-1 text-start">الفرق</th><th className="p-1 text-start">قيمة الفرق</th>
                 </tr></thead>
                 <tbody>
@@ -311,12 +342,15 @@ export const RestaurantStockControlPage: React.FC = () => {
                     const diff = raw === '' || raw == null ? null : Math.round((Number(raw) - l.bookQty) * 100) / 100;
                     return (
                       <tr key={l.id} className="border-t">
-                        <td className="p-1">{l.productName}</td><td className="p-1">{l.bookQty}</td>
+                        <td className="p-1">{l.productName}<div className="text-[10px] text-muted">{l.countedByName ? `عـ1: ${l.countedByName}` : ''}{l.secondCountedByName ? ` • عـ2: ${l.secondCountedByName}` : ''}</div></td><td className="p-1">{l.bookHidden ? '•••' : l.bookQty}</td>
                         <td className="p-1">{editable
                           ? <input type="number" min={0} step="0.001" className="w-24 rounded border px-1 py-0.5" value={raw ?? ''} onChange={(e) => setEntries({ ...entries, [l.id]: e.target.value })} />
                           : (l.countedQty ?? '—')}</td>
-                        <td className={`p-1 ${(diff ?? l.differenceQty) < 0 ? 'text-danger' : (diff ?? l.differenceQty) > 0 ? 'text-warning' : ''}`}>{diff ?? (l.countedQty == null ? '—' : l.differenceQty)}</td>
-                        <td className="p-1">{currency.format((diff ?? l.differenceQty) * l.unitCost)}</td>
+                        <td className="p-1">{editable && l.needsSecondCount
+                          ? <input type="number" min={0} step="0.001" className="w-24 rounded border px-1 py-0.5 border-warning" placeholder="إلزامي للفرق" value={secondEntries[l.id] ?? ''} onChange={(e) => setSecondEntries({ ...secondEntries, [l.id]: e.target.value })} />
+                          : (l.secondCountedQty ?? '—')}</td>
+                        <td className={`p-1 ${(diff ?? l.differenceQty) < 0 ? 'text-danger' : (diff ?? l.differenceQty) > 0 ? 'text-warning' : ''}`}>{l.bookHidden ? '•••' : (diff ?? (l.countedQty == null ? '—' : l.differenceQty))}</td>
+                        <td className="p-1">{l.bookHidden ? '•••' : currency.format((diff ?? l.differenceQty) * l.unitCost)}</td>
                       </tr>
                     );
                   })}

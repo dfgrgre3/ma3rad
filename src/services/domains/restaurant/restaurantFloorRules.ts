@@ -66,6 +66,10 @@ export interface TableRule {
   /** Service window (HH:mm) in which the table accepts reservations. */
   serviceFrom?: string;
   serviceTo?: string;
+  /** Max seated minutes before the table is flagged over its service target (overrides the floor global target). */
+  maxStayMinutes?: number;
+  /** Max cleaning minutes before a cleaning table is flagged breaching its SLA. */
+  cleaningSlaMinutes?: number;
 }
 
 export type TableRulesDoc = Record<string, TableRule>;
@@ -86,6 +90,8 @@ export function saveTableRule(tableId: string, rule: TableRule): Promise<unknown
   if (rule.mergeable === false) clean.mergeable = false;
   if (rule.eventsOnly) clean.eventsOnly = true;
   if (rule.serviceFrom && rule.serviceTo) { clean.serviceFrom = rule.serviceFrom; clean.serviceTo = rule.serviceTo; }
+  if (rule.maxStayMinutes && rule.maxStayMinutes > 0) clean.maxStayMinutes = Math.round(rule.maxStayMinutes);
+  if (rule.cleaningSlaMinutes && rule.cleaningSlaMinutes > 0) clean.cleaningSlaMinutes = Math.round(rule.cleaningSlaMinutes);
   if (Object.keys(clean).length) all[tableId] = clean; else delete all[tableId];
   return restaurantSettingsRouted.saveJsonDoc(FLOOR_DOC_KEYS.tableRules, all, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.settings);
 }
@@ -157,6 +163,11 @@ export interface ReservationMeta {
   confirmationSentAt?: string;
   reminderSentAt?: string;
   cancelReason?: string;
+  childrenCount?: number;
+  /** Booking channel: in-restaurant, phone, website or app. */
+  sourceChannel?: 'WALKIN' | 'PHONE' | 'WEBSITE' | 'APP';
+  /** Linked CRM/loyalty customer id (matched by phone when available). */
+  customerId?: string | null;
 }
 
 export type ReservationMetaDoc = Record<string, ReservationMeta>;

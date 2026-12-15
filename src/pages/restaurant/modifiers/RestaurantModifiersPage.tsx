@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Pencil, Trash2, Layers, ToggleLeft, ToggleRight, Link2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, Layers, ToggleLeft, ToggleRight, Link2, FlaskConical } from 'lucide-react';
+import { blockedReason, ruleViolations } from '../../../services/domains/restaurant/modifierRules';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -17,10 +18,11 @@ import { createRoutedRestaurantMenuService } from '../../../services/domains/res
 
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
-interface GroupForm { id?: string; name: string; isRequired: boolean; selection: 'SINGLE' | 'MULTI'; minSelect: number; maxSelect: number; freeSelectCount: number; sortOrder: number }
-interface ModForm { id?: string; name: string; price: number; sortOrder: number }
-const emptyGroup: GroupForm = { name: '', isRequired: false, selection: 'SINGLE', minSelect: 0, maxSelect: 1, freeSelectCount: 0, sortOrder: 0 };
-const emptyMod: ModForm = { name: '', price: 0, sortOrder: 0 };
+interface GroupForm { id?: string; name: string; isRequired: boolean; selection: 'SINGLE' | 'MULTI'; minSelect: number; maxSelect: number; freeSelectCount: number; sortOrder: number; serviceModes: string[] }
+interface ModForm { id?: string; name: string; price: number; sortOrder: number; maxQuantity: number | ''; childGroupId: string }
+const emptyGroup: GroupForm = { name: '', isRequired: false, selection: 'SINGLE', minSelect: 0, maxSelect: 1, freeSelectCount: 0, sortOrder: 0, serviceModes: [] };
+const emptyMod: ModForm = { name: '', price: 0, sortOrder: 0, maxQuantity: '', childGroupId: '' };
+const GROUP_MODE_OPTIONS: Array<[string, string]> = [['DINE_IN', 'صالة'], ['TAKEAWAY', 'سفري'], ['DELIVERY', 'توصيل'], ['COUNTER', 'كاونتر'], ['QR', 'QR']];
 
 export const RestaurantModifiersPage: React.FC = () => {
   const toast = useToast();
@@ -36,6 +38,10 @@ export const RestaurantModifiersPage: React.FC = () => {
   const [menuItems, setMenuItems] = useState<RestaurantMenuItem[]>([]);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkIds, setLinkIds] = useState<string[]>([]);
+  const [testSelected, setTestSelected] = useState<string[]>([]);
+  const [testSize, setTestSize] = useState('');
+
+  useEffect(() => { setTestSelected([]); setTestSize(''); }, [selectedId]);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -76,6 +82,7 @@ export const RestaurantModifiersPage: React.FC = () => {
         // single choice = exactly one selectable option; multiple = caller-defined max (0 = unlimited)
         maxSelect: selection === 'SINGLE' ? 1 : rest.maxSelect === 1 ? 0 : rest.maxSelect,
         freeSelectCount: selection === 'SINGLE' ? Math.min(rest.freeSelectCount, 1) : rest.freeSelectCount,
+        serviceModes: rest.serviceModes?.length ? (rest.serviceModes as never[]) : null,
       });
       toast.success('تم حفظ المجموعة');
       setGroupForm(null); load();
@@ -87,7 +94,11 @@ export const RestaurantModifiersPage: React.FC = () => {
     if (!modForm || !selectedId) return;
     setBusy(true);
     try {
-      await service.saveModifier({ ...modForm, groupId: selectedId });
+      await service.saveModifier({
+        ...modForm, groupId: selectedId,
+        maxQuantity: modForm.maxQuantity === '' ? null : Number(modForm.maxQuantity),
+        childGroupId: modForm.childGroupId || null,
+      });
       toast.success('تم حفظ الإضافة');
       setModForm(null); load();
     } catch (e: any) { toast.error('تعذر الحفظ', e?.message); }
@@ -142,7 +153,7 @@ export const RestaurantModifiersPage: React.FC = () => {
                   </div>
                   <div className="flex gap-1">
                     <Button size="sm" variant="ghost" iconOnly title="تعديل المجموعة" leadingIcon={<Pencil size={14} />}
-                      onClick={() => setGroupForm({ id: selected.id, name: selected.name, isRequired: selected.isRequired, selection: selected.maxSelect === 1 ? 'SINGLE' : 'MULTI', minSelect: selected.minSelect, maxSelect: selected.maxSelect, freeSelectCount: selected.freeSelectCount, sortOrder: selected.sortOrder })} />
+                      onClick={() => setGroupForm({ id: selected.id, name: selected.name, isRequired: selected.isRequired, selection: selected.maxSelect === 1 ? 'SINGLE' : 'MULTI', minSelect: selected.minSelect, maxSelect: selected.maxSelect, freeSelectCount: selected.freeSelectCount, sortOrder: selected.sortOrder, serviceModes: selected.serviceModes ?? [] })} />
                     <Button size="sm" variant="ghost" iconOnly title="حذف المجموعة" leadingIcon={<Trash2 size={14} className="text-danger" />}
                       onClick={() => setPendingConfirm({ title: 'حذف مجموعة', message: `حذف المجموعة «${selected.name}» وكل إضافاتها؟`, run: async () => { try { await service.deleteModifierGroup(selected.id); setSelectedId(''); load(); } catch (e: any) { toast.error(e?.message); } } })} />
                     <Button size="sm" variant="secondary" leadingIcon={<Link2 size={14} />} onClick={() => { setLinkIds(linkedItems.map((m) => m.id)); setLinkOpen(true); }}>ربط بمنتجات</Button>
@@ -164,7 +175,7 @@ export const RestaurantModifiersPage: React.FC = () => {
                   <tbody>
                     {selected.modifiers.map((m) => (
                       <tr key={m.id} className="border-b last:border-0">
-                        <td className="py-2 font-medium">{m.name}</td>
+                        <td className="py-2 font-medium">{m.name}{m.maxQuantity != null && <span className="ms-1 rounded bg-surface-muted px-1 text-[10px]">×{m.maxQuantity} كحد أقصى</span>}{m.childGroupId && <span className="ms-1 rounded bg-accent-soft px-1 text-[10px] text-accent-text">مجموعة فرعية</span>}</td>
                         <td className="py-2">{m.priceMinor > 0 ? `+${currency.format(m.priceMinor / 100)}` : 'مجاني'}</td>
                         <td className="py-2">
                           <button onClick={async () => { try { await service.saveModifier({ id: m.id, groupId: selected.id, name: m.name, price: m.priceMinor / 100, sortOrder: m.sortOrder, isActive: !m.isActive }); load(); } catch (e: any) { toast.error(e?.message); } }}>
@@ -174,7 +185,7 @@ export const RestaurantModifiersPage: React.FC = () => {
                         <td className="py-2">
                           <div className="flex gap-1 justify-end">
                             <Button size="sm" variant="ghost" iconOnly leadingIcon={<Pencil size={13} />}
-                              onClick={() => setModForm({ id: m.id, name: m.name, price: m.priceMinor / 100, sortOrder: m.sortOrder })} />
+                              onClick={() => setModForm({ id: m.id, name: m.name, price: m.priceMinor / 100, sortOrder: m.sortOrder, maxQuantity: m.maxQuantity ?? '', childGroupId: m.childGroupId ?? '' })} />
                             <Button size="sm" variant="ghost" iconOnly leadingIcon={<Trash2 size={13} className="text-danger" />}
                               onClick={() => setPendingConfirm({ title: 'حذف إضافة', message: `حذف الإضافة «${m.name}»؟`, run: async () => { try { await service.deleteModifier(m.id); load(); } catch (e: any) { toast.error(e?.message); } } })} />
                           </div>
@@ -184,6 +195,71 @@ export const RestaurantModifiersPage: React.FC = () => {
                     {selected.modifiers.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-[var(--cerami-muted)]">لا توجد إضافات في هذه المجموعة</td></tr>}
                   </tbody>
                 </table>
+
+                {/* Combination tester: same rule engine as POS/server, before relying on it live. */}
+                <div className="mt-4 rounded-xl border border-dashed p-3">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <span className="flex items-center gap-1 text-sm font-bold"><FlaskConical size={15} /> مختبر التركيبات</span>
+                    <select className="rounded-lg border px-2 py-1 text-xs" value={testSize} onChange={(e) => setTestSize(e.target.value)} aria-label="حجم الصنف للاختبار">
+                      <option value="">بدون حجم</option>
+                      {(linkedItems[0]?.sizes ?? []).map((z) => <option key={z.id} value={z.name}>{z.name}</option>)}
+                    </select>
+                    <span className="text-[11px] text-muted">نفس محرك القواعد في POS والخادم — جرّب قبل اعتماد المجموعة.</span>
+                  </div>
+                  {(() => {
+                    const byId = new Map(selected.modifiers.map((m) => [m.id, m]));
+                    const picked = testSelected.map((id) => byId.get(id)).filter((m): m is NonNullable<typeof m> => !!m);
+                    const violations = ruleViolations(picked.map((m) => ({ name: m.name, rules: m.rules })), testSize || null);
+                    const minSelect = selected.isRequired ? Math.max(1, selected.minSelect) : selected.minSelect;
+                    const countMsg = testSelected.length < minSelect
+                      ? `يلزم اختيار ${minSelect} على الأقل (المختار ${testSelected.length})`
+                      : selected.maxSelect > 0 && testSelected.length > selected.maxSelect
+                        ? `تجاوز الحد الأقصى ${selected.maxSelect}`
+                        : null;
+                    let taken = 0;
+                    const totalMinor = testSelected.reduce((sum, id) => {
+                      const m = byId.get(id);
+                      if (!m) return sum;
+                      const free = taken < (selected.freeSelectCount ?? 0);
+                      taken += 1;
+                      return sum + (free ? 0 : m.priceMinor);
+                    }, 0);
+                    return (
+                      <>
+                        <div className="flex flex-wrap gap-1.5">
+                          {selected.modifiers.filter((m) => m.isActive).map((m) => {
+                            const count = testSelected.filter((id) => id === m.id).length;
+                            const blocked = blockedReason({ name: m.name, rules: m.rules }, picked, testSize || null);
+                            return (
+                              <button
+                                key={m.id} type="button"
+                                aria-pressed={count > 0} title={blocked ?? undefined}
+                                onClick={() => {
+                                  if (count > 0 && !(m.maxQuantity && m.maxQuantity > 1)) { setTestSelected(testSelected.filter((id) => id !== m.id)); return; }
+                                  if (blocked) { toast.warning(`«${m.name}» غير متاح`, blocked); return; }
+                                  if (m.maxQuantity && count >= m.maxQuantity) { toast.warning('وصلت للحد الأقصى', `«${m.name}» بحد أقصى ${m.maxQuantity} مرة.`); return; }
+                                  setTestSelected([...testSelected, m.id]);
+                                }}
+                                className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${blocked ? 'cursor-not-allowed border-line bg-surface-sunken text-muted opacity-60' : count > 0 ? 'border-primary bg-primary text-white' : 'border-line bg-surface hover:border-primary'}`}
+                              >
+                                {m.name}{m.priceMinor > 0 ? ` (+${currency.format(m.priceMinor / 100)})` : ' (مجاني)'}{count > 1 ? ` ×${count}` : ''}
+                                {blocked && <span className="block text-[9px] font-normal">{blocked}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                          <span>المختار: <b>{testSelected.length}</b>{selected.maxSelect > 0 ? ` / ${selected.maxSelect}` : ''}</span>
+                          <span>سعر الإضافات: <b>{currency.format(totalMinor / 100)}</b>{selected.freeSelectCount > 0 ? ` (أول ${selected.freeSelectCount} مجانًا)` : ''}</span>
+                          {countMsg && <span className="font-bold text-warning">{countMsg}</span>}
+                          {violations.map((v) => <span key={v} className="font-bold text-danger">{v}</span>)}
+                          {!countMsg && violations.length === 0 && testSelected.length > 0 && <span className="font-bold text-success">تركيبة صالحة ✓</span>}
+                          <Button size="sm" variant="ghost" onClick={() => setTestSelected([])}>مسح الاختيار</Button>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
               </>
             )}
           </Card>
@@ -208,6 +284,17 @@ export const RestaurantModifiersPage: React.FC = () => {
             </div>
             <FormField label="عدد الاختيارات المجانية" hint="أول N اختيارات في المجموعة بدون سعر، وما بعدها يُحاسب بسعر الإضافة.">
               <input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={groupForm.freeSelectCount} onChange={(e) => setGroupForm({ ...groupForm, freeSelectCount: Math.max(0, Number(e.target.value)) })} />
+            </FormField>
+            <FormField label="قنوات الخدمة (فارغ = كل القنوات)">
+              <div className="flex flex-wrap gap-2 text-sm">
+                {GROUP_MODE_OPTIONS.map(([mode, label]) => (
+                  <label key={mode} className="flex items-center gap-1">
+                    <input type="checkbox" checked={groupForm.serviceModes.includes(mode)}
+                      onChange={(e) => setGroupForm({ ...groupForm, serviceModes: e.target.checked ? [...groupForm.serviceModes, mode] : groupForm.serviceModes.filter((x) => x !== mode) })} />
+                    {label}
+                  </label>
+                ))}
+              </div>
             </FormField>
           </div>
         )}
@@ -235,6 +322,13 @@ export const RestaurantModifiersPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-3">
               <FormField label="السعر الإضافي"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={modForm.price} onChange={(e) => setModForm({ ...modForm, price: Number(e.target.value) })} /></FormField>
               <FormField label="الترتيب"><input type="number" className="w-full rounded-lg border px-2 py-1.5" value={modForm.sortOrder} onChange={(e) => setModForm({ ...modForm, sortOrder: Number(e.target.value) })} /></FormField>
+              <FormField label="أقصى مرات الاختيار (فارغ = بلا حد)"><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={modForm.maxQuantity} onChange={(e) => setModForm({ ...modForm, maxQuantity: e.target.value === '' ? '' : Number(e.target.value) })} /></FormField>
+              <FormField label="مجموعة فرعية مرتبطة">
+                <select className="w-full rounded-lg border bg-surface px-2 py-1.5" value={modForm.childGroupId} onChange={(e) => setModForm({ ...modForm, childGroupId: e.target.value })}>
+                  <option value="">بدون مجموعة فرعية</option>
+                  {groups.filter((g) => g.id !== selectedId).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </select>
+              </FormField>
             </div>
           </div>
         )}

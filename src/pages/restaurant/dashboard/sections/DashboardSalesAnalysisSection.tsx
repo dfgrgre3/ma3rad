@@ -12,7 +12,7 @@ interface Props {
 }
 
 export const DashboardSalesAnalysisSection: React.FC<Props> = ({ ctx }) => {
-  const { canExport, chartType, compare, dailyChart, handleExport, hourChart, navigate, overview, periodStats, pieData, previousDaily, rangeLabel, reports, setChartType, setCompare } = ctx;
+  const { branchId, canExport, chartType, compare, dailyChart, handleExport, hourChart, navigate, overview, periodStats, pieData, previousDaily, rangeLabel, reports, setChartType, setCompare, switchBranch } = ctx;
   return (
     <>{overview ? (
       <div className="space-y-4">
@@ -46,15 +46,15 @@ export const DashboardSalesAnalysisSection: React.FC<Props> = ({ ctx }) => {
           </div>
           <ItemGate id="sales.summary"><div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
             {([
-              ['إجمالي المبيعات', fmt(overview.grossSales), ''],
-              ['إجمالي الخصومات', periodStats ? fmt(periodStats.discountsTotal) : '—', ''],
-              ['إجمالي المرتجعات', fmt(overview.returnedAmount), overview.returnedAmount > 0 ? 'text-warning' : ''],
-              ['صافي المبيعات', fmt(overview.netSales), 'text-success'],
-            ] as const).map(([label, value, tone]) => (
-              <div key={label} className="rounded-xl border p-2.5">
+              ['إجمالي المبيعات', fmt(overview.grossSales), '', '/restaurant/reports'],
+              ['إجمالي الخصومات', periodStats ? fmt(periodStats.discountsTotal) : '—', '', '/restaurant/profit-leaks'],
+              ['إجمالي المرتجعات', fmt(overview.returnedAmount), overview.returnedAmount > 0 ? 'text-warning' : '', '/restaurant/reports'],
+              ['صافي المبيعات', fmt(overview.netSales), 'text-success', '/restaurant/reports'],
+            ] as const).map(([label, value, tone, path]) => (
+              <button key={label} type="button" onClick={() => navigate(path)} className="rounded-xl border p-2.5 text-right transition hover:border-[var(--win-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--win-accent)]">
                 <div className="text-[10px] font-semibold text-muted">{label}</div>
                 <div className={`text-base font-extrabold ${tone}`}>{value}</div>
-              </div>
+              </button>
             ))}
           </div></ItemGate>
           {dailyChart.length === 0 ? (
@@ -110,6 +110,19 @@ export const DashboardSalesAnalysisSection: React.FC<Props> = ({ ctx }) => {
                       <Bar isAnimationActive={false} dataKey="total" fill="var(--win-accent)" radius={[2, 2, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
+                </div>
+              )}
+              {overview.byBranch.length > 1 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-muted">الانتقال إلى فرع:</span>
+                  {overview.byBranch.map((b) => (
+                    <button
+                      key={b.branchId} type="button" disabled={b.branchId === branchId} onClick={() => switchBranch(b.branchId)}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${b.branchId === branchId ? 'bg-[var(--win-accent)] text-white' : 'border hover:border-[var(--win-accent)]'}`}
+                    >
+                      {b.branchName} ({fmt(b.total)})
+                    </button>
+                  ))}
                 </div>
               )}
             </Card></ItemGate>

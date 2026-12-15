@@ -17,7 +17,8 @@ import type { PaymentType } from '../../../types';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
 import { SERVICE_MODE_LABELS, READY_STATUS_LABELS, tracksReadiness } from '../../../services/domains/restaurant/restaurantConstants';
-import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantServiceMode } from '../../../services/domains/restaurant/types';
+import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderFinancials, RestaurantServiceMode, RestaurantStuckOrder } from '../../../services/domains/restaurant/types';
+import { RestaurantDeliveryService } from '../../../services/domains/restaurant/RestaurantDeliveryService';
 import { PromptModal } from '../shared/PromptModal';
 import { OrderTimeline } from './OrderTimeline';
 import { RestaurantExportBar } from '../shared/RestaurantExportBar';
@@ -65,6 +66,8 @@ const TABS = [
   { key: 'OPEN', label: 'المفتوحة' },
   { key: 'BILLED', label: 'المفوترة' },
   { key: 'CANCELLED', label: 'الملغاة' },
+  { key: 'STUCK', label: 'العالقة' },
+  { key: 'REFUNDED', label: 'المستردة' },
 ] as const;
 type TabKey = typeof TABS[number]['key'];
 
@@ -110,6 +113,11 @@ export const RestaurantOrdersPage: React.FC = () => {
   const [minTotal, setMinTotal] = useState('');
   const [maxTotal, setMaxTotal] = useState('');
   const [allOrders, setAllOrders] = useState<RestaurantOrder[]>([]);
+  const [channelFilter, setChannelFilter] = useState('');
+  const [stuckRows, setStuckRows] = useState<RestaurantStuckOrder[]>([]);
+  const [returnedMap, setReturnedMap] = useState<Record<string, number>>({});
+  const [financials, setFinancials] = useState<RestaurantOrderFinancials | null>(null);
+  const [onlinePending, setOnlinePending] = useState(0);
 
   const load = (silent?: unknown) => {
     if (silent !== true) setLoading(true);
@@ -119,16 +127,22 @@ export const RestaurantOrdersPage: React.FC = () => {
         ? { status: 'ALL' as const, dateFrom: today, dateTo: today, search: search || undefined }
         : tab === 'CANCELLED'
           ? { status: 'CANCELLED' as const, search: search || undefined }
-          : { status: ['OPEN', 'NEW', 'PREPARING', 'READY', 'SERVED'].includes(tab) ? 'OPEN' as const : 'ALL' as const, search: search || undefined };
+          : { status: ['OPEN', 'NEW', 'PREPARING', 'READY', 'SERVED', 'STUCK'].includes(tab) ? 'OPEN' as const : 'ALL' as const, search: search || undefined };
       if (modeFilter) (filters as any).serviceMode = modeFilter;
+      if (channelFilter) (filters as any).channel = channelFilter;
       if (dateFrom) (filters as any).dateFrom = dateFrom;
       if (dateTo) (filters as any).dateTo = dateTo;
       const list = service.getOrders(filters);
       setAllOrders(list);
       const kitchenTab = ['NEW', 'PREPARING', 'READY', 'SERVED'].includes(tab);
+      try { setStuckRows(service.getStuckOrders(30)); } catch { setStuckRows([]); }
+      let returned: Record<string, number> = {};
+      try { returned = service.getReturnedAmountsByOrder(); setReturnedMap(returned); } catch { setReturnedMap({}); }
+      try { setOnlinePending(new RestaurantDeliveryService().getOnlineOrders('NEW').length); } catch { setOnlinePending(0); }
       setOrders(list.filter((o) =>
         (!kitchenTab || kitchenStage(o) === tab)
         && (tab !== 'BILLED' || o.status === 'BILLED')
+        && (tab !== 'REFUNDED' || (o.status === 'BILLED' && (returned[o.id] ?? 0) > 0))
         &&
         (!waiterFilter || (o.waiterName ?? '').includes(waiterFilter))
         && (!payFilter || (payFilter === 'PAID' ? o.status === 'BILLED' : o.status === 'OPEN'))
@@ -146,7 +160,13 @@ export const RestaurantOrdersPage: React.FC = () => {
     }
   };
 
-  useEffect(() => { load(); }, [tab, search, modeFilter, dateFrom, dateTo, waiterFilter, payFilter, minTotal, maxTotal]);
+  useEffect(() => { load(); }, [tab, search, modeFilter, channelFilter, dateFrom, dateTo, waiterFilter, payFilter, minTotal, maxTotal]);
+
+  useEffect(() => {
+    if (!selected) { setFinancials(null); return; }
+    try { setFinancials(service.getOrderFinancials(selected.id)); } catch { setFinancials(null); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id]);
 
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
 
@@ -178,7 +198,21 @@ export const RestaurantOrdersPage: React.FC = () => {
     { key: 'waiter', header: 'الموظف', render: (o) => o.waiterName ?? '—' },
     { key: 'items', header: 'الأصناف', render: (o) => o.items.filter((i) => i.kitchenStatus !== 'VOID').length },
     { key: 'total', header: 'الإجمالي', render: (o) => currency.format(o.total) },
-    { key: 'status', header: 'الحالة', render: (o) => <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_COLOR[o.status]}`}>{STATUS_LABEL[o.status]}</span> },
+    { key: 'status', header: 'الحالة', render: (o) => {
+      const returned = returnedMap[o.id] ?? 0;
+      const isStuck = stuckRows.some((s) => s.orderId === o.id);
+      return (
+        <span className="flex flex-wrap gap-1">
+          <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_COLOR[o.status]}`}>{STATUS_LABEL[o.status]}</span>
+          {isStuck && <span className="rounded-full bg-danger-soft px-2 py-0.5 text-xs font-bold text-danger">عالق</span>}
+          {o.status === 'BILLED' && returned > 0 && (
+            <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">
+              {returned >= o.total && o.total > 0 ? 'مسترد كلياً' : `مسترد جزئياً (${currency.format(returned)})`}
+            </span>
+          )}
+        </span>
+      );
+    } },
     { key: 'time', header: 'الوقت', render: (o) => dateFmt.format(new Date(o.createdAt)) },
     {
       key: 'actions', header: '', render: (o) => (
@@ -314,6 +348,21 @@ export const RestaurantOrdersPage: React.FC = () => {
         ))}
       </div>
 
+      {(stuckRows.length > 0 || onlinePending > 0) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-xs font-bold text-warning">
+          {stuckRows.length > 0 && tab !== 'STUCK' && (
+            <button type="button" className="underline" onClick={() => setTab('STUCK')}>
+              طلبات عالقة تجاوزت زمن الخدمة: {stuckRows.length} (الأقدم: {stuckRows[0].orderNumber} منذ {stuckRows[0].ageMin} د — {stuckRows[0].reason})
+            </button>
+          )}
+          {onlinePending > 0 && (
+            <button type="button" className="underline" onClick={() => navigate('/restaurant/online-orders')}>
+              طلبات أونلاين بانتظار القبول: {onlinePending}
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <input type="date" className="rounded-lg border px-2 py-1.5" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} aria-label="من تاريخ" />
         <input type="date" className="rounded-lg border px-2 py-1.5" value={dateTo} onChange={(e) => setDateTo(e.target.value)} aria-label="إلى تاريخ" />
@@ -332,16 +381,43 @@ export const RestaurantOrdersPage: React.FC = () => {
             {t.label}
           </button>
         ))}
-        <input className="ms-auto rounded-lg border px-3 py-1.5 text-sm" placeholder="بحث برقم الطلب أو العميل…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="ms-auto rounded-lg border px-3 py-1.5 text-sm" placeholder="بحث برقم الطلب أو العميل أو الهاتف أو الطاولة أو مرجع المنصة…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select className="rounded-lg border px-2 py-1.5 text-sm" value={channelFilter} onChange={(e) => setChannelFilter(e.target.value)} aria-label="قناة الطلب">
+          <option value="">كل القنوات</option>
+          <option value="POS">كاشير POS</option>
+          <option value="QR">طلب ذاتي QR / منصات</option>
+        </select>
         <select className="rounded-lg border px-2 py-1.5 text-sm" value={modeFilter} onChange={(e) => setModeFilter(e.target.value)}>
           <option value="">كل الأنماط</option>
-          <option value="DINE_IN">صالة</option><option value="TAKEAWAY">سفري</option>
-          <option value="DELIVERY">توصيل</option><option value="COUNTER">كاونتر</option>
+          {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </div>
 
       <Card className="p-4">
-        {loading ? <LoadingState /> : (
+        {loading ? <LoadingState /> : tab === 'STUCK' ? (
+          <div className="space-y-3">
+            <p className="text-xs text-[var(--cerami-muted)]">
+              طلبات مفتوحة لم تتقدم مرحلتها الحالية منذ أكثر من 30 دقيقة. السبب المستنتج ومصدره يظهران لكل طلب، وسبب التأخير المسجل من الموظفين (إن وُجد) بجانبه.
+            </p>
+            <DataTable<RestaurantStuckOrder>
+              ariaLabel="الطلبات العالقة"
+              columns={[
+                { key: 'num', header: 'رقم الطلب', render: (s) => <span className="font-mono font-semibold">{s.orderNumber}</span> },
+                { key: 'customer', header: 'العميل / الطاولة', render: (s) => <>{s.customerName}{s.tableNumber != null ? <span className="text-[var(--cerami-muted)]"> — ط{s.tableNumber}</span> : ''}</> },
+                { key: 'stage', header: 'المرحلة الحالية', render: (s) => <span className={`rounded-full px-2 py-0.5 text-xs ${KITCHEN_COLOR[s.stage]}`}>{KITCHEN_LABEL[s.stage]}</span> },
+                { key: 'age', header: 'منذ', render: (s) => <span className="font-bold text-danger">{s.ageMin} د</span> },
+                { key: 'reason', header: 'سبب التوقف ومصدره', render: (s) => <>{s.reason} <span className="text-[var(--cerami-muted)]">({s.source})</span>{s.delayReason ? <span className="block text-warning">سبب مسجل: {s.delayReason}</span> : <span className="block text-[var(--cerami-muted)]">لا سبب تأخير مسجل</span>}</> },
+                { key: 'waiter', header: 'النادل', render: (s) => s.waiterName ?? '—' },
+                { key: 'total', header: 'الإجمالي', render: (s) => currency.format(s.total) },
+                { key: 'actions', header: '', render: (s) => <Button size="sm" variant="ghost" iconOnly leadingIcon={<Eye size={14} />} onClick={() => setSelected(service.getOrder(s.orderId))} /> },
+              ]}
+              rows={stuckRows}
+              rowKey={(s) => s.orderId}
+              emptyTitle="لا طلبات عالقة"
+              emptyDescription="كل الطلبات المفتوحة تتقدم ضمن زمن الخدمة."
+            />
+          </div>
+        ) : (
           <DataTable ariaLabel="طلبات المطعم" columns={columns} rows={orders}
             rowKey={(o) => o.id} onRowClick={(o) => setSelected(service.getOrder(o.id))}
             emptyTitle="لا توجد طلبات" emptyDescription="جرّب تغيير التبويب أو الفلاتر" />
@@ -479,6 +555,7 @@ export const RestaurantOrdersPage: React.FC = () => {
                   <th className="py-2 text-start font-medium">ملاحظة</th>
                   <th className="py-2 text-start font-medium">الكمية</th>
                   <th className="py-2 text-start font-medium">السعر</th>
+                  <th className="py-2 text-start font-medium">المحطة / المقعد</th>
                   <th className="py-2 text-start font-medium">حالة المطبخ</th>
                   <th className="py-2 text-start font-medium"></th>
                 </tr>
@@ -491,6 +568,7 @@ export const RestaurantOrdersPage: React.FC = () => {
                     <td className="py-2 text-xs">{i.notes ?? '—'}</td>
                     <td className="py-2">{i.quantity}</td>
                     <td className="py-2">{currency.format(i.lineTotal)}</td>
+                    <td className="py-2 text-xs text-[var(--cerami-muted)]">{i.stationName ?? '—'}{i.seatNo != null ? ` · مقعد ${i.seatNo}` : ''}</td>
                     <td className="py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${KITCHEN_COLOR[i.kitchenStatus]}`}>{KITCHEN_LABEL[i.kitchenStatus]}</span></td>
                     <td className="py-2">
                       {selected.status === 'OPEN' && i.kitchenStatus !== 'VOID' && i.kitchenStatus !== 'SERVED' && (
@@ -501,6 +579,52 @@ export const RestaurantOrdersPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
+
+            {financials && (
+              <div className="space-y-2 rounded-xl border border-line p-3 text-xs">
+                <div className="font-black text-sm">الربط المالي والمخزون والموافقات</div>
+                {financials.invoices.length === 0 ? (
+                  <div className="text-[var(--cerami-muted)]">لا فواتير مرتبطة بعد — التحصيل ينشئ الفاتورة والقيود وخصم مكونات الوصفات.</div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      {financials.invoices.map((inv) => (
+                        <span key={inv.id} className="rounded-full bg-surface-muted px-2 py-0.5 font-bold">
+                          فاتورة {inv.invoiceNumber}: {currency.format(inv.total)} — مدفوع {currency.format(inv.paid)}
+                          {inv.remaining > 0 ? ` — متبقي ${currency.format(inv.remaining)}` : ''}
+                          {inv.returned > 0 ? ` — مسترد ${currency.format(inv.returned)}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                    {financials.payments.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {financials.payments.map((p, idx) => (
+                          <span key={idx} className="rounded-full border px-2 py-0.5">
+                            {p.method} {currency.format(p.amount)}{p.reference ? ` · مرجع ${p.reference}` : ' · بلا مرجع'}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="text-[var(--cerami-muted)]">
+                      خصومات الوصفات: {financials.consumptions.length === 0 ? 'لا شيء (بلا وصفات مخصومة)' : financials.consumptions.map((c) => `${c.status} ×${c.count}`).join('، ')}
+                      {financials.consumptions.filter((c) => c.status === 'FAILED').map((c) => c.error ? ` — خطأ: ${c.error}` : '').join('')}
+                    </div>
+                  </>
+                )}
+                {financials.approvals.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="font-bold">سجل الموافقات:</div>
+                    {financials.approvals.map((a) => (
+                      <div key={a.id} className="flex flex-wrap gap-x-2">
+                        <span className="font-bold">{a.title}</span>
+                        <span className={`rounded-full px-1.5 py-0.5 font-bold ${a.status === 'APPROVED' ? 'bg-success-soft text-success' : a.status === 'PENDING' ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger'}`}>{a.status}</span>
+                        <span className="text-[var(--cerami-muted)]">طلبها {a.requesterName ?? '—'}{a.decidedByName ? ` · اعتمدها ${a.decidedByName}` : ''} — {dateFmt.format(new Date(a.createdAt))}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <OrderTimeline
               createdAt={selected.createdAt}

@@ -10,6 +10,7 @@ import { NotificationService } from '../notifications/NotificationService';
 import { resolveActorApprovalChain } from './departmentApprovalChain';
 import { ApprovalChainService } from './ApprovalChainService';
 import { resolveApprovalRequestScope } from './requestScope';
+import { writeAuditLog } from '../security/auditWriter';
 
 export interface OperationApprovalEvaluation {
   policy: ApprovalPolicy;
@@ -143,11 +144,11 @@ export class OperationApprovalGate {
       input.requestedValue ?? null, input.currentValue ?? null,
       input.priority || 'NORMAL', actor.id, expiresAt,
     ]);
-    db.run(`
-      INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-      VALUES (?, ?, ?, 'إنشاء طلب اعتماد عملية', 'APPROVALS', ?, ?)
-    `, [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id,
-      JSON.stringify({ requestNumber, operationCode: input.operationCode, status: 'PENDING' })]);
+    writeAuditLog({
+      userId: actor.id, userName: actor.fullName, action: 'إنشاء طلب اعتماد عملية',
+      module: 'APPROVALS', recordId: id,
+      newValues: JSON.stringify({ requestNumber, operationCode: input.operationCode, status: 'PENDING' }),
+    });
     try {
       new NotificationService().createNotification(
         'SYSTEM',

@@ -312,9 +312,9 @@ async function handleApi(req, res, urlPath, ip) {
 /** Public online ordering (pickup / delivery) — no table token involved. */
 async function handleOnlineApi(req, res, urlPath, ip) {
   const match = /^\/api\/o\/(menu|orders)(?:\/(WEB-[A-Z0-9]{8}))?$/.exec(urlPath);
-  if (!match) return sendJson(res, 404, { error: 'not-found' });
-  const action = match[1];
-  const ref = match[2];
+  if (!match && urlPath !== '/api/o/addresses') return sendJson(res, 404, { error: 'not-found' });
+  const action = match?.[1];
+  const ref = match?.[2];
 
   if (action === 'menu' && req.method === 'GET' && !ref) {
     try {
@@ -344,6 +344,9 @@ async function handleOnlineApi(req, res, urlPath, ip) {
         address: body.address,
         zone: body.zone,
         notes: body.notes,
+        couponCode: body.couponCode,
+        scheduledFor: body.scheduledFor,
+        clientRequestId: body.clientRequestId,
       });
       return sendJson(res, 200, data);
     } catch (error) {
@@ -356,6 +359,23 @@ async function handleOnlineApi(req, res, urlPath, ip) {
       return sendJson(res, 200, await callRenderer('onlineOrderStatus', { ref }));
     } catch (error) {
       return sendJson(res, 404, { error: error.message || 'الطلب غير موجود.' });
+    }
+  }
+
+  if (urlPath === '/api/o/addresses') {
+    try {
+      if (req.method === 'POST') {
+        if (rateLimited(`${ip}:addresses`, ONLINE_ORDER_RATE_LIMIT_PER_MINUTE)) return sendJson(res, 429, { error: 'محاولات كثيرة.' });
+        const body = await readBody(req).catch(() => null);
+        if (!body) return sendJson(res, 400, { error: 'طلب غير صالح.' });
+        return sendJson(res, 200, await callRenderer('saveAddress', { phone: body.phone, label: body.label, address: body.address, zone: body.zone }));
+      }
+      if (req.method === 'GET') {
+        const phone = new URLSearchParams(String(req.url || '').split('?')[1] || '').get('phone') || '';
+        return sendJson(res, 200, await callRenderer('listAddresses', { phone }));
+      }
+    } catch (error) {
+      return sendJson(res, 400, { error: (error && error.message) || 'تعذر حفظ العنوان.' });
     }
   }
 

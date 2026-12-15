@@ -13,7 +13,8 @@ import { RestaurantOperatingModelService } from '../../../services/domains/resta
 import { RestaurantInsightsService, type RestaurantInsight } from '../../../services/domains/restaurant/RestaurantInsightsService';
 import { RestaurantModelKpiService, type RestaurantModelKpi } from '../../../services/domains/restaurant/RestaurantModelKpiService';
 import { MenuEngineeringService, type MenuEngineeringReport } from '../../../services/domains/restaurant/MenuEngineeringService';
-import { RestaurantDashboardLiveService, type RestaurantLiveOps, type RestaurantPeriodStats, type RestaurantCashVariance, type RestaurantCountVariance, type RestaurantFeedbackSummary, type RestaurantStagnantItem, type RestaurantStaffSales } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
+import { RestaurantDashboardLiveService, type RestaurantLiveOps, type RestaurantPeriodStats, type RestaurantCashVariance, type RestaurantCountVariance, type RestaurantFeedbackSummary, type RestaurantStagnantItem, type RestaurantStaffSales, type RestaurantExecutiveExtras } from '../../../services/domains/restaurant/RestaurantDashboardLiveService';
+import { RestaurantIntelligenceService, type DemandForecast, type StockForecastRow } from '../../../services/domains/restaurant/RestaurantIntelligenceService';
 import { ExpiryService, type ExpiryLot } from '../../../services/domains/inventory/ExpiryService';
 import { PurchaseRequestService } from '../../../services/domains/purchases/PurchaseRequestService';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
@@ -36,6 +37,7 @@ export function useRestaurantDashboardBase() {
   const modelKpiService = useMemo(() => new RestaurantModelKpiService(), []);
   const operatingModelService = useMemo(() => new RestaurantOperatingModelService(), []);
   const liveService = useMemo(() => new RestaurantDashboardLiveService(), []);
+  const intelligenceService = useMemo(() => new RestaurantIntelligenceService(), []);
   const menuService = useMemo(() => new MenuEngineeringService(), []);
   const staffService = useMemo(() => new RestaurantStaffService(), []);
   const purchaseRequestService = useMemo(() => new PurchaseRequestService(), []);
@@ -80,6 +82,9 @@ export function useRestaurantDashboardBase() {
   const [countVariances, setCountVariances] = useState<RestaurantCountVariance[] | null>(null);
   const [feedback, setFeedback] = useState<RestaurantFeedbackSummary | null>(null);
   const [cashVariances, setCashVariances] = useState<RestaurantCashVariance[] | null>(null);
+  const [executive, setExecutive] = useState<RestaurantExecutiveExtras | null>(null);
+  const [stockForecast, setStockForecast] = useState<StockForecastRow[] | null>(null);
+  const [demandForecast, setDemandForecast] = useState<DemandForecast | null>(null);
   const [extrasLoading, setExtrasLoading] = useState(false);
   const loadRun = useRef(0);
   const [alerts, setAlerts] = useState<DashboardAlert[]>([]);
@@ -168,6 +173,7 @@ export function useRestaurantDashboardBase() {
     const stage = (fn: () => void, delay: number) => window.setTimeout(() => { if (runId === loadRun.current) fn(); }, delay);
     setExtrasLoading(true);
     stage(() => {
+      setExecutive(safe(() => liveService.getExecutiveExtras(range.from, range.to, filters)).value);
       setPeriodStats(safe(() => liveService.getPeriodStats(range.from, range.to, filters)).value);
       const menu = safe(() => menuService.analyze(range.from, range.to, filters));
       setMenuReport(menu.value);
@@ -180,6 +186,8 @@ export function useRestaurantDashboardBase() {
       setStaffSales(ss.value ?? []);
       setStaffSalesError(ss.error ? 'مبيعات الموظفين تتطلب صلاحية تقارير المطعم.' : null);
       setFeedback(safe(() => liveService.getFeedbackSummary(range.from, range.to)).value);
+      setStockForecast(safe(() => intelligenceService.stockForecast(14)).value);
+      setDemandForecast(safe(() => intelligenceService.demandForecast((new Date().getDay() + 1) % 7, 8, 6)).value);
       const prev = previousRange(range.from, range.to);
       setPreviousDaily(prev ? (safe(() => reports.getDashboard(prev.from, prev.to, filters)).value?.daily ?? []) : []);
     }, 20);
@@ -198,7 +206,7 @@ export function useRestaurantDashboardBase() {
         setAlerts(safe(() => alertsService.scan({ dateFrom: range.from, dateTo: range.to, filters, canPurchase, lanDevices: devices })).value?.alerts ?? []);
       });
     }, 60);
-  }, [menuCatalog, purchaseRequestService, expiryService, service, reports, insightsService, modelKpiService, operatingModelService, liveService, menuService, staffService, alertsService, canPurchase, range, filters]);
+  }, [menuCatalog, purchaseRequestService, expiryService, service, reports, insightsService, modelKpiService, operatingModelService, liveService, intelligenceService, menuService, staffService, alertsService, canPurchase, range, filters]);
 
   return {
     activeLayout,
@@ -223,7 +231,9 @@ export function useRestaurantDashboardBase() {
     customTo,
     customizing,
     deleteLayout,
+    demandForecast,
     error,
+    executive,
     expiryLots,
     expiryService,
     extrasLoading,
@@ -308,6 +318,8 @@ export function useRestaurantDashboardBase() {
     staffSales,
     staffSalesError,
     staffService,
+    intelligenceService,
+    stockForecast,
     stagnant,
     tables,
     toast,

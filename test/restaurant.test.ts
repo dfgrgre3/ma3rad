@@ -427,7 +427,7 @@ test('restaurant sales reports use posted invoices for modifiers and split bills
   });
   assert.equal(firstInvoice.discountAmount, 10);
   assert.equal(firstInvoice.subtotal, 110);
-  assert.equal(firstInvoice.items[0].unitPrice, 110);
+  assert.equal(firstInvoice.items?.[0]?.unitPrice, 110);
   assert.equal(firstInvoice.taxAmount, 5);
   assert.equal(firstInvoice.totalAmount, 105);
   assert.equal(firstInvoice.paidAmount, 105);
@@ -568,6 +568,23 @@ test('qr menu: token, public menu, and self-order channel', async () => {
     q<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_feedback WHERE order_id = ?`, [order.id])[0].n,
     1
   );
+
+  const payment = qr.requestTablePayment(token, placed.orderNumber, 'CARD');
+  assert.equal(payment.status, 'PENDING');
+  assert.ok(payment.transactionId);
+  assert.equal(qr.requestTablePayment(token, placed.orderNumber, 'CARD').transactionId, payment.transactionId);
+  DatabaseManager.getInstance().run(
+    `UPDATE restaurant_order_items SET kitchen_status = 'SERVED' WHERE order_id = ?`,
+    [order.id]
+  );
+
+  const confirmed = await qr.confirmTablePayment(
+    placed.orderNumber,
+    payment.transactionId,
+    `gateway-confirm-${payment.transactionId}`
+  );
+  assert.equal(confirmed.status, 'PAID');
+  assert.equal(qr.getPaymentStatus(token, placed.orderNumber).status, 'PAID');
 
   assert.throws(() => qr.createQrOrder(token, { items: [{ menuItemId: 'nope', quantity: 1 }] }));
 });

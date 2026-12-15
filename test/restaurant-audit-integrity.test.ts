@@ -165,3 +165,83 @@ test('audit_logs rejects direct updates and deletes', async () => {
   assert.throws(() => db.run(`UPDATE audit_logs SET action = 'tampered' WHERE id = ?`, [row.id]));
   assert.throws(() => db.run(`DELETE FROM audit_logs WHERE id = ?`, [row.id]));
 });
+
+test('restaurant menu and recipe edits write chained audit rows (no missing hashes)', async () => {
+  const { manager } = await boot();
+  const { RestaurantMenuService } = await import('../src/services/domains/restaurant/RestaurantMenuService.ts');
+  const { RestaurantRecipeService } = await import('../src/services/domains/restaurant/RestaurantRecipeService.ts');
+  const suffix = Date.now();
+  const ingId = `ing_aud_${suffix}`;
+  const mainId = `prod_aud_${suffix}`;
+  manager.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'GENERAL', ?, ?, 'مكون التدقيق', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'KG', 'KG', 1, 1, 500, 0, 1)`,
+    [ingId, `ING-AUD-${suffix}`, `B-ING-AUD-${suffix}`],
+  );
+  manager.run(
+    `INSERT INTO products (id, product_type, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, is_active)
+     VALUES (?, 'SERVICE', ?, ?, 'صنف التدقيق', 'cat_floor', 'br_cleo', 'GRADE_1', '', 'SERVICE', 'SERVICE', 1, 1, 0, 10000, 1)`,
+    [mainId, `MAIN-AUD-${suffix}`, `B-MAIN-AUD-${suffix}`],
+  );
+  const menu = new RestaurantMenuService();
+  const item = menu.saveMenuItem({ productId: mainId, unitPrice: 100 });
+  new RestaurantRecipeService().saveRecipe({
+    menuItemId: item.id, yieldQuantity: 1, yieldUnit: 'PIECE', items: [{ productId: ingId, quantity: 1 }],
+  });
+  const svc = new RestaurantAuditIntegrityService();
+  const recipeRows = q<{ recordHash: string | null }>(
+    `SELECT record_hash AS recordHash FROM audit_logs WHERE module = 'RESTAURANT' AND action LIKE '%وصفة%'`,
+  );
+  assert.ok(recipeRows.length >= 1, 'recipe edits are audited');
+  assert.ok(recipeRows.every((r) => r.recordHash), 'recipe audit rows carry chain hashes');
+  const report = svc.verifyChain();
+  assert.equal(report.healthy, true, `chain stays healthy after menu/recipe edits: ${JSON.stringify(report.issues.slice(0, 3))}`);
+});
+
+test('periodic verification is recorded, evidence/IP/reason surface, and retention info is exposed', async () => {
+  await boot();
+  const svc = new RestaurantAuditIntegrityService();
+  const report = svc.verifyAndRecord();
+  assert.equal(report.healthy, true);
+  const last = svc.getLastVerification();
+  assert.ok(last && last.healthy && last.checked >= 1, 'recorded verification is readable');
+  const [entry] = svc.getEntries({ recordId: 'audit-chain' });
+  assert.equal(entry.action, 'التحقق من سلسلة التدقيق');
+  assert.equal(entry.page, '/restaurant/audit');
+
+  writeAuditLog({
+    userId: 'u_evidence', userName: 'مختبر الأدلة', action: 'تسجيل هالك موثق', module: 'RESTAURANT',
+    recordId: 'ev-1', newValues: JSON.stringify({ attachmentName: 'damage.jpg', total: 5 }),
+    ipAddress: '192.168.1.9', reason: 'تلف موثق بالصور',
+  });
+  const [ev] = svc.getEntries({ recordId: 'ev-1' });
+  assert.equal(ev.evidenceName, 'damage.jpg', 'evidence attachment name surfaced from the snapshot');
+  assert.equal(ev.ipAddress, '192.168.1.9');
+  assert.equal(ev.reason, 'تلف موثق بالصور');
+  assert.equal(svc.verifyChain().healthy, true, 'evidence-bearing rows stay chained');
+
+  const retention = svc.getRetentionInfo();
+  assert.equal(retention.retentionDays, 365, 'default retention policy is 365 days');
+  assert.ok(retention.totalEntries >= 1);
+  assert.ok(Array.isArray(retention.archives));
+  const stats = svc.getTrailStats();
+  assert.ok(stats.total >= 1 && stats.byStatus.length >= 1);
+  assert.equal(typeof stats.approvals, 'number');
+});
+
+test('a broken chain raises a critical alerts-center alert', async () => {
+  const { manager } = await boot();
+  manager.run(`INSERT INTO audit_logs
+       (id, user_id, user_name, action, module, record_id, old_values, new_values, source, status, prev_hash, record_hash, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ['aud_forged_alert', 'u_test', 'مختبر', 'عملية مزوّرة للتنبيه', 'RESTAURANT', 'rec_forged_alert', null, '{}', 'RESTAURANT', 'SUCCESS', 'bad-prev', 'bad-hash', new Date().toISOString()]);
+  const svc = new RestaurantAuditIntegrityService();
+  const report = svc.verifyAndRecord();
+  assert.equal(report.healthy, false, 'tampered chain is detected');
+  const { RestaurantAlertsService } = await import('../src/services/domains/restaurant/RestaurantAlertsService.ts');
+  const scan = new RestaurantAlertsService().scan({});
+  assert.ok(
+    scan.alerts.some((a: any) => a.id === 'audit-chain-integrity' && a.severity === 'CRITICAL' && a.actionPath === '/restaurant/audit'),
+    'broken chain raises a critical alert linked to the audit page',
+  );
+});

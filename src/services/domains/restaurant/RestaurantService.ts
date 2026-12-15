@@ -27,6 +27,7 @@ import { paymentAccountCode, postLedgerEntry } from '../../../database/repositor
 import { writeAuditLog } from '../security/auditWriter';
 import { isServiceProduct } from '../../../utils/products/productUnits';
 import { stockPolicyService } from './StockPolicyService';
+import { NotificationService } from '../notifications/NotificationService';
 import type { PaymentType, SalesInvoice } from '../../../types';
 import type {
   CreateRestaurantOrderInput,
@@ -38,7 +39,11 @@ import type {
   RestaurantCourse,
   RestaurantExclusion,
   RestaurantOrderTypeDetails,
+  RestaurantOrderFinancials,
   RestaurantReservation,
+  RestaurantStuckOrder,
+  RestaurantTableHistory,
+  RestaurantTableHistoryEntry,
   RestaurantSection,
   RestaurantServiceMode,
   RestaurantTable,
@@ -168,6 +173,8 @@ export class RestaurantService {
               t.capacity, t.shape, t.pos_x AS posX, t.pos_y AS posY,
               t.waiter_name AS waiterName,
               t.needs_cleaning AS needsCleaningFlag, t.is_active AS isActiveFlag,
+              t.cleaning_started_at AS cleaningStartedAt, t.cleaning_assignee AS cleaningAssignee,
+              t.cleaning_finished_at AS cleaningFinishedAt, t.assistance_requested_at AS assistanceRequestedAt,
               CASE WHEN EXISTS (
                 SELECT 1 FROM restaurant_orders o
                 WHERE o.table_id = t.id AND o.status = 'OPEN'
@@ -191,6 +198,10 @@ export class RestaurantService {
       occupied: row.occupiedFlag === 1,
       billRequested: row.billRequestedFlag === 1,
       qrToken: row.qrToken ?? null,
+      cleaningStartedAt: row.cleaningStartedAt ?? null,
+      cleaningAssignee: row.cleaningAssignee ?? null,
+      cleaningFinishedAt: row.cleaningFinishedAt ?? null,
+      assistanceRequestedAt: row.assistanceRequestedAt ?? null,
       tableState: row.tableState === 'CLOSED' || row.tableState === 'MANAGER' ? row.tableState : 'NORMAL',
       stateReason: row.stateReason ?? null,
       parentTableId: row.parentTableId ?? null,
@@ -274,7 +285,7 @@ export class RestaurantService {
       throw new Error('رقم الطاولة يجب أن يكون رقماً موجباً.');
     }
     const capacity = input.capacity ?? 2;
-    if (!Number.isInteger(capacity) || capacity < 1) throw new Error('سعة الطاولة غير صالحة.');
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100) throw new Error('سعة الطاولة غير صالحة.');
     const shape = input.shape ?? 'SQUARE';
     const branchId = input.id
       ? this.db.query<{ branchId: string }>(
@@ -286,6 +297,18 @@ export class RestaurantService {
     const now = new Date().toISOString();
     let resultId = input.id;
     if (input.id) {
+      // Identity guard: table numbers stay unique per branch also after edits.
+      const clash = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_tables WHERE branch_id = ? AND table_number = ? AND id != ?`,
+        [branchId, input.tableNumber, input.id],
+      )[0];
+      if (clash) throw new Error('رقم الطاولة مستخدم بالفعل في هذا الفرع.');
+      if (input.isActive === false) {
+        const open = this.db.query<{ id: string }>(
+          `SELECT id FROM restaurant_orders WHERE table_id = ? AND status = 'OPEN' LIMIT 1`, [input.id],
+        )[0];
+        if (open) throw new Error('لا يمكن إيقاف طاولة عليها طلب مفتوح.');
+      }
       this.db.run(
         `UPDATE restaurant_tables SET table_number = ?, label = ?, capacity = ?, section_id = ?,
            shape = ?, pos_x = ?, pos_y = ?, is_active = ?, updated_at = ? WHERE id = ?`,
@@ -363,24 +386,85 @@ export class RestaurantService {
     )[0];
     if (!table) throw new Error('الطاولة غير موجودة.');
     this.branchAccess.requireBranchAccess(table.branchId, actor);
-    this.db.run(
-      `UPDATE restaurant_tables SET needs_cleaning = ?, cleaning_started_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [needsCleaning ? 1 : 0, tableId]
-    );
+    if (needsCleaning) {
+      // A new cleaning cycle: waiting state, no assignee/start/finish yet.
+      this.db.run(
+        `UPDATE restaurant_tables SET needs_cleaning = 1, cleaning_started_at = NULL, cleaning_assignee = NULL,
+           cleaning_finished_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [tableId]
+      );
+    } else {
+      // Finished: stamp the finish time and clear the in-progress start (the
+      // board derives WAITING_CLEANING vs CLEANING from cleaning_started_at).
+      this.db.run(
+        `UPDATE restaurant_tables SET needs_cleaning = 0, cleaning_started_at = NULL, cleaning_finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [tableId]
+      );
+    }
   }
 
-  /** Cleaner started working on the table: «بانتظار التنظيف» → «جارٍ التنظيف». */
-  public startTableCleaning(tableId: string): void {
+  /** Cleaner started working on the table: «بانتظار التنظيف» → «جارٍ التنظيف», with the responsible person. */
+  public startTableCleaning(tableId: string, assigneeName?: string): void {
     const actor = this.requirePermission('restaurant.orders.update');
-    const table = this.db.query<{ id: string; branchId: string }>(
-      `SELECT id, branch_id AS branchId FROM restaurant_tables WHERE id = ?`, [tableId]
+    const table = this.db.query<{ id: string; branchId: string; tableNumber: number }>(
+      `SELECT id, branch_id AS branchId, table_number AS tableNumber FROM restaurant_tables WHERE id = ?`, [tableId]
+    )[0];
+    if (!table) throw new Error('الطاولة غير موجودة.');
+    this.branchAccess.requireBranchAccess(table.branchId, actor);
+    const assignee = assigneeName?.trim() || actor.fullName;
+    this.db.run(
+      `UPDATE restaurant_tables SET needs_cleaning = 1, cleaning_started_at = CURRENT_TIMESTAMP, cleaning_assignee = ?,
+         cleaning_finished_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [assignee, tableId]
+    );
+    this.audit(actor.id, actor.fullName, 'بدء تنظيف طاولة مطعم', tableId, { tableNumber: table.tableNumber, assignee });
+  }
+
+  /** Cleaning finished: table becomes available and the finish time/duration are recorded. */
+  public finishTableCleaning(tableId: string): void {
+    const actor = this.requirePermission('restaurant.orders.update');
+    const table = this.db.query<{ id: string; branchId: string; tableNumber: number; assignee: string | null; startedAt: string | null }>(
+      `SELECT id, branch_id AS branchId, table_number AS tableNumber, cleaning_assignee AS assignee, cleaning_started_at AS startedAt FROM restaurant_tables WHERE id = ?`, [tableId]
     )[0];
     if (!table) throw new Error('الطاولة غير موجودة.');
     this.branchAccess.requireBranchAccess(table.branchId, actor);
     this.db.run(
-      `UPDATE restaurant_tables SET needs_cleaning = 1, cleaning_started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      `UPDATE restaurant_tables SET needs_cleaning = 0, cleaning_started_at = NULL, cleaning_finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [tableId]
     );
+    this.audit(actor.id, actor.fullName, 'إنهاء تنظيف طاولة مطعم', tableId, {
+      tableNumber: table.tableNumber, assignee: table.assignee, startedAt: table.startedAt,
+    });
+  }
+
+  /** Waiter raised a help call from this table (shown on the floor until cleared). */
+  public requestTableAssistance(tableId: string): void {
+    const actor = this.requirePermission('restaurant.orders.update');
+    const table = this.db.query<{ id: string; branchId: string; tableNumber: number }>(
+      `SELECT id, branch_id AS branchId, table_number AS tableNumber FROM restaurant_tables WHERE id = ?`, [tableId]
+    )[0];
+    if (!table) throw new Error('الطاولة غير موجودة.');
+    this.branchAccess.requireBranchAccess(table.branchId, actor);
+    this.db.run(
+      `UPDATE restaurant_tables SET assistance_requested_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [tableId]
+    );
+    this.audit(actor.id, actor.fullName, 'طلب مساعدة من طاولة مطعم', tableId, { tableNumber: table.tableNumber });
+  }
+
+  /** Help call acknowledged/cleared. */
+  public clearTableAssistance(tableId: string): void {
+    const actor = this.requirePermission('restaurant.orders.update');
+    const table = this.db.query<{ id: string; branchId: string; tableNumber: number }>(
+      `SELECT id, branch_id AS branchId, table_number AS tableNumber FROM restaurant_tables WHERE id = ?`, [tableId]
+    )[0];
+    if (!table) throw new Error('الطاولة غير موجودة.');
+    this.branchAccess.requireBranchAccess(table.branchId, actor);
+    this.db.run(
+      `UPDATE restaurant_tables SET assistance_requested_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [tableId]
+    );
+    this.audit(actor.id, actor.fullName, 'تأكيد طلب مساعدة طاولة مطعم', tableId, { tableNumber: table.tableNumber });
   }
 
   /** Live floor board for the POS: derived status, seated order and next reservation per table (inactive tables included). */
@@ -428,6 +512,49 @@ export class RestaurantService {
     });
   }
 
+  /**
+   * Today's floor timing for the floor map header: how long billed tables
+   * stayed occupied (creation → billing, the table-turnaround time) and how
+   * long guests waited for their first ready item (creation → first READY).
+   */
+  public getFloorTodayStats(date?: string): {
+    completedToday: number;
+    avgDwellMinutes: number | null;
+    avgFirstReadyMinutes: number | null;
+    ordersWithTiming: number;
+  } {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+    const dayClause = day ? 'date(o.created_at) = date(?)' : "date(o.created_at) = date('now')";
+    const dayParams = day ? [day] : [];
+    const round1 = (v: number) => Math.round(v * 10) / 10;
+    const dwell = this.db.query<any>(
+      `SELECT COUNT(*) AS n, AVG((julianday(o.updated_at) - julianday(o.created_at)) * 1440) AS avgMin
+       FROM restaurant_orders o
+       WHERE o.status = 'BILLED' AND ${dayClause} AND ${scope.clause}
+         AND o.updated_at >= o.created_at`,
+      [...dayParams, ...scope.params],
+    )[0] ?? {};
+    const timing = this.db.query<any>(
+      `SELECT AVG((julianday(t.readyAt) - julianday(t.createdAt)) * 1440) AS avgMin, COUNT(*) AS n
+       FROM (
+         SELECT o.id, o.created_at AS createdAt, MIN(e.changed_at) AS readyAt
+         FROM restaurant_orders o
+         JOIN restaurant_kitchen_events e ON e.order_id = o.id AND e.to_status = 'READY'
+         WHERE o.status != 'CANCELLED' AND ${dayClause} AND ${scope.clause}
+         GROUP BY o.id
+       ) t WHERE t.readyAt >= t.createdAt`,
+      [...dayParams, ...scope.params],
+    )[0] ?? {};
+    return {
+      completedToday: dwell.n ?? 0,
+      avgDwellMinutes: dwell.avgMin == null || !Number.isFinite(Number(dwell.avgMin)) ? null : round1(Number(dwell.avgMin)),
+      avgFirstReadyMinutes: timing.avgMin == null || !Number.isFinite(Number(timing.avgMin)) ? null : round1(Number(timing.avgMin)),
+      ordersWithTiming: timing.n ?? 0,
+    };
+  }
+
   public setTableWaiter(tableId: string, waiterName: string | null): void {
     const actor = this.requirePermission('restaurant.orders.update');
     const table = this.db.query<{ id: string; branchId: string }>(
@@ -459,6 +586,82 @@ export class RestaurantService {
       [token, tableId]
     );
     return token;
+  }
+
+  /** Revokes the table's QR token (printed codes stop working until a manager re-issues one). */
+  public revokeTableQrToken(tableId: string): void {
+    const actor = this.requirePermission('restaurant.manage');
+    const table = this.db.query<{ id: string; branchId: string; tableNumber: number }>(
+      `SELECT id, branch_id AS branchId, table_number AS tableNumber FROM restaurant_tables WHERE id = ?`, [tableId]
+    )[0];
+    if (!table) throw new Error('الطاولة غير موجودة.');
+    this.branchAccess.requireBranchAccess(table.branchId, actor);
+    this.db.run(
+      `UPDATE restaurant_tables SET qr_token = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [tableId]
+    );
+    this.audit(actor.id, actor.fullName, 'إلغاء رمز QR للطاولة', tableId, { tableNumber: table.tableNumber });
+  }
+
+  /**
+   * Occupancy history of one table: every order seated there with its dwell
+   * time, plus summary counters (turnover, QR usage) used by the tables page.
+   */
+  public getTableHistory(tableId: string, limit = 50): RestaurantTableHistory {
+    const actor = this.requirePermission('restaurant.view');
+    const table = this.db.query<{ id: string; branchId: string }>(
+      `SELECT id, branch_id AS branchId FROM restaurant_tables WHERE id = ?`, [tableId]
+    )[0];
+    if (!table) throw new Error('الطاولة غير موجودة.');
+    this.branchAccess.requireBranchAccess(table.branchId, actor);
+    const take = Math.min(200, Math.max(1, Math.floor(limit) || 50));
+    const rows = this.db.query<any>(
+      `SELECT o.id, o.order_number AS orderNumber, o.channel, o.status,
+              o.created_at AS seatedAt, o.updated_at AS endedAt,
+              o.guest_count AS guestCount, o.discount_minor AS discountMinor,
+              u.full_name AS waiterName,
+              COALESCE((SELECT SUM(si.total_amount - COALESCE(si.returned_amount, 0)) FROM sales_invoices si
+                         WHERE si.restaurant_order_id = o.id AND si.invoice_status != 'VOID'), 0) AS billedMinor,
+              COALESCE(SUM(i.quantity * i.unit_price_minor - COALESCE(i.discount_minor, 0)), 0) AS itemsMinor
+       FROM restaurant_orders o
+       LEFT JOIN users u ON u.id = o.waiter_id
+       LEFT JOIN restaurant_order_items i ON i.order_id = o.id AND i.kitchen_status != 'VOID'
+       WHERE o.table_id = ?
+       GROUP BY o.id
+       ORDER BY o.created_at DESC LIMIT ?`,
+      [tableId, take],
+    );
+    const parseTs = (iso: string) => {
+      const ts = Date.parse(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`);
+      return Number.isFinite(ts) ? ts : NaN;
+    };
+    const now = Date.now();
+    const orders: RestaurantTableHistoryEntry[] = rows.map((r: any) => {
+      const seated = parseTs(r.seatedAt);
+      const ended = r.status === 'OPEN' ? now : parseTs(r.endedAt);
+      const totalMinor = Number(r.billedMinor) > 0 ? Number(r.billedMinor) : Number(r.itemsMinor) || 0;
+      return {
+        orderId: r.id, orderNumber: r.orderNumber, channel: r.channel ?? 'POS', status: r.status,
+        seatedAt: r.seatedAt, endedAt: r.status === 'OPEN' ? new Date(now).toISOString() : r.endedAt,
+        dwellMin: Number.isFinite(seated) && Number.isFinite(ended) ? Math.max(0, Math.round((ended - seated) / 60000)) : 0,
+        total: round2(major(totalMinor)), guestCount: Number(r.guestCount) || 0, waiterName: r.waiterName ?? null,
+      };
+    });
+    const billed = orders.filter((o) => o.status === 'BILLED');
+    const qrOrders = orders.filter((o) => o.channel === 'QR' || o.channel === 'EXTERNAL');
+    const todayStr = new Date().toISOString().slice(0, 10);
+    return {
+      summary: {
+        totalOrders: orders.length,
+        billedCount: billed.length,
+        cancelledCount: orders.filter((o) => o.status === 'CANCELLED').length,
+        qrOrders: qrOrders.length,
+        lastQrOrderAt: qrOrders[0]?.seatedAt ?? null,
+        avgDwellMin: billed.length ? Math.round((billed.reduce((s, o) => s + o.dwellMin, 0) / billed.length) * 10) / 10 : null,
+        todayOrders: orders.filter((o) => String(o.seatedAt).slice(0, 10) === todayStr).length,
+      },
+      orders,
+    };
   }
 
   /** Rotates the QR token — old printed codes stop working immediately. */
@@ -697,6 +900,8 @@ export class RestaurantService {
   public getOrders(filters: {
     status?: 'OPEN' | 'BILLED' | 'CANCELLED' | 'ALL';
     serviceMode?: RestaurantServiceMode;
+    /** POS = cashier orders; QR includes legacy EXTERNAL online orders. */
+    channel?: 'POS' | 'QR';
     tableId?: string;
     dateFrom?: string;
     dateTo?: string;
@@ -715,6 +920,11 @@ export class RestaurantService {
       clauses.push('o.service_mode = ?');
       params.push(filters.serviceMode);
     }
+    if (filters.channel === 'QR') {
+      clauses.push(`(o.channel = 'QR' OR o.channel = 'EXTERNAL')`);
+    } else if (filters.channel === 'POS') {
+      clauses.push(`(o.channel IS NULL OR o.channel NOT IN ('QR','EXTERNAL'))`);
+    }
     if (filters.tableId) {
       clauses.push('o.table_id = ?');
       params.push(filters.tableId);
@@ -728,9 +938,11 @@ export class RestaurantService {
       params.push(filters.dateTo);
     }
     if (filters.search) {
-      clauses.push('(o.order_number LIKE ? OR c.name LIKE ? OR c.phone LIKE ?)');
-      const like = `%${filters.search}%`;
-      params.push(like, like, like);
+      const term = filters.search.trim();
+      const like = `%${term}%`;
+      clauses.push(`(o.order_number LIKE ? OR c.name LIKE ? OR c.phone LIKE ? OR o.guest_phone LIKE ?
+        OR o.delivery_phone LIKE ? OR o.notes LIKE ? OR t.label LIKE ? OR CAST(t.table_number AS TEXT) = ?)`);
+      params.push(like, like, like, like, like, like, like, term);
     }
     const rows = this.db.query<OrderRow>(
       `${ORDER_SELECT} WHERE ${clauses.join(' AND ')}
@@ -738,6 +950,154 @@ export class RestaurantService {
       [...params, filters.limit ?? 300]
     );
     return rows.map((row) => this.hydrateOrder(row));
+  }
+
+  /**
+   * OPEN orders whose current kitchen stage has not advanced beyond the
+   * threshold (default 30 minutes at their stage), each with the derived
+   * reason it is stuck and any delay reason staff already recorded.
+   */
+  public getStuckOrders(stuckAfterMin = 30): RestaurantStuckOrder[] {
+    const actor = this.requirePermission('restaurant.view');
+    const threshold = Math.min(480, Math.max(5, Math.floor(stuckAfterMin) || 30));
+    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const orders = this.getOpenOrders();
+    const parseTs = (iso: string) => {
+      const ts = Date.parse(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`);
+      return Number.isFinite(ts) ? ts : NaN;
+    };
+    // Earliest entry time per order + kitchen target status, for stage ages.
+    const stageSince = new Map<string, Map<string, number>>();
+    for (const r of this.db.query<{ orderId: string; toStatus: string; sinceAt: string | null }>(
+      `SELECT e.order_id AS orderId, e.to_status AS toStatus, MIN(e.changed_at) AS sinceAt
+       FROM restaurant_kitchen_events e
+       JOIN restaurant_orders o ON o.id = e.order_id
+       WHERE ${scope.clause}
+       GROUP BY e.order_id, e.to_status`,
+      scope.params,
+    )) {
+      if (!r.sinceAt) continue;
+      const ts = parseTs(r.sinceAt);
+      if (!Number.isFinite(ts)) continue;
+      if (!stageSince.has(r.orderId)) stageSince.set(r.orderId, new Map());
+      stageSince.get(r.orderId)!.set(r.toStatus, ts);
+    }
+    // Latest recorded delay reason per order from the audit trail.
+    const delayByOrder = new Map<string, string>();
+    if (orders.length) {
+      for (const r of this.db.query<{ recordId: string; details: string | null }>(
+        `SELECT record_id AS recordId, new_values AS details FROM audit_logs
+         WHERE module = 'RESTAURANT' AND action = 'سبب تأخير' AND record_id IN (${orders.map(() => '?').join(',')})
+         ORDER BY created_at DESC`,
+        orders.map((o) => o.id),
+      )) {
+        if (delayByOrder.has(r.recordId)) continue;
+        try {
+          const parsed = r.details ? JSON.parse(r.details) as { reason?: unknown } : {};
+          if (typeof parsed.reason === 'string' && parsed.reason.trim()) delayByOrder.set(r.recordId, parsed.reason.trim());
+        } catch { /* malformed audit payload */ }
+      }
+    }
+
+    const now = Date.now();
+    const out: RestaurantStuckOrder[] = [];
+    for (const o of orders) {
+      const live = o.items.filter((i) => i.kitchenStatus !== 'VOID');
+      if (!live.length) continue;
+      let stage: RestaurantStuckOrder['stage'];
+      let reason: string;
+      let source: string;
+      if (live.every((i) => i.kitchenStatus === 'SERVED')) {
+        stage = 'SERVED'; reason = 'كل الأصناف مُقدَّمة والطلب لم يُحصَّل بعد'; source = 'الكاشير';
+      } else if (live.some((i) => i.kitchenStatus === 'PREPARING')) {
+        stage = 'PREPARING'; reason = 'التحضير لم يكتمل في المطبخ'; source = 'المطبخ';
+      } else if (live.some((i) => i.kitchenStatus === 'READY')) {
+        stage = 'READY'; reason = 'أصناف جاهزة بانتظار التقديم أو التسليم'; source = 'الصالة';
+      } else {
+        stage = 'NEW'; reason = 'لم تبدأ أي محطة تحضير الأصناف بعد'; source = 'المطبخ';
+      }
+      const createdTs = parseTs(o.createdAt);
+      let sinceTs = Number.isFinite(createdTs) ? createdTs : now;
+      if (stage !== 'NEW') {
+        const statusTs = stageSince.get(o.id)?.get(stage);
+        if (statusTs != null && statusTs >= sinceTs) sinceTs = statusTs;
+      }
+      const ageMin = Math.max(0, Math.floor((now - sinceTs) / 60000));
+      if (ageMin <= threshold) continue;
+      out.push({
+        orderId: o.id, orderNumber: o.orderNumber, stage, ageMin,
+        reason: stage === 'PREPARING' ? `${reason} منذ ${ageMin} دقيقة` : reason,
+        source, delayReason: delayByOrder.get(o.id) ?? null,
+        waiterName: o.waiterName ?? null, tableNumber: o.tableNumber ?? null,
+        customerName: o.customerName || o.guestName || '—', total: o.total, createdAt: o.createdAt,
+      });
+    }
+    return out.sort((a, b) => b.ageMin - a.ageMin).slice(0, 50);
+  }
+
+  /** Returned (refunded) major amount per restaurant order, for list badges. */
+  public getReturnedAmountsByOrder(): Record<string, number> {
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('si.branch_id', undefined, actor);
+    const rows = this.db.query<{ orderId: string; returnedMinor: number }>(
+      `SELECT si.restaurant_order_id AS orderId, COALESCE(SUM(si.returned_amount), 0) AS returnedMinor
+       FROM sales_invoices si
+       WHERE si.restaurant_order_id IS NOT NULL AND si.invoice_status != 'VOID' AND ${scope.clause}
+       GROUP BY si.restaurant_order_id HAVING returnedMinor > 0`,
+      scope.params,
+    );
+    return Object.fromEntries(rows.map((r) => [r.orderId, round2(major(r.returnedMinor))]));
+  }
+
+  /** Invoice, payment, recipe-consumption and approval linkage behind one order. */
+  public getOrderFinancials(orderId: string): RestaurantOrderFinancials {
+    const actor = this.requirePermission('restaurant.view');
+    const order = this.getOrder(orderId);
+    if (!order) throw new Error('طلب المطعم غير موجود.');
+    const scope = this.branchAccess.sqlScope('si.branch_id', undefined, actor);
+    const invoices = this.db.query<any>(
+      `SELECT si.id, si.invoice_number AS invoiceNumber, si.date,
+              si.total_amount AS totalMinor, si.paid_amount AS paidMinor,
+              si.remaining_amount AS remainingMinor, si.returned_amount AS returnedMinor,
+              si.payment_type AS paymentType, si.payment_status AS paymentStatus
+       FROM sales_invoices si
+       WHERE si.restaurant_order_id = ? AND si.invoice_status != 'VOID' AND ${scope.clause}
+       ORDER BY si.date, si.created_at`,
+      [orderId, ...scope.params],
+    ).map((r: any) => ({
+      id: r.id, invoiceNumber: r.invoiceNumber, date: r.date,
+      total: round2(major(r.totalMinor)), paid: round2(major(r.paidMinor)),
+      remaining: round2(major(r.remainingMinor)), returned: round2(major(r.returnedMinor)),
+      paymentType: r.paymentType ?? '', paymentStatus: r.paymentStatus ?? '',
+    }));
+    const payments = invoices.length ? this.db.query<any>(
+      `SELECT si.invoice_number AS invoiceNumber, p.method, p.amount, p.reference, p.created_at AS createdAt
+       FROM sales_invoice_payments p JOIN sales_invoices si ON si.id = p.invoice_id
+       WHERE si.restaurant_order_id = ? ORDER BY p.created_at`,
+      [orderId],
+    ).map((r: any) => ({
+      invoiceNumber: r.invoiceNumber, method: r.method, amount: round2(Number(r.amount) || 0),
+      reference: r.reference ?? null, createdAt: r.createdAt ?? null,
+    })) : [];
+    const consumptions = this.db.query<{ status: string; count: number; error: string | null }>(
+      `SELECT status, COUNT(*) AS count, MAX(error) AS error
+       FROM restaurant_recipe_consumptions WHERE order_id = ? GROUP BY status`,
+      [orderId],
+    ).map((r) => ({ status: r.status, count: r.count, error: r.error ?? null }));
+    const approvals = this.db.query<any>(
+      `SELECT a.id, a.title, a.status, a.created_at AS createdAt,
+              u1.full_name AS requesterName, u2.full_name AS decidedByName
+       FROM approval_requests a
+       LEFT JOIN users u1 ON u1.id = a.requested_by
+       LEFT JOIN users u2 ON u2.id = a.decided_by
+       WHERE a.payload LIKE ? OR a.reference_id = ?
+       ORDER BY a.created_at DESC LIMIT 20`,
+      [`%"orderId":"${orderId}"%`, orderId],
+    ).map((r: any) => ({
+      id: r.id, title: r.title, status: r.status,
+      requesterName: r.requesterName ?? null, decidedByName: r.decidedByName ?? null, createdAt: r.createdAt,
+    }));
+    return { invoices, payments, consumptions, approvals };
   }
 
   private resolveOrderBranch(input: CreateRestaurantOrderInput, actor: ReturnType<typeof AuthService.requireAuth>): string {
@@ -761,7 +1121,8 @@ export class RestaurantService {
     productName: string,
     menuItemId: string | null,
     branchId: string,
-    modifiers: Array<{ modifierId: string | null; name: string }>
+    modifiers: Array<{ modifierId: string | null; name: string }>,
+    serviceMode?: RestaurantServiceMode,
   ): void {
     const sizeName = modifiers.find((m) => m.name.startsWith(SIZE_PREFIX))?.name.slice(SIZE_PREFIX.length) ?? null;
     const temp = modifiers.find((m) => m.name.startsWith(TEMPERATURE_PREFIX));
@@ -774,6 +1135,74 @@ export class RestaurantService {
       }
     }
     const ids = modifiers.map((m) => m.modifierId).filter((id): id is string => !!id);
+    // Group selection limits (min/max/required, service modes, nested groups, per-option max quantity)
+    // are enforced for every group linked to the item — even with zero selections — so no
+    // channel (POS/QR/API) can bypass them. Runs before the empty-selection shortcut below.
+    if (menuItemId) {
+      const linked = this.db.query<any>(
+        `SELECT g.id, g.name, g.is_required AS isRequiredFlag, g.min_select AS minSelect,
+                g.max_select AS maxSelect, g.service_modes AS serviceModesJson
+         FROM restaurant_modifier_groups g
+         JOIN restaurant_item_modifier_map map ON map.group_id = g.id
+         WHERE map.menu_item_id = ? AND g.is_active = 1 AND g.branch_id = ?`,
+        [menuItemId, branchId],
+      );
+      if (linked.length) {
+        const groupOf = new Map<string, string>();
+        if (ids.length) {
+          for (const r of this.db.query<{ id: string; groupId: string; childGroupId: string | null; maxQuantity: number | null }>(
+            `SELECT id, group_id AS groupId, child_group_id AS childGroupId, max_quantity AS maxQuantity
+             FROM restaurant_modifiers WHERE id IN (${ids.map(() => '?').join(',')})`,
+            ids,
+          )) groupOf.set(r.id, r.groupId);
+        }
+        const parseModes = (raw: unknown): string[] => {
+          try { const p = raw ? JSON.parse(String(raw)) : null; return Array.isArray(p) ? p.map(String) : []; } catch { return []; }
+        };
+        // Child groups (combo-style nesting): a group is a child when any option references it.
+        const allChildGroupIds = new Set<string>(
+          this.db.query<{ childGroupId: string }>(
+            `SELECT DISTINCT child_group_id AS childGroupId FROM restaurant_modifiers WHERE child_group_id IS NOT NULL`,
+          ).map((r) => r.childGroupId),
+        );
+        const selectedParentChildIds = new Set<string>();
+        if (ids.length) {
+          for (const r of this.db.query<{ childGroupId: string }>(
+            `SELECT child_group_id AS childGroupId FROM restaurant_modifiers WHERE id IN (${ids.map(() => '?').join(',')}) AND child_group_id IS NOT NULL`,
+            ids,
+          )) selectedParentChildIds.add(r.childGroupId);
+        }
+        const occurrences = new Map<string, number>();
+        for (const id of ids) occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
+        for (const g of linked) {
+          const count = ids.filter((id) => groupOf.get(id) === g.id).length;
+          const modes = parseModes(g.serviceModesJson);
+          if (modes.length && serviceMode && !modes.includes(serviceMode) && count > 0) {
+            throw new Error(`مجموعة «${g.name}» غير متاحة لنوع الخدمة الحالي.`);
+          }
+          const isChildGroup = allChildGroupIds.has(g.id);
+          const parentSelected = selectedParentChildIds.has(g.id);
+          if (isChildGroup && !parentSelected) {
+            // Nested group is dormant until its parent option is chosen.
+            if (count > 0) throw new Error(`اختيارات مجموعة «${g.name}» تتطلب اختيار الإضافة الأم أولاً.`);
+            continue;
+          }
+          const effMin = Math.max(g.isRequiredFlag === 1 ? 1 : 0, g.minSelect ?? 0);
+          if (count < effMin) throw new Error(`مجموعة «${g.name}» تتطلب اختيار ${effMin} على الأقل`);
+          if (g.maxSelect > 0 && count > g.maxSelect) throw new Error(`مجموعة «${g.name}» تسمح بحد أقصى ${g.maxSelect}`);
+        }
+        if (ids.length) {
+          for (const r of this.db.query<{ id: string; name: string; maxQuantity: number | null }>(
+            `SELECT id, name, max_quantity AS maxQuantity FROM restaurant_modifiers WHERE id IN (${ids.map(() => '?').join(',')})`,
+            ids,
+          )) {
+            if (r.maxQuantity != null && (occurrences.get(r.id) ?? 0) > r.maxQuantity) {
+              throw new Error(`الحد الأقصى للإضافة «${r.name}» هو ${r.maxQuantity} مرة في الطلب.`);
+            }
+          }
+        }
+      }
+    }
     if (ids.length === 0) return;
     const rows = this.db.query<{ id: string; name: string; priceMinor: number; rulesJson: string | null }>(
       `SELECT m.id, m.name, m.price_minor AS priceMinor, m.rules_json AS rulesJson
@@ -960,6 +1389,7 @@ export class RestaurantService {
     actor: ReturnType<typeof AuthService.requireAuth>,
     serviceMode: RestaurantServiceMode,
     warehouseId?: string,
+    orderChannel?: string,
   ): {
     productId: string; productName: string; baseUnit: string; menuItemId: string | null;
     stationId: string | null; quantity: number; unitPriceMinor: number; discountMinor: number;
@@ -1084,12 +1514,13 @@ export class RestaurantService {
     if (!Number.isFinite(unitPriceMinor) || unitPriceMinor < 0) {
       throw new Error(`سعر الصنف «${product.productName}» غير صالح.`);
     }
+    const freeTaken = new Map<string, number>();
     const modifiers = (input.modifiers ?? []).map((mod) => {
       if (!mod.modifierId) {
         return { modifierId: null, name: mod.name, priceMinor: 0 };
       }
-      const trusted = this.db.query<{ name: string; priceMinor: number }>(
-        `SELECT m.name, m.price_minor AS priceMinor
+      const trusted = this.db.query<{ name: string; priceMinor: number; groupId: string; freeSelectCount: number }>(
+        `SELECT m.name, m.price_minor AS priceMinor, g.id AS groupId, g.free_select_count AS freeSelectCount
          FROM restaurant_modifiers m
          JOIN restaurant_modifier_groups g ON g.id = m.group_id
          JOIN restaurant_item_modifier_map map ON map.group_id = g.id
@@ -1098,13 +1529,20 @@ export class RestaurantService {
         [mod.modifierId, branchId, menuItem?.id ?? '']
       )[0];
       if (!trusted && menuItem) throw new Error(`الإضافة غير مسموح بها للصنف «${product.productName}» أو غير نشطة.`);
+      // The first `freeSelectCount` selections per group are free (server-side, all channels).
+      let priceMinor = trusted?.priceMinor ?? 0;
+      if (trusted) {
+        const taken = (freeTaken.get(trusted.groupId) ?? 0) + 1;
+        freeTaken.set(trusted.groupId, taken);
+        if (taken <= (trusted.freeSelectCount ?? 0)) priceMinor = 0;
+      }
       return {
         modifierId: mod.modifierId,
         name: trusted?.name ?? mod.name,
-        priceMinor: trusted?.priceMinor ?? 0,
+        priceMinor,
       };
     });
-    this.assertModifierRules(product.productName, menuItem?.id ?? null, branchId, modifiers);
+    this.assertModifierRules(product.productName, menuItem?.id ?? null, branchId, modifiers, serviceMode);
     const exclusions = this.resolveExclusions(product.productName, menuItem?.id ?? null, input.exclusions);
     const approvalId = menuItem?.requiresApproval === 1 ? this.requireItemSaleApproval(menuItem.id, product.productName, branchId, actor, input.approvalId) : null;
     if (Number(input.discount) > 0) {
@@ -1115,39 +1553,33 @@ export class RestaurantService {
       Math.max(0, unitPriceMinor * quantity + modifiers.reduce((s, m) => s + m.priceMinor, 0) * quantity)
     );
     let stockOverride: { reason: string; requiredStock: Record<string, number>; availableStock: Record<string, number> } | null = null;
-    const stockPolicySettings = stockPolicyService.getSettings();
+    const stockPolicySettings = stockPolicyService.resolvePolicy(branchId, orderChannel);
     if (stockPolicySettings.enabled && menuItem) {
-      let stockCheck: { ok: boolean; shortages: Array<{ productId: string; productName: string; required: number; available: number }> };
-      try {
-        stockCheck = new RestaurantRecipeService().checkIngredientStock(
-          menuItem.id, input.sizeId ?? null, quantity, warehouseId,
-          modifiers.map((mod) => mod.modifierId).filter((id): id is string => !!id),
-        );
-      } catch (error) {
-        stockCheck = { ok: false, shortages: [] };
+      // Fresh re-check at sale time (never the POS cart snapshot): reserve, criticality and approved substitutes applied.
+      const policyCheck = stockPolicyService.checkWithPolicy({
+        menuItemId: menuItem.id, sizeId: input.sizeId ?? null, quantity, warehouseId, branchId, channel: orderChannel,
+        modifierIds: modifiers.map((mod) => mod.modifierId).filter((id): id is string => !!id), actor,
+      });
+      if (policyCheck.action === 'BLOCK') {
+        throw new Error(`لا يمكن إنشاء الطلب: ${policyCheck.message}`);
       }
-      if (!stockCheck.ok) {
-        if (stockPolicySettings.policy === 'BLOCK') {
-          throw new Error('لا يمكن إنشاء الطلب: مخزون المكونات غير كافٍ أو تعذر التحقق منه وفق سياسة حظر النقص.');
+      if (policyCheck.action === 'NEEDS_OVERRIDE') {
+        const override = input.stockOverride;
+        if (!override?.reason?.trim()) {
+          throw new Error('تجاوز نقص المخزون يتطلب سببًا موثقًا وموافقة صريحة.');
         }
-        if (stockPolicySettings.policy === 'MANAGER_OVERRIDE') {
-          const override = input.stockOverride;
-          if (!override?.reason?.trim()) {
-            throw new Error('تجاوز نقص المخزون يتطلب سببًا موثقًا وموافقة صريحة.');
-          }
-          if (!stockPolicyService.canOverrideStockFor(actor)) {
-            throw new Error('ليس لديك صلاحية توثيق تجاوز نقص المخزون.');
-          }
-          stockOverride = {
-            reason: override.reason.trim(),
-            requiredStock: stockCheck.shortages.length
-              ? Object.fromEntries(stockCheck.shortages.map((x) => [x.productId, x.required]))
-              : override.requiredStock,
-            availableStock: stockCheck.shortages.length
-              ? Object.fromEntries(stockCheck.shortages.map((x) => [x.productId, x.available]))
-              : override.availableStock,
-          };
+        if (!stockPolicyService.canOverrideAtLevel(stockPolicySettings.overrideLevel, actor)) {
+          throw new Error('ليس لديك صلاحية توثيق تجاوز نقص المخزون بالمستوى المطلوب لهذا الفرع/القناة.');
         }
+        stockOverride = {
+          reason: override.reason.trim(),
+          requiredStock: policyCheck.shortages.length
+            ? Object.fromEntries(policyCheck.shortages.map((x) => [x.productId, x.required]))
+            : override.requiredStock,
+          availableStock: policyCheck.shortages.length
+            ? Object.fromEntries(policyCheck.shortages.map((x) => [x.productId, x.available]))
+            : override.availableStock,
+        };
       }
     }
     return {
@@ -1180,7 +1612,7 @@ export class RestaurantService {
   }
 
   private ingredientReserveStrict(): boolean {
-    const settings = stockPolicyService.getSettings();
+    const settings = stockPolicyService.resolvePolicy();
     return settings.enabled && settings.policy === 'BLOCK';
   }
 
@@ -1249,7 +1681,7 @@ export class RestaurantService {
     }
 
     if (!input.items.length) throw new Error('أضف صنفاً واحداً على الأقل.');
-    const items = input.items.map((item) => this.buildOrderItem(item, branchId, actor, input.serviceMode, input.warehouseId));
+    const items = input.items.map((item) => this.buildOrderItem(item, branchId, actor, input.serviceMode, input.warehouseId, input.channel));
 
     if (input.serviceMode === 'DELIVERY') {
       const subtotalMinor = items.reduce((sum, it) =>
@@ -1496,7 +1928,7 @@ export class RestaurantService {
     const order = this.getOrder(orderId);
     if (!order) throw new Error('طلب المطعم غير موجود.');
     if (order.status !== 'OPEN') throw new Error('لا يمكن إضافة أصناف لطلب مغلق.');
-    const built = items.map((item) => this.buildOrderItem(item, order.branchId, actor, order.serviceMode, order.warehouseId));
+    const built = items.map((item) => this.buildOrderItem(item, order.branchId, actor, order.serviceMode, order.warehouseId, (order as any).channel));
     const now = new Date().toISOString();
     this.db.executeTransaction((db) => {
       const legacy = db.query<{ id: string }>(
@@ -1597,36 +2029,23 @@ export class RestaurantService {
         [itemId]
       ).map((row) => row.productId);
 
-      const policy = stockPolicyService.getSettings();
+      const orderMeta = this.db.query<any>(`SELECT branch_id AS branchId, channel FROM restaurant_orders WHERE id=?`, [item.orderId])[0];
+      const policy = stockPolicyService.resolvePolicy(orderMeta?.branchId, orderMeta?.channel);
       if (policy.enabled) {
-        let stockCheck: ReturnType<RestaurantRecipeService['checkIngredientStock']>;
-        try {
-          stockCheck = new RestaurantRecipeService().checkIngredientStock(
-            item.menuItemId,
-            sizeId,
-            quantity,
-            item.warehouseId,
-            modifierIds,
-            excludedProductIds
-          );
-        } catch {
-          stockCheck = { ok: false, servings: null, shortages: [] };
+        const policyCheck = stockPolicyService.checkWithPolicy({
+          menuItemId: item.menuItemId, sizeId, quantity, warehouseId: item.warehouseId,
+          branchId: orderMeta?.branchId, channel: orderMeta?.channel, modifierIds, excludedProductIds, actor,
+        });
+        if (policyCheck.action === 'BLOCK') {
+          throw new Error(`لا يمكن زيادة الكمية: ${policyCheck.message}`);
         }
-        if (!stockCheck.ok) {
-          if (policy.policy === 'BLOCK') {
-            throw new Error('لا يمكن زيادة الكمية: مخزون المكونات غير كافٍ وفق سياسة حظر النقص.');
+        if (policyCheck.action === 'NEEDS_OVERRIDE') {
+          if (!options.stockOverride?.reason?.trim()) {
+            throw new Error('زيادة الكمية تتطلب سببًا موثقًا وموافقة صريحة على تجاوز نقص المخزون.');
           }
-          if (policy.policy === 'MANAGER_OVERRIDE') {
-            if (!options.stockOverride?.reason?.trim()) {
-              throw new Error('زيادة الكمية تتطلب سببًا موثقًا وموافقة صريحة على تجاوز نقص المخزون.');
-            }
-            if (!stockPolicyService.canOverrideStockFor(actor)) {
-              throw new Error('ليس لديك صلاحية توثيق تجاوز نقص المخزون عند زيادة الكمية.');
-            }
+          if (!stockPolicyService.canOverrideAtLevel(policy.overrideLevel, actor)) {
+            throw new Error('ليس لديك صلاحية توثيق تجاوز نقص المخزون بالمستوى المطلوب عند زيادة الكمية.');
           }
-        }
-        if (!stockCheck.ok && policy.policy === 'MANAGER_OVERRIDE') {
-          // Recorded inside the same transaction as the quantity and reservation update.
         }
       }
     }
@@ -1730,7 +2149,7 @@ export class RestaurantService {
       return { line, preserve: false };
     });
     const built = prepared.map(({ line, preserve }) => {
-      const item = this.buildOrderItem(line, existingRow.branchId, actor, existingRow.serviceMode, existingRow.warehouseId);
+      const item = this.buildOrderItem(line, existingRow.branchId, actor, existingRow.serviceMode, existingRow.warehouseId, (existingRow as any).channel);
       if (preserve) {
         item.unitPriceMinor = existingRow.unitPriceMinor;
         item.manualPriceChange = null;
@@ -1936,8 +2355,113 @@ export class RestaurantService {
     );
     this.audit(actor.id, actor.fullName, 'نقل طلب مطعم إلى طاولة', orderId, {
       tableId, orderNumber: order.orderNumber,
+      fromTableId: order.tableId, fromTableNumber: order.tableNumber,
     });
     return this.getOrder(orderId)!;
+  }
+
+  /**
+   * Assign the responsible waiter to an OPEN order (employee transfer): sets
+   * the order's waiter_id for sales attribution/payroll when the name resolves
+   * to exactly one active user, and mirrors the name onto its table.
+   */
+  public assignOrderWaiter(orderId: string, waiterName: string | null): RestaurantOrder {
+    const actor = this.requirePermission('restaurant.orders.update');
+    const order = this.getOrder(orderId);
+    if (!order) throw new Error('طلب المطعم غير موجود.');
+    if (order.status !== 'OPEN') throw new Error('لا يمكن تغيير نادل طلب مغلق.');
+    this.branchAccess.requireBranchAccess(order.branchId, actor);
+    const name = waiterName?.trim() || null;
+    let waiterId: string | null = null;
+    let resolved = false;
+    if (name) {
+      const matches = this.db.query<{ id: string }>(
+        `SELECT id FROM users WHERE is_active = 1 AND TRIM(full_name) = ?`, [name],
+      );
+      if (matches.length > 1) throw new Error(`اسم النادل «${name}» مكرر لدى أكثر من مستخدم — عيّن النادل من شاشة الموظفين.`);
+      if (matches.length === 1) { waiterId = matches[0].id; resolved = true; }
+    }
+    this.db.run(
+      `UPDATE restaurant_orders SET waiter_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [waiterId, orderId],
+    );
+    if (order.tableId) {
+      this.db.run(
+        `UPDATE restaurant_tables SET waiter_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [name, order.tableId],
+      );
+    }
+    this.audit(actor.id, actor.fullName, 'تعيين نادل طلب مطعم', orderId, {
+      orderNumber: order.orderNumber, waiterName: name, fromWaiterId: order.waiterId, toWaiterId: waiterId, resolved,
+    });
+    return this.getOrder(orderId)!;
+  }
+
+  /**
+   * Move an OPEN, unpaid order to another branch (chain managers): clears the
+   * source-branch table/waiter, re-points the warehouse, and re-validates
+   * recipe stock at the target warehouse under the stock policy. Billed or
+   * partly-paid orders can never move — their money already sits in a branch.
+   */
+  public assignOrderToBranch(orderId: string, branchId: string): RestaurantOrder {
+    const actor = this.requirePermission('restaurant.orders.update');
+    const row = this.db.query<{ branchId: string; status: string; orderNumber: string; tableId: string | null; invoiceId: string | null }>(
+      `SELECT branch_id AS branchId, status, order_number AS orderNumber, table_id AS tableId, invoice_id AS invoiceId
+       FROM restaurant_orders WHERE id = ?`, [orderId],
+    )[0];
+    if (!row) throw new Error('طلب المطعم غير موجود.');
+    if (row.status !== 'OPEN') throw new Error('لا يمكن نقل طلب مغلق إلى فرع آخر.');
+    if (row.invoiceId) throw new Error('الطلب عليه فاتورة جزئية — لا يمكن نقله إلى فرع آخر.');
+    const partial = this.db.query<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sales_invoices WHERE restaurant_order_id = ? AND invoice_status != 'VOID'`, [orderId],
+    )[0]?.n ?? 0;
+    if (partial > 0) throw new Error('الطلب عليه تحصيل جزئي — لا يمكن نقله إلى فرع آخر.');
+    if (row.branchId === branchId) throw new Error('الطلب في هذا الفرع بالفعل.');
+    // Both branches must be accessible to the actor (requireBranchAccess would
+    // demand the target be the *current* branch, which a transfer by definition is not).
+    const accessible = this.branchAccess.getAccessibleBranchIds(actor);
+    if (accessible && (!accessible.includes(row.branchId) || !accessible.includes(branchId))) {
+      throw new Error('لا تملك صلاحية الوصول إلى أحد الفرعين (المصدر أو المستهدف).');
+    }
+    const warehouseId = this.db.query<{ id: string }>(
+      `SELECT id FROM warehouses WHERE branch_id = ? ORDER BY id LIMIT 1`, [branchId],
+    )[0]?.id;
+    if (!warehouseId) throw new Error('لا يوجد مستودع متاح في الفرع المستهدف.');
+
+    const orderRow = this.db.query<OrderRow>(`${ORDER_SELECT} WHERE o.id = ?`, [orderId])[0];
+    const order = orderRow ? this.hydrateOrder(orderRow) : this.getOrder(orderId)!;
+    const policy = stockPolicyService.resolvePolicy(branchId, (orderRow?.channel as string | undefined) ?? (order as any).channel);
+    if (policy.enabled && policy.policy === 'BLOCK') {
+      const recipes = new RestaurantRecipeService();
+      for (const item of order.items) {
+        if (item.kitchenStatus === 'VOID' || !item.menuItemId) continue;
+        let ok = false;
+        try {
+          ok = recipes.checkIngredientStock(
+            item.menuItemId, null, item.quantity, warehouseId,
+            item.modifiers.map((m) => m.modifierId).filter((id): id is string => !!id),
+          ).ok;
+        } catch { ok = false; }
+        if (!ok) throw new Error(`مخزون مكونات الصنف «${item.productName}» غير كافٍ في مستودع الفرع المستهدف — تم منع النقل.`);
+      }
+    }
+
+    this.db.run(
+      `UPDATE restaurant_orders SET branch_id = ?, warehouse_id = ?, table_id = NULL, waiter_id = NULL,
+         updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [branchId, warehouseId, orderId],
+    );
+    this.audit(actor.id, actor.fullName, 'نقل طلب مطعم إلى فرع', orderId, {
+      orderNumber: row.orderNumber, fromBranchId: row.branchId, toBranchId: branchId,
+      fromTableId: row.tableId, warehouseId,
+    });
+    // The source table frees up for cleaning exactly like a table transfer.
+    if (row.tableId) {
+      try { this.setTableCleaning(row.tableId, true); } catch { /* table may have been removed meanwhile */ }
+    }
+    // Fetch without the current-branch scope: the order now lives in the target branch.
+    const movedRow = this.db.query<OrderRow>(`${ORDER_SELECT} WHERE o.id = ?`, [orderId])[0];
+    return movedRow ? this.hydrateOrder(movedRow) : order;
   }
 
   /** Throws when a required field of the order type is missing. */
@@ -2012,7 +2536,7 @@ export class RestaurantService {
       if (td.packagingFeeMinor !== undefined) { sets.push('packaging_fee_minor = ?'); params.push(this.packagingFeeFor(patch.serviceMode ?? order.serviceMode, td.packagingFeeMinor)); }
       if (td.deliveryInstructions !== undefined) { sets.push('delivery_instructions = ?'); params.push(text(td.deliveryInstructions)); }
       if (td.readyStatus !== undefined) {
-        if (!['PREPARING', 'READY', 'HANDED_OVER'].includes(td.readyStatus)) throw new Error('حالة الجاهزية غير صالحة.');
+        this.assertReadyStatusTransition(order, td.readyStatus);
         sets.push('ready_status = ?'); params.push(td.readyStatus);
       }
     }
@@ -2179,6 +2703,24 @@ export class RestaurantService {
       this.syncOrderReadiness(db, item.orderId);
     });
     this.audit(actor.id, actor.fullName, 'تحديث حالة صنف مطعم', itemId, { from: item.kitchenStatus, to: nextStatus });
+    // Alert the responsible waiter (and unaddressed screens) once the last live
+    // line completes: the order is fully ready for serving/handover.
+    if (nextStatus === 'READY') {
+      try {
+        const fresh = this.getOrder(item.orderId);
+        const live = fresh?.items.filter((i) => i.kitchenStatus !== 'VOID') ?? [];
+        if (fresh && live.length > 0 && live.every((i) => i.kitchenStatus === 'READY' || i.kitchenStatus === 'SERVED')) {
+          new NotificationService().createNotification(
+            'SYSTEM',
+            `الطلب ${fresh.orderNumber} جاهز`,
+            `اكتمل تحضير الطلب ${fresh.orderNumber}${fresh.tableNumber != null ? ` (طاولة ${fresh.tableNumber})` : ''} — بانتظار التقديم/التسليم.`,
+            fresh.waiterId ?? undefined,
+            'RESTAURANT_ORDER',
+            fresh.id,
+          );
+        }
+      } catch { /* notification is best-effort; the transition already committed */ }
+    }
     return this.getOrder(item.orderId)!;
   }
 
@@ -2201,6 +2743,24 @@ export class RestaurantService {
     }
   }
 
+  /**
+   * Readiness may never jump ahead of the kitchen lines: READY and
+   * HANDED_OVER both require every live line READY/SERVED (pickup handover
+   * legitimately happens from READY, without a SERVED step).
+   * Applied by both setOrderReadyStatus and updateOrderDetails so the order
+   * patch cannot bypass the kitchen cycle.
+   */
+  private assertReadyStatusTransition(order: RestaurantOrder, status: RestaurantOrderTypeDetails['readyStatus']): void {
+    if (!['PREPARING', 'READY', 'HANDED_OVER'].includes(status)) throw new Error('حالة الجاهزية غير صالحة.');
+    const live = order.items.filter((i) => i.kitchenStatus !== 'VOID');
+    if (status === 'READY' && live.some((i) => i.kitchenStatus === 'NEW' || i.kitchenStatus === 'PREPARING')) {
+      throw new Error('لا يمكن إعلان الجاهزية قبل انتهاء تحضير كل الأصناف.');
+    }
+    if (status === 'HANDED_OVER' && (live.length === 0 || live.some((i) => i.kitchenStatus === 'NEW' || i.kitchenStatus === 'PREPARING'))) {
+      throw new Error('لا يمكن تأكيد التسليم قبل تجهيز كل الأصناف.');
+    }
+  }
+
   /** Mark an open order ready for pickup / handed over to the customer (kitchen or cashier). */
   public setOrderReadyStatus(orderId: string, status: RestaurantOrderTypeDetails['readyStatus']): RestaurantOrder {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -2211,9 +2771,7 @@ export class RestaurantService {
     if (!order) throw new Error('طلب المطعم غير موجود.');
     if (order.status !== 'OPEN') throw new Error('الطلب مغلق.');
     this.branchAccess.requireBranchAccess(order.branchId, actor);
-    if (status === 'READY' && order.items.some((i) => i.kitchenStatus === 'NEW' || i.kitchenStatus === 'PREPARING')) {
-      throw new Error('لا يمكن إعلان الجاهزية قبل انتهاء تحضير كل الأصناف.');
-    }
+    this.assertReadyStatusTransition(order, status);
     this.db.run(`UPDATE restaurant_orders SET ready_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [status, orderId]);
     this.audit(actor.id, actor.fullName, 'تحديث جاهزية طلب مطعم', orderId, {
       orderNumber: order.orderNumber, from: order.typeDetails.readyStatus, to: status,
@@ -2819,6 +3377,11 @@ export class RestaurantService {
   public listGiftCards(filter: { status?: GiftCardStatus | 'ALL'; search?: string } = {}) { return this.giftCards.list(filter); }
   public getGiftCardTransactions(cardId: string) { return this.giftCards.getTransactions(cardId); }
   public getGiftCardLiability() { return this.giftCards.getOutstandingLiability(); }
+  public async reloadGiftCard(cardId: string, amount: number, method: 'CASH' | 'CARD') { return await this.giftCards.reload(cardId, amount, method); }
+  public async transferGiftCard(cardId: string, toName: string, toEmail?: string, toPhone?: string) { return await this.giftCards.transfer(cardId, toName, toEmail, toPhone); }
+  public getGiftCardIntegrity() { return this.giftCards.getIntegrityReport(); }
+  public getGiftCardFraudSignals() { return this.giftCards.getFraudSignals(); }
+  public getGiftCardSalesReport() { return this.giftCards.getSalesReport(); }
 
   /** إكراميات غير موزعة في فترة (للمدير). */
   public getTipsSummary(from: string, to: string, branchId?: string | null) {
@@ -2889,6 +3452,7 @@ export class RestaurantService {
     reservationDate: string; reservationTime?: string; tableId?: string | null;
     status?: RestaurantReservationStatus; occasion?: string; depositMinor?: number; notes?: string;
     extraTableIds?: string[]; isEvent?: boolean; depositMethod?: 'CASH' | 'CARD' | 'BANK_TRANSFER';
+    childrenCount?: number; sourceChannel?: 'WALKIN' | 'PHONE' | 'WEBSITE' | 'APP'; customerId?: string | null;
   }): Promise<RestaurantReservation> {
     const actor = this.requirePermission('restaurant.reservations.manage');
     const name = input.customerName.trim();
@@ -2953,6 +3517,13 @@ export class RestaurantService {
       });
     } else if (resultId && !input.id && (input.depositMinor ?? 0) > 0) {
       patchReservationMetaLocal(resultId, { depositState: 'HELD' });
+    }
+    if (resultId && (input.childrenCount !== undefined || input.sourceChannel !== undefined || input.customerId !== undefined)) {
+      patchReservationMetaLocal(resultId, {
+        childrenCount: Math.max(0, Math.round(input.childrenCount ?? 0)),
+        sourceChannel: input.sourceChannel ?? 'WALKIN',
+        customerId: input.customerId ?? null,
+      });
     }
     if (resultId && input.depositMethod && ['CASH', 'CARD', 'BANK_TRANSFER'].includes(input.depositMethod)
         && (loadReservationMeta()[resultId]?.depositPostedMinor ?? 0) === 0) {

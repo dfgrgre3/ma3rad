@@ -7,10 +7,13 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import {
-  RestaurantOrderAnalysisService, type OrderAnalysis, type OrderAnalysisGroup,
+  RestaurantOrderAnalysisService, type OrderAnalysis, type OrderAnalysisGroup, type OrderDrilldownRow, type PeriodComparison,
 } from '../../../services/domains/restaurant/RestaurantOrderAnalysisService';
+import { exportToExcel } from '../../../utils/export/export';
+import { ExportService } from '../../../services/shared/ExportService';
 import type { RestaurantReportFilters } from '../../../services/domains/restaurant/reportFilters';
 import { addLocalDays, localDateString } from '../../../utils/shared/date';
+import { LoadingState } from '../../../components/ui/StateViews';
 
 type PeriodKey = 'today' | 'yesterday' | 'last7' | 'last30' | 'month';
 const PERIOD_LABEL: Record<PeriodKey, string> = {
@@ -79,23 +82,49 @@ export const RestaurantOrderAnalysisPage: React.FC = () => {
   const [data, setData] = useState<OrderAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const [comparison, setComparison] = useState<PeriodComparison | null>(null);
+  const [drillRows, setDrillRows] = useState<OrderDrilldownRow[]>([]);
+  const [drillLabel, setDrillLabel] = useState('');
 
   const filters = useMemo<RestaurantReportFilters>(
     () => ({ channel: channel || undefined, serviceMode: mode || undefined }), [channel, mode],
   );
+  const [loading, setLoading] = useState(true);
   const load = useCallback(() => {
+    setLoading(true);
     try {
       const r = rangeOf(period);
       setData(service.analyze(r.from, r.to, filters));
+      try { setComparison(service.compareWithPrevious(r.from, r.to, filters)); } catch { setComparison(null); }
       setError(null);
       setLoadedAt(new Date());
     } catch (e) {
       setData(null);
       setError(e instanceof Error ? e.message : 'تعذر تحميل تحليل الطلبات.');
-    }
+    } finally { setLoading(false); }
   }, [period, filters, service]);
   useEffect(() => { load(); }, [load]);
 
+  const drill = (label: string, input: Parameters<RestaurantOrderAnalysisService['getOrderDrilldown']>[0]) => {
+    try { const r = rangeOf(period); setDrillRows(service.getOrderDrilldown({ dateFrom: r.from, dateTo: r.to, ...input })); setDrillLabel(label); document.getElementById('order-drilldown')?.scrollIntoView({ behavior: 'smooth' }); }
+    catch (e) { setError(e instanceof Error ? e.message : 'تعذر الحفر في التفاصيل'); }
+  };
+  const canExport = ExportService.canExport('restaurant.reports.export');
+  const handleExport = () => {
+    if (!data) return;
+    const r = rangeOf(period);
+    exportToExcel({
+      title: 'تحليل الطلبات', subtitle: `${r.from} ← ${r.to}`, fileName: 'restaurant-order-analysis', permission: 'restaurant.reports.export',
+      columns: [{ key: 'key', label: 'البند' }, { key: 'orders', label: 'الطلبات' }, { key: 'sales', label: 'المبيعات' }, { key: 'avgTicket', label: 'متوسط الطلب' }, { key: 'profit', label: 'الربح' }, { key: 'marginPct', label: 'الهامش %' }],
+      rows: data.byChannel as any,
+      sheets: [
+        { name: 'حسب الفرع', columns: [{ key: 'key', label: 'الفرع' }, { key: 'orders', label: 'الطلبات' }, { key: 'sales', label: 'المبيعات' }, { key: 'profit', label: 'الربح' }], rows: data.byBranch as any },
+        { name: 'الأصناف', columns: [{ key: 'key', label: 'الصنف' }, { key: 'qty', label: 'الكمية' }, { key: 'sales', label: 'المبيعات' }], rows: data.byItem as any },
+        { name: 'بالساعة', columns: [{ key: 'hour', label: 'الساعة' }, { key: 'orders', label: 'الطلبات' }, { key: 'sales', label: 'المبيعات' }], rows: data.byHour as any },
+        { name: 'Cohorts', columns: [{ key: 'cohortMonth', label: 'شهر الانضمام' }, { key: 'customers', label: 'العملاء' }, { key: 'month0', label: 'شهر0' }, { key: 'month1', label: 'شهر1' }, { key: 'month2', label: 'شهر2' }, { key: 'month3', label: 'شهر3' }], rows: data.cohorts as any },
+      ],
+    });
+  };
   const peak = useMemo(() => Math.max(1, ...(data?.heatmap.flat() ?? [0])), [data]);
   const s = data?.summary;
   const range = rangeOf(period);
@@ -111,6 +140,7 @@ export const RestaurantOrderAnalysisPage: React.FC = () => {
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" onClick={() => navigate('/restaurant')}>لوحة التحكم</Button>
             <Button size="sm" variant="secondary" onClick={load}><RefreshCw className="ml-1 h-3.5 w-3.5" />تحديث</Button>
+            {canExport && data && <Button size="sm" variant="secondary" onClick={handleExport}>تصدير Excel</Button>}
           </div>
         )}
       />
@@ -136,6 +166,7 @@ export const RestaurantOrderAnalysisPage: React.FC = () => {
 
       {error && <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-xs font-bold text-danger">{error}</div>}
 
+      {loading && <LoadingState />}
       {data && s && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
@@ -214,6 +245,76 @@ export const RestaurantOrderAnalysisPage: React.FC = () => {
               </div>
             </Card>
           </div>
+
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Stat label="إجمالي الربح" value={fmt(data.profitability.grossProfit)} hint={`هامش ${fmt(data.profitability.marginPct)}%`} />
+            <Stat label="طلبات خاسرة" value={data.profitability.lossOrders} hint={data.profitability.mostProfitableSegment ? `الأكثر ربحية: ${data.profitability.mostProfitableSegment.label} (${fmt(data.profitability.mostProfitableSegment.profit)})` : ''} />
+            <Stat label="طلبات متأخرة (+30د)" value={data.lateOrders.count} hint={data.lateOrders.avgPrepMinutes != null ? `متوسط تحضير ${fmt(data.lateOrders.avgPrepMinutes)} د` : ''} />
+            <Stat label="متوسط التوصيل" value={data.delivery.avgDeliveryMinutes != null ? `${fmt(data.delivery.avgDeliveryMinutes)} د` : '—'} hint={`${data.delivery.deliveredOrders} طلب مُسلَّم`} />
+            <Stat label="جديدة" value={data.newVsRepeat.newOrders} hint={fmt(data.newVsRepeat.newSales)} />
+            <Stat label="متكررة" value={data.newVsRepeat.repeatOrders} hint={`${fmt(data.newVsRepeat.repeatSales)} — ${fmt(data.newVsRepeat.repeatRatePct)}%`} />
+            <Stat label="قيمة الملغاة" value={fmt(data.cancellationsRefunds.cancelledValue)} hint={`${data.cancellationsRefunds.cancelledOrders} طلب`} />
+            <Stat label="الاسترداد (Returns)" value={fmt(data.cancellationsRefunds.refundedAmount)} hint={`${data.cancellationsRefunds.refundedOrders} طلب`} />
+            <Stat label="متوسط مع خصم" value={fmt(data.discountImpact.avgTicketWithDiscount)} hint={`${data.discountImpact.withDiscountOrders} طلب — خصم ${fmt(data.discountImpact.discountValue)} (${fmt(data.discountImpact.discountPctOfSales)}%)`} />
+            <Stat label="متوسط بدون خصم" value={fmt(data.discountImpact.avgTicketWithout)} />
+            <Stat label="ذروة الساعة" value={data.byHour.reduce((m, h) => h.orders > m.orders ? h : m, data.byHour[0]) ? `${data.byHour.reduce((m, h) => h.orders > m.orders ? h : m, data.byHour[0]).hour}:00` : '—'} hint={`${data.byHour.reduce((m, h) => Math.max(m, h.orders), 0)} طلب`} />
+            <Stat label="أعلى يوم مبيعات" value={data.byDay.reduce((m, d) => d.sales > (m?.sales ?? -1) ? d : m, data.byDay[0])?.date ?? '—'} hint={data.byDay.reduce((m, d) => d.sales > (m?.sales ?? -1) ? d : m, data.byDay[0]) ? fmt(data.byDay.reduce((m, d) => d.sales > (m?.sales ?? -1) ? d : m, data.byDay[0]).sales) : ''} />
+          </div>
+
+          {comparison && (
+            <Card className="p-4 text-sm">
+              <h3 className="mb-1 text-sm font-extrabold">مقارنة بالفترة السابقة ({comparison.previous.from} ← {comparison.previous.to})</h3>
+              <p className="text-xs text-muted">الطلبات {comparison.deltas.orders ?? '—'}% • المبيعات {comparison.deltas.netSales ?? '—'}% • متوسط الطلب {comparison.deltas.avgTicket ?? '—'}% • الربح {comparison.deltas.grossProfit ?? '—'}% • الإلغاء {comparison.deltas.cancellationRate ?? '—'}%</p>
+              <ul className="mt-1 list-disc space-y-0.5 pr-5">{comparison.explanations.map((e, i) => <li key={i}>{e}</li>)}</ul>
+            </Card>
+          )}
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <GroupTable title="حسب الفرع (انقر للطلبات)" rows={data.byBranch} labels={{}} />
+            <GroupTable title="حسب الفئة" rows={data.byCategory} labels={{}} />
+            <Card className="p-4">
+              <h3 className="mb-2 text-sm font-extrabold">أهم الأصناف (انقر للطلبات)</h3>
+              {data.byItem.length === 0 ? <p className="py-4 text-center text-xs text-muted">لا بيانات</p> : (
+                <table className="w-full text-xs"><thead><tr className="border-b text-muted">{['الصنف', 'الكمية', 'المبيعات', 'الطلبات'].map((h) => <th key={h} className="py-1.5 text-right font-semibold">{h}</th>)}</tr></thead>
+                <tbody>{data.byItem.slice(0, 15).map((r) => (
+                  <tr key={r.key} className="cursor-pointer border-b last:border-0 hover:bg-surface-muted" onClick={() => drill(`أصناف: ${r.key}`, {})}>
+                    <td className="py-2 font-bold">{r.key}</td><td className="py-2">{fmt(r.qty)}</td><td className="py-2">{fmt(r.sales)}</td><td className="py-2">{r.orders}</td>
+                  </tr>))}</tbody></table>)}
+            </Card>
+            <Card className="p-4">
+              <h3 className="mb-2 text-sm font-extrabold">المبيعات حسب الساعة والشهر</h3>
+              <div className="grid grid-cols-8 gap-1 text-center text-[10px]">{data.byHour.map((h) => <span key={h.hour} title={`${h.hour}:00 — ${h.orders} طلب — ${fmt(h.sales)}`} className="rounded bg-surface-muted px-1 py-1">{h.hour}:00<br />{h.orders}</span>)}</div>
+              <p className="mt-2 text-xs text-muted">شهريًا: {data.byMonth.map((m) => `${m.month}: ${fmt(m.sales)} (${m.orders})`).join(' • ') || '—'} — يوميًا: {data.byDay.length} يوم</p>
+            </Card>
+            <Card className="p-4">
+              <h3 className="mb-2 text-sm font-extrabold">تحويل مراحل الطلب (Funnel)</h3>
+              {data.funnel.map((f) => <div key={f.stage} className="mb-1 flex items-center gap-2 text-xs"><span className="w-28 font-bold">{f.stage}</span><span>{f.orders}</span>{f.conversionPct !== null && <span className="text-muted">({fmt(f.conversionPct)}% من السابق)</span>}<div className="h-2 flex-1 rounded bg-surface-muted"><div className="h-2 rounded bg-primary" style={{ width: `${Math.min(100, data.funnel[0].orders ? (f.orders / data.funnel[0].orders) * 100 : 0)}%` }} /></div></div>)}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={() => drill('طلبات متأخرة', { onlyLate: true })}>المتأخرة</Button>
+                <Button size="sm" variant="secondary" onClick={() => drill('طلبات ملغاة', { onlyCancelled: true })}>الملغاة</Button>
+                <Button size="sm" variant="secondary" onClick={() => drill('طلبات خاسرة', { onlyLoss: true })}>الخاسرة</Button>
+                <Button size="sm" variant="secondary" onClick={() => drill('كل الطلبات', {})}>كل الطلبات</Button>
+              </div>
+            </Card>
+            <Card className="p-4">
+              <h3 className="mb-2 text-sm font-extrabold">Cohorts العملاء (شهر أول طلب ← بقاء)</h3>
+              {data.cohorts.length === 0 ? <p className="py-4 text-center text-xs text-muted">لا عملاء مرتبطون بطلبات في الفترة</p> : (
+                <table className="w-full text-xs"><thead><tr className="border-b text-muted">{['الشهر', 'عملاء', 'شهر0', 'شهر+1', 'شهر+2', 'شهر+3'].map((h) => <th key={h} className="py-1.5 text-right font-semibold">{h}</th>)}</tr></thead>
+                <tbody>{data.cohorts.map((c) => <tr key={c.cohortMonth} className="border-b last:border-0"><td className="py-2 font-bold">{c.cohortMonth}</td><td className="py-2">{c.customers}</td><td className="py-2">{c.month0}</td><td className="py-2">{c.month1}</td><td className="py-2">{c.month2}</td><td className="py-2">{c.month3}</td></tr>)}</tbody></table>)}
+            </Card>
+          </div>
+
+          <Card className="p-4" >
+            <h3 id="order-drilldown" className="mb-2 text-sm font-extrabold">تفاصيل الطلبات {drillLabel && <span className="text-muted">— {drillLabel}</span>}</h3>
+            {drillRows.length === 0 ? <p className="py-4 text-center text-xs text-muted">اختر مقطعًا أعلاه (الأصناف/المتأخرة/الملغاة/الخاسرة) للحفر حتى الطلبات الفردية</p> : (
+              <table className="w-full text-xs"><thead><tr className="border-b text-muted">{['الطلب', 'التاريخ', 'الحالة', 'القيمة', 'الربح', 'الخصم', 'تحضير (د)'].map((h) => <th key={h} className="py-1.5 text-right font-semibold">{h}</th>)}</tr></thead>
+              <tbody>{drillRows.slice(0, 100).map((r) => (
+                <tr key={r.orderId} className="cursor-pointer border-b last:border-0 hover:bg-surface-muted" onClick={() => navigate('/restaurant/orders-analysis')}>
+                  <td className="py-2 font-bold">{r.orderNumber}</td><td className="py-2">{String(r.date).slice(0, 16)}</td><td className="py-2">{r.status}</td>
+                  <td className="py-2">{fmt(r.value)}</td><td className={`py-2 ${r.profit !== null && r.profit < 0 ? 'font-bold text-danger' : ''}`}>{r.profit === null ? '—' : fmt(r.profit)}</td>
+                  <td className="py-2">{fmt(r.discount)}</td><td className="py-2">{r.prepMinutes === null ? '—' : fmt(r.prepMinutes)}</td>
+                </tr>))}</tbody></table>)}
+          </Card>
         </>
       )}
     </div>

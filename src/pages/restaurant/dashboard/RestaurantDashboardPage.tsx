@@ -18,6 +18,10 @@ import { DashboardInventorySection } from './sections/DashboardInventorySection'
 import { DashboardStaffSection } from './sections/DashboardStaffSection';
 import { DashboardOperationsSection } from './sections/DashboardOperationsSection';
 import { DashboardFloorSection } from './sections/DashboardFloorSection';
+import { DashboardDecisionsSection } from './sections/DashboardDecisionsSection';
+import { DashboardProfitabilitySection } from './sections/DashboardProfitabilitySection';
+import { DashboardBranchesSection } from './sections/DashboardBranchesSection';
+import { DashboardForecastSection } from './sections/DashboardForecastSection';
 import { type DashboardWidgetId } from './dashboardLayout';
 import { SERVICE_MODE_LABEL, PeriodKey, PERIOD_LABEL } from './dashboardHelpers';
 
@@ -26,6 +30,10 @@ export const RestaurantDashboardPage: React.FC = () => {
   const { activeLayout, alerts, allowedWidgetIds, branchId, branchName, branches, can, canExport, channelFilter, checkedAt, createLayout, currentUser, customFrom, customTo, customizing, deleteLayout, error, extrasLoading, filtersActive, handleExport, insights, kpis, layoutFromRole, layoutStore, liveOps, load, modeFilter, modelKpis, overview, overviewError, payFilter, period, persistStore, quickActions, rangeLabel, saveRole, setActiveLayoutId, setChannelFilter, setCustomFrom, setCustomTo, setCustomizing, setModeFilter, setPayFilter, setPeriod, switchBranch, updateLayout } = ctx;
 
   const sections: Record<DashboardWidgetId, React.ReactNode> = {
+    decisions: <DashboardDecisionsSection ctx={ctx} />,
+    profitability: <DashboardProfitabilitySection ctx={ctx} />,
+    branches: <DashboardBranchesSection ctx={ctx} />,
+    forecast: <DashboardForecastSection ctx={ctx} />,
     quickActions: <DashboardQuickActionsSection ctx={ctx} />,
     alerts: <DashboardAlertsSection ctx={ctx} />,
     kpis: <DashboardKpisSection ctx={ctx} />,

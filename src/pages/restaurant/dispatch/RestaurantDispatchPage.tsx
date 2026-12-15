@@ -21,7 +21,7 @@ import { usePermission } from '../../../hooks/domains/auth/usePermission';
 const currency = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 const VEHICLE_LABEL: Record<RestaurantDriverVehicle, string> = { MOTORCYCLE: 'دراجة نارية', CAR: 'سيارة', BICYCLE: 'دراجة هوائية', OTHER: 'أخرى' };
 const DRIVER_STATUS_LABEL = { AVAILABLE: 'متاح', BUSY: 'في توصيل', OFF_SHIFT: 'خارج الوردية' } as const;
-interface DriverForm { id?: string; name: string; phone: string; userId: string; vehicle: RestaurantDriverVehicle; isActive: boolean }
+interface DriverForm { id?: string; name: string; phone: string; userId: string; vehicle: RestaurantDriverVehicle; isActive: boolean; maxOrdersPerShift: number; commissionPerDelivery: number }
 interface LedgerForm { driverId: string; type: 'CUSTODY' | 'COLLECTION_SETTLEMENT'; amount: number; notes: string }
 const today = () => localDateString();
 
@@ -104,7 +104,7 @@ export const RestaurantDispatchPage: React.FC = () => {
       <RestaurantTabStrip group="delivery" />
       <PageHeader
         title="لوحة السائقين"
-        description="السائقون النشطون وأحمالهم اليومية وتسويات المستحقات"
+        description="لوحة توزيع حية: تعيين آلي لأفضل مندوب ضمن حمولته القصوى، تجميع ومسار مقترح، تنبيهات تأخير وعدم حركة، تأكيد استلام بالرمز، موقع وإثبات وتوقيت، عهدة وتحصيل وتسوية لا تُغلق بفروق غير مبررة"
         icon={<Truck className="h-5 w-5" />}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -122,13 +122,40 @@ export const RestaurantDispatchPage: React.FC = () => {
               rows={shownSettlements.map((s) => ({ driver: s.driverName, period: `${s.periodFrom} → ${s.periodTo}`, orders: s.orderCount, amount: s.amount,
                 method: s.method === 'CASH' ? 'نقدي' : 'تحويل', status: s.status === 'SETTLED' ? 'مسددة' : 'معلقة' }))}
             />
-            {canDrivers && <Button size="sm" variant="primary" onClick={() => setDriverForm({ name: '', phone: '', userId: '', vehicle: 'MOTORCYCLE', isActive: true })}><Plus className="ml-1 h-4 w-4" />إضافة مندوب</Button>}
+            {canDrivers && <Button size="sm" variant="primary" onClick={() => setDriverForm({ name: '', phone: '', userId: '', vehicle: 'MOTORCYCLE', isActive: true, maxOrdersPerShift: 0, commissionPerDelivery: 0 })}><Plus className="ml-1 h-4 w-4" />إضافة مندوب</Button>}
             {canSettle && <Button size="sm" onClick={() => setForm({ driverName: drivers[0]?.name ?? '', periodFrom: today(), periodTo: today(), method: 'CASH', notes: '' })}><Plus className="ml-1 h-4 w-4" />تسوية جديدة</Button>}
             <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
           </div>
         }
       />
       {error && <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-xs font-bold text-danger">{error}</div>}
+
+      <Card>
+        <h3 className="mb-3 text-sm font-extrabold">لوحة التوزيع المباشرة — الطلبات النشطة</h3>
+        <DataTable ariaLabel="لوحة التوزيع" rows={deliveries.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status))} rowKey={(o) => o.id} emptyTitle="لا طلبات نشطة"
+          columns={[
+            { key: 'n', header: 'الطلب', render: (o: RestaurantDeliveryOrder) => <span className="font-mono text-xs font-bold">{o.orderNumber}</span> },
+            { key: 'c', header: 'العميل/المنطقة', render: (o: RestaurantDeliveryOrder) => <span className="text-xs">{o.customerName}<span className="block text-muted">{o.zoneName ?? ''}{o.distanceKm != null ? ` • ${o.distanceKm} كم` : ''}</span></span> },
+            { key: 's', header: 'الحالة', render: (o: RestaurantDeliveryOrder) => {
+              const now = Date.now();
+              const etaMs = o.etaAt ? Date.parse(o.etaAt) : NaN;
+              const overdue = Number.isFinite(etaMs) && etaMs < now && !['DELIVERED', 'CANCELLED'].includes(o.status);
+              const upd = o.updatedAt ? Date.parse(o.updatedAt.includes('T') ? o.updatedAt : `${o.updatedAt.replace(' ', 'T')}Z`) : NaN;
+              const staleMins = Number.isFinite(upd) ? Math.floor((now - upd) / 60000) : 0;
+              const noMove = o.status === 'OUT_FOR_DELIVERY' && o.driverLocationAt ? (now - Date.parse(o.driverLocationAt.includes('T') ? o.driverLocationAt : `${o.driverLocationAt.replace(' ', 'T')}Z`) > 15 * 60000) : false;
+              return <span className="text-xs">{o.status}{overdue ? <span className="block font-bold text-danger">⏰ تجاوز ETA</span> : null}{staleMins >= 20 ? <span className="block text-warning">بلا تحديث {staleMins} د</span> : null}{noMove ? <span className="block font-bold text-danger">⚠ السائق غير متحرك</span> : null}</span>;
+            } },
+            { key: 'd', header: 'المندوب', render: (o: RestaurantDeliveryOrder) => <span className="text-xs">{o.driverName ?? '—'}</span> },
+            { key: 'map', header: 'الموقع', render: (o: RestaurantDeliveryOrder) => o.locationLat != null && o.locationLng != null ? <a className="text-xs text-primary underline" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${o.locationLat}&mlon=${o.locationLng}#map=15/${o.locationLat}/${o.locationLng}`}>خريطة ↗</a> : '—' },
+            { key: 'pickup', header: 'رمز الاستلام', render: (o: RestaurantDeliveryOrder) => <span className="font-mono text-xs">{o.pickupVerifiedAt ? '✓ مؤكد' : (o.pickupCode ?? '—')}</span> },
+            { key: 'a', header: '', render: (o: RestaurantDeliveryOrder) => (
+              <div className="flex flex-wrap gap-1">
+                {canAssign && !o.driverName && ['NEW', 'ACCEPTED', 'PREPARING', 'READY'].includes(o.status) && <Button size="sm" variant="primary" onClick={() => run(async () => await service.autoAssign(o.id), 'تم التعيين الآلي لأفضل مندوب')}>تعيين آلي</Button>}
+                {canAssign && !o.pickupVerifiedAt && o.pickupCode && <Button size="sm" variant="secondary" onClick={async () => { const code = window.prompt('رمز/مسح QR استلام الطلب:'); if (!code) return; try { await service.confirmPickup(o.id, code); toast.success('تم تأكيد الاستلام'); load(); } catch (e: any) { toast.error(e?.message); } }}>تأكيد الاستلام</Button>}
+              </div>
+            ) },
+          ]} />
+      </Card>
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {drivers.map((d) => (
@@ -141,7 +168,7 @@ export const RestaurantDispatchPage: React.FC = () => {
               <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-bold">{DRIVER_STATUS_LABEL[d.status]}</span>
             </div>
             <div className="mt-2 grid grid-cols-3 gap-1 text-center text-[11px]">
-              <div><div className="font-extrabold text-primary">{d.currentOrders}</div><div className="text-muted">طلبات حالية</div></div>
+              <div><div className="font-extrabold text-primary">{d.currentOrders}{d.maxOrdersPerShift ? `/${d.maxOrdersPerShift}` : ''}</div><div className="text-muted">طلبات حالية/القصوى</div></div>
               <div><div className="font-extrabold">{d.completedOrders}</div><div className="text-muted">مكتملة</div></div>
               <div><div className="font-extrabold">{currency.format(d.cashCollected)}</div><div className="text-muted">تحصيل نقدي</div></div>
             </div>
@@ -151,7 +178,7 @@ export const RestaurantDispatchPage: React.FC = () => {
               <div><div className="font-extrabold text-danger">{currency.format(d.balance)}</div><div className="text-muted">في ذمته</div></div>
             </div>
             <div className="mt-3 flex flex-wrap gap-1">
-              {canDrivers && <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', userId: d.userId ?? '', vehicle: d.vehicle, isActive: d.isActive })}>تعديل</Button>}
+              {canDrivers && <Button size="sm" variant="secondary" onClick={() => setDriverForm({ id: d.id, name: d.name, phone: d.phone ?? '', userId: d.userId ?? '', vehicle: d.vehicle, isActive: d.isActive, maxOrdersPerShift: d.maxOrdersPerShift ?? 0, commissionPerDelivery: d.commissionPerDelivery ?? 0 })}>تعديل</Button>}
               {canAssign && d.isActive && d.status !== 'OFF_SHIFT' && <Button size="sm" variant="secondary" onClick={() => setAssignFor({ driverId: d.id, deliveryIds: [] })}>تعيين طلبات</Button>}
               {canDrivers && d.isActive && (d.status === 'OFF_SHIFT'
                 ? <Button size="sm" variant="primary" onClick={() => run(async () => await service.setDriverShift(d.id, true), 'بدأت الوردية.')}>بدء وردية</Button>
@@ -192,7 +219,13 @@ export const RestaurantDispatchPage: React.FC = () => {
                   <div key={label} className="rounded-xl border p-2.5"><div className="text-[10px] font-semibold text-muted">{label}</div><div className="text-base font-extrabold">{value}</div></div>
                 ))}
               </div>
-              <p className="text-[10px] text-muted">رسوم التوصيل المنجزة = مجموع رسوم الطلبات المسلّمة (لا توجد نسبة عمولة مضبوطة للسائق).</p>
+              {(() => { try { const perf = service.getDriverPerformance(reportFor.id); const route = service.suggestRoute(reportFor.id); return (
+                <div className="space-y-1 text-xs">
+                  <p>أداء: في الوقت {perf.onTimePct == null ? '—' : `${perf.onTimePct}%`} • متوسط دورة {perf.avgCycleMinutes == null ? '—' : `${perf.avgCycleMinutes} د`} • عمولة مستحقة {currency.format(perf.commissionDue)} ({currency.format(reportFor.commissionPerDelivery)} × {perf.delivered})</p>
+                  {perf.failureReasons.length > 0 && <p className="text-danger">إخفاقات: {perf.failureReasons.map((f) => `${f.reason} ×${f.count}`).join(' · ')}</p>}
+                  {route.length > 0 && <p>مسار مقترح (الأقرب أولًا): {route.map((r, i) => `${i + 1}. ${r.orderNumber}${r.legKm != null ? ` (${r.legKm} كم)` : ''}`).join(' ← ')}</p>}
+                </div>); } catch { return null; } })()}
+              <p className="text-[10px] text-muted">رسوم التوصيل المنجزة = مجموع رسوم الطلبات المسلّمة؛ العمولة = عمولة التوصيلة المضبوطة للسائق × المسلّمة.</p>
               <DataTable ariaLabel="سجل السائق" rows={mine} rowKey={(x) => x.id} emptyTitle="لا توجد طلبات لهذا السائق"
                 columns={[
                   { key: 'n', header: 'الطلب', render: (x: RestaurantDeliveryOrder) => <span className="font-mono text-xs font-bold">{x.orderNumber}</span> },
@@ -250,6 +283,10 @@ export const RestaurantDispatchPage: React.FC = () => {
                 {(Object.keys(VEHICLE_LABEL) as RestaurantDriverVehicle[]).map((v) => <option key={v} value={v}>{VEHICLE_LABEL[v]}</option>)}
               </select>
             </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="الحمولة القصوى/وردية (0=بلا حد)"><input type="number" min={0} className="w-full rounded-lg border px-2 py-1.5" value={driverForm.maxOrdersPerShift} onChange={(e) => setDriverForm({ ...driverForm, maxOrdersPerShift: Number(e.target.value) })} /></FormField>
+              <FormField label="عمولة التوصيلة الواحدة"><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={driverForm.commissionPerDelivery} onChange={(e) => setDriverForm({ ...driverForm, commissionPerDelivery: Number(e.target.value) })} /></FormField>
+            </div>
             <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={driverForm.isActive} onChange={(e) => setDriverForm({ ...driverForm, isActive: e.target.checked })} />مندوب نشط</label>
           </div>
         )}

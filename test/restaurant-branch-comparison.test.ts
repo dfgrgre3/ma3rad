@@ -93,3 +93,46 @@ test('branch comparison adds customer rating, labor and net profit from feedback
   assert.equal(result.branches.find((b) => b.branchId === 'br_b')!.avgRating, null);
   assert.ok(result.branches.every((b) => 'laborCost' in b && 'netProfit' in b));
 });
+
+test('branch comparison: net revenue, food cost, discount %, turnover, definitions, best practices, top-vs-bottom explanation, drilldown and previous-period self comparison', async () => {
+  await boot();
+  const service = new RestaurantBranchComparisonService();
+  const result = service.compare('2020-01-01', '2099-12-31');
+  const a = result.branches.find((b) => b.branchId === 'br_a')!;
+  const b = result.branches.find((b) => b.branchId === 'br_b')!;
+  // br_a: sales 200, discount 0, gross profit 80 → food cost 120 (60%)
+  assert.equal(a.netRevenue, 200);
+  assert.equal(a.foodCost, 120);
+  assert.equal(a.foodCostPct, 60);
+  assert.equal(a.discountPct, 0);
+  // br_b: discount 90 on sales 200 → net 110, discount 45%
+  assert.equal(b.netRevenue, 110);
+  assert.equal(b.discountPct, 45);
+  assert.equal(a.avgTicket, 200);
+  assert.equal(a.rank < b.rank, true, 'branches must be ranked by performance score');
+  assert.ok(a.activeDays >= 1 && a.salesPerOperatingDay > 0);
+  assert.ok('tableTurnoverPerDay' in a && 'tableCount' in a);
+
+  // Unified KPI definitions + best/worst per KPI + quantified explanation of the gap.
+  assert.ok(result.definitions.length >= 10);
+  assert.ok(result.definitions.some((d) => d.key === 'foodCostPct'));
+  assert.ok(result.bestPractices.length >= 3);
+  assert.ok(result.bestPractices.some((bp) => bp.kpi === 'wastePct' && bp.bestBranchId === 'br_a' && bp.worstBranchId === 'br_b'));
+  assert.ok(result.topVsBottomExplanation.length >= 1);
+  assert.ok(result.topVsBottomExplanation.some((e) => e.includes('br_a') || e.includes('الهالك') || e.includes('متوسط الفاتورة')), result.topVsBottomExplanation.join(' | '));
+  assert.ok(result.periodDays && result.periodDays > 0);
+
+  // Drilldown: br_b's slow order (40 min), waste record and discount order are the concrete causes.
+  const dd = service.getBranchDrilldown('br_b', '2020-01-01', '2099-12-31');
+  assert.ok(dd.slowOrders.length >= 1 && dd.slowOrders[0].avgPrepMinutes >= 30);
+  assert.ok(dd.wasteRecords.length >= 1 && dd.wasteRecords[0].value > 0);
+  assert.ok(dd.topDiscountOrders.length >= 1 && dd.topDiscountOrders[0].discount > 0);
+  assert.ok(dd.slowOrders[0].orderNumber.includes('br_b'));
+
+  // Self-comparison with the preceding equal-length period returns structured deltas.
+  const delta = service.compareBranchToPreviousPeriod('br_a', '2026-01-01', '2026-01-31');
+  assert.equal(delta.branchId, 'br_a');
+  assert.ok('sales' in delta.changesPct);
+  assert.ok(delta.explanations.length >= 1);
+  assert.throws(() => service.compareBranchToPreviousPeriod('br_a', 'bad', '2026-01-31'), /YYYY-MM-DD/);
+});

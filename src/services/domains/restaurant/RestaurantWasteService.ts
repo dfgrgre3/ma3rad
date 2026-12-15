@@ -7,11 +7,13 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { MaterialIssueService } from '../inventory/MaterialIssueService';
+import { ApprovalPolicyService } from '../approvals/ApprovalPolicyService';
+import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
 import { round2 } from './restaurantMoney';
 
 export type WasteStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
-export type WasteCategory = 'SPOILAGE' | 'PREP' | 'EXPIRY' | 'KITCHEN_ERROR' | 'CUSTOMER_RETURN' | 'UNUSUAL' | 'OTHER';
+export type WasteCategory = 'SPOILAGE' | 'PREP' | 'EXPIRY' | 'KITCHEN_ERROR' | 'CUSTOMER_RETURN' | 'UNUSUAL' | 'SAMPLES' | 'OTHER';
 
 export const WASTE_CATEGORY_LABEL: Record<WasteCategory, string> = {
   SPOILAGE: 'مواد تالفة',
@@ -20,8 +22,15 @@ export const WASTE_CATEGORY_LABEL: Record<WasteCategory, string> = {
   KITCHEN_ERROR: 'أخطاء المطبخ',
   CUSTOMER_RETURN: 'مرتجعات العملاء',
   UNUSUAL: 'هالك غير معتاد',
+  SAMPLES: 'عينات وتذوق',
   OTHER: 'أخرى',
 };
+
+/** Departments a waste record can be attributed to. */
+export const WASTE_DEPARTMENTS = ['المطبخ', 'المخزن', 'الخدمة', 'الصالة', 'المشتريات', 'الإدارة'] as const;
+
+/** Allowed approved-waste share of billed sales (%) before a branch alert fires. */
+export const WASTE_MAX_PCT_OF_SALES = 3;
 
 export interface WasteReason {
   id: string;
@@ -42,12 +51,24 @@ export interface WasteRecord {
   productName: string;
   productSku: string | null;
   quantity: number;
+  /** Audit unit snapshot from the product at save time (e.g. KG, PIECE). */
+  unit: string | null;
   unitCost: number;
   totalValue: number;
   reasonId: string;
   reasonName: string;
   reasonCategory: WasteCategory;
+  employeeId: string | null;
   employeeName: string | null;
+  department: string | null;
+  shiftId: string | null;
+  lotId: string | null;
+  lotNumber: string | null;
+  recipeId: string | null;
+  supplierId: string | null;
+  supplierName: string | null;
+  branchName: string | null;
+  createdById: string | null;
   notes: string | null;
   attachment: string | null;
   attachmentName: string | null;
@@ -67,10 +88,39 @@ export interface WasteInput {
   productId: string;
   quantity: number;
   reasonId: string;
+  employeeId?: string | null;
   employeeName?: string;
+  department?: string | null;
+  shiftId?: string | null;
+  lotId?: string | null;
   notes?: string;
   attachment?: string | null;
   attachmentName?: string | null;
+}
+
+export interface WasteBranchRow {
+  branchId: string;
+  branchName: string;
+  wasteValue: number;
+  salesValue: number;
+  wastePctOfSales: number;
+}
+
+export interface WasteAlert {
+  branchId: string;
+  branchName: string;
+  wasteValue: number;
+  salesValue: number;
+  wastePctOfSales: number;
+  thresholdPct: number;
+  message: string;
+}
+
+export interface WasteReductionSuggestion {
+  title: string;
+  action: string;
+  /** Waste value this suggestion addresses (major units), for sorting. */
+  value: number;
 }
 
 export interface WasteFilters {
@@ -89,6 +139,7 @@ export interface WasteSummary {
   pendingValue: number;
   draftCount: number;
   byReason: Array<{ reasonName: string; count: number; value: number }>;
+  byItem: Array<{ productId: string; productName: string; count: number; quantity: number; value: number }>;
 }
 
 export interface WasteAnalytics {
@@ -103,6 +154,8 @@ export interface WasteAnalytics {
     varianceQty: number; variancePct: number; varianceValue: number;
   }>;
   unexplainedValue: number;
+  byBranch: WasteBranchRow[];
+  alerts: WasteAlert[];
 }
 
 const MAX_ATTACHMENT_CHARS = 3_000_000; // ≈2.2MB of binary as a data URL
@@ -155,7 +208,15 @@ export class RestaurantWasteService {
       unitCost: record.unitCost,
       totalValue: record.totalValue,
       reasonId: record.reasonId,
+      unit: record.unit,
+      employeeId: record.employeeId,
       employeeName: record.employeeName,
+      department: record.department,
+      shiftId: record.shiftId,
+      lotId: record.lotId,
+      recipeId: record.recipeId,
+      supplierId: record.supplierId,
+      supplierName: record.supplierName,
       notes: record.notes,
       attachmentName: record.attachmentName,
       status: record.status,
@@ -234,15 +295,21 @@ export class RestaurantWasteService {
     }
     return this.db.query<any>(
       `SELECT r.id, r.waste_number AS wasteNumber, r.date, r.warehouse_id AS warehouseId, w.name AS warehouseName,
-              r.branch_id AS branchId, r.product_id AS productId, p.name AS productName, p.sku AS productSku,
-              r.quantity, r.unit_cost AS unitCost, r.total_value AS totalValue, r.reason_id AS reasonId,
-              r.reason_name AS reasonName, COALESCE(rr.category, 'OTHER') AS reasonCategory, r.employee_name AS employeeName, r.notes, r.attachment,
+              r.branch_id AS branchId, b.name AS branchName, r.product_id AS productId, p.name AS productName, p.sku AS productSku,
+              r.quantity, r.unit, r.unit_cost AS unitCost, r.total_value AS totalValue, r.reason_id AS reasonId,
+              r.reason_name AS reasonName, COALESCE(rr.category, 'OTHER') AS reasonCategory,
+              r.employee_id AS employeeId, r.employee_name AS employeeName, r.department, r.shift_id AS shiftId,
+              r.lot_id AS lotId, lot.lot_number AS lotNumber, r.recipe_id AS recipeId,
+              r.supplier_id AS supplierId, r.supplier_name AS supplierName, r.notes, r.attachment,
               r.attachment_name AS attachmentName, r.status, r.issue_id AS issueId,
-              r.rejection_reason AS rejectionReason, cu.full_name AS createdByName, au.full_name AS approvedByName,
+              r.rejection_reason AS rejectionReason, r.created_by AS createdById,
+              cu.full_name AS createdByName, au.full_name AS approvedByName,
               r.submitted_at AS submittedAt, r.approved_at AS approvedAt, r.created_at AS createdAt
        FROM restaurant_waste_records r
        JOIN warehouses w ON w.id = r.warehouse_id
        JOIN products p ON p.id = r.product_id
+       LEFT JOIN branches b ON b.id = r.branch_id
+       LEFT JOIN product_expiry_lots lot ON lot.id = r.lot_id
        LEFT JOIN restaurant_waste_reasons rr ON rr.id = r.reason_id
        LEFT JOIN users cu ON cu.id = r.created_by
        LEFT JOIN users au ON au.id = r.approved_by
@@ -256,14 +323,18 @@ export class RestaurantWasteService {
 
   public getSummary(filters: WasteFilters = {}): WasteSummary {
     const rows = this.getRecords(filters);
-    const summary: WasteSummary = { approvedCount: 0, approvedValue: 0, pendingCount: 0, pendingValue: 0, draftCount: 0, byReason: [] };
+    const summary: WasteSummary = { approvedCount: 0, approvedValue: 0, pendingCount: 0, pendingValue: 0, draftCount: 0, byReason: [], byItem: [] };
     const byReason = new Map<string, { count: number; value: number }>();
+    const byItem = new Map<string, { productId: string; productName: string; count: number; quantity: number; value: number }>();
     for (const r of rows) {
       if (r.status === 'APPROVED') {
         summary.approvedCount += 1;
         summary.approvedValue += r.totalValue;
         const cur = byReason.get(r.reasonName) ?? { count: 0, value: 0 };
         byReason.set(r.reasonName, { count: cur.count + 1, value: cur.value + r.totalValue });
+        const item = byItem.get(r.productId) ?? { productId: r.productId, productName: r.productName, count: 0, quantity: 0, value: 0 };
+        item.count += 1; item.quantity += r.quantity; item.value += r.totalValue;
+        byItem.set(r.productId, item);
       } else if (r.status === 'PENDING') {
         summary.pendingCount += 1;
         summary.pendingValue += r.totalValue;
@@ -276,6 +347,10 @@ export class RestaurantWasteService {
     summary.byReason = [...byReason.entries()]
       .map(([reasonName, v]) => ({ reasonName, count: v.count, value: round2(v.value) }))
       .sort((a, b) => b.value - a.value);
+    summary.byItem = [...byItem.values()]
+      .map((v) => ({ ...v, quantity: round2(v.quantity), value: round2(v.value) }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 10);
     return summary;
   }
 
@@ -368,10 +443,50 @@ export class RestaurantWasteService {
     }
     consumption.sort((x, y) => Math.abs(y.varianceValue) - Math.abs(x.varianceValue));
 
+    // Per-branch comparison + threshold alerts (approved waste as % of that branch's billed sales).
+    const branchNames = new Map<string, string>(
+      this.db.query<{ id: string; name: string }>(`SELECT id, name FROM branches`).map((b) => [b.id, b.name]),
+    );
+    const wasteByBranch = new Map<string, number>();
+    for (const r of waste) {
+      const key = r.branchId ?? 'unassigned';
+      wasteByBranch.set(key, (wasteByBranch.get(key) ?? 0) + r.totalValue);
+    }
+    const salesByBranch = new Map<string, number>();
+    for (const row of this.db.query<{ branchId: string | null; total: number }>(
+      `SELECT o.branch_id AS branchId, COALESCE(SUM(oi.quantity * oi.unit_price_minor - oi.discount_minor), 0) AS total
+       FROM restaurant_order_items oi
+       JOIN restaurant_orders o ON o.id = oi.order_id
+       JOIN warehouses w ON w.id = o.warehouse_id
+       WHERE o.status = 'BILLED' AND oi.kitchen_status != 'VOID' AND date(o.created_at) BETWEEN ? AND ?
+         AND ${scope.clause} ${whClause}
+       GROUP BY o.branch_id`,
+      [from, to, ...scope.params, ...whParams],
+    )) {
+      salesByBranch.set(row.branchId ?? 'unassigned', major(row.total));
+    }
+    const byBranch: WasteBranchRow[] = [...new Set([...wasteByBranch.keys(), ...salesByBranch.keys()])]
+      .map((branchId) => {
+        const wv = round2(wasteByBranch.get(branchId) ?? 0);
+        const sv = round2(salesByBranch.get(branchId) ?? 0);
+        return {
+          branchId, branchName: branchNames.get(branchId) ?? (branchId === 'unassigned' ? 'غير مُسنَد' : branchId),
+          wasteValue: wv, salesValue: sv, wastePctOfSales: sv > 0 ? round2((wv / sv) * 100) : 0,
+        };
+      })
+      .sort((a, b) => b.wastePctOfSales - a.wastePctOfSales);
+    const alerts: WasteAlert[] = byBranch
+      .filter((b) => b.salesValue > 0 && b.wastePctOfSales > WASTE_MAX_PCT_OF_SALES)
+      .map((b) => ({
+        ...b, thresholdPct: WASTE_MAX_PCT_OF_SALES,
+        message: `هالك فرع «${b.branchName}» بلغ ${b.wastePctOfSales}% من المبيعات متجاوزًا الحد المسموح ${WASTE_MAX_PCT_OF_SALES}% (هالك ${b.wasteValue} من مبيعات ${b.salesValue}).`,
+      }));
+
     return {
       salesValue, wasteValue,
       wastePctOfSales: salesValue > 0 ? round2((wasteValue / salesValue) * 100) : 0,
       byCategory, consumption, unexplainedValue: round2(unexplainedValue),
+      byBranch, alerts,
     };
   }
 
@@ -390,13 +505,81 @@ export class RestaurantWasteService {
       `SELECT id, name FROM restaurant_waste_reasons WHERE id = ? AND is_active = 1`, [input.reasonId]
     )[0];
     if (!reason) throw new Error('اختر سبب الهالك.');
-    const product = this.db.query<{ id: string; cost: number }>(
-      `SELECT id, cost_price AS cost FROM products WHERE id = ?`, [input.productId]
+    const product = this.db.query<{ id: string; cost: number; unit: string | null }>(
+      `SELECT id, cost_price AS cost, COALESCE(NULLIF(sell_unit, ''), base_unit) AS unit
+       FROM products WHERE id = ?`, [input.productId]
     )[0];
     if (!product) throw new Error('الصنف غير موجود.');
     if (input.attachment && input.attachment.length > MAX_ATTACHMENT_CHARS) throw new Error('المرفق كبير جدًا (الحد 2 ميجابايت).');
     const wh = this.db.query<{ branchId: string | null }>(`SELECT branch_id AS branchId FROM warehouses WHERE id = ?`, [input.warehouseId])[0];
-    return { reason, unitCostMinor: Number(product.cost || 0), branchId: wh?.branchId ?? null };
+
+    // Responsible employee: a linked user wins over the free-text name.
+    let employeeId: string | null = null;
+    let employeeName = input.employeeName?.trim() || actor.fullName;
+    if (input.employeeId) {
+      const emp = this.db.query<{ id: string; fullName: string }>(
+        `SELECT id, full_name AS fullName FROM users WHERE id = ? AND is_active = 1`, [input.employeeId]
+      )[0];
+      if (!emp) throw new Error('الموظف المحدد غير موجود أو غير مفعّل.');
+      employeeId = emp.id;
+      employeeName = emp.fullName;
+    }
+    const department = input.department?.trim() || null;
+    if (department && !(WASTE_DEPARTMENTS as readonly string[]).includes(department)) {
+      throw new Error(`القسم يجب أن يكون أحد: ${WASTE_DEPARTMENTS.join('، ')}.`);
+    }
+    const shiftId = input.shiftId?.trim() || null;
+
+    // Stock lot linkage: the lot must belong to this product/warehouse with balance left.
+    let lotId: string | null = null;
+    let lotNumber: string | null = null;
+    let lotSupplierId: string | null = null;
+    if (input.lotId) {
+      const lot = this.db.query<{ id: string; lotNumber: string | null; supplierId: string | null; remaining: number }>(
+        `SELECT id, lot_number AS lotNumber, supplier_id AS supplierId, quantity_remaining AS remaining
+         FROM product_expiry_lots
+         WHERE id = ? AND product_id = ? AND (warehouse_id = ? OR warehouse_id IS NULL)`,
+        [input.lotId, input.productId, input.warehouseId],
+      )[0];
+      if (!lot) throw new Error('الدفعة المحددة لا تخص هذا الصنف أو المخزن.');
+      if (!(Number(lot.remaining) > 0)) throw new Error('رصيد الدفعة المحددة مستهلك بالكامل.');
+      lotId = lot.id;
+      lotNumber = lot.lotNumber;
+      lotSupplierId = lot.supplierId;
+    }
+
+    // Recipe linkage: the latest recipe that consumes this product as an ingredient.
+    const recipe = this.db.query<{ recipeId: string }>(
+      `SELECT ri.recipe_id AS recipeId
+       FROM restaurant_recipe_items ri
+       JOIN restaurant_recipes r ON r.id = ri.recipe_id
+       WHERE ri.product_id = ?
+       ORDER BY r.updated_at DESC LIMIT 1`,
+      [input.productId],
+    )[0];
+
+    // Supplier linkage: the linked lot's supplier, falling back to the latest received batch's supplier.
+    const batchSupplier = lotSupplierId ?? this.db.query<{ supplierId: string | null }>(
+      `SELECT supplier_id AS supplierId FROM product_batches
+       WHERE product_id = ? AND supplier_id IS NOT NULL
+       ORDER BY received_date DESC, created_at DESC LIMIT 1`,
+      [input.productId],
+    )[0]?.supplierId ?? null;
+    const supplierId = batchSupplier;
+    let supplierName: string | null = null;
+    if (supplierId) {
+      supplierName = this.db.query<{ name: string }>(`SELECT name FROM suppliers WHERE id = ?`, [supplierId])[0]?.name ?? null;
+    }
+
+    return {
+      reason,
+      unitCostMinor: Number(product.cost || 0),
+      branchId: wh?.branchId ?? null,
+      unit: product.unit || null,
+      employeeId, employeeName, department, shiftId,
+      lotId, lotNumber, recipeId: recipe?.recipeId ?? null,
+      supplierId, supplierName,
+    };
   }
 
   /** Stock on hand (net of reservations) of a product in a warehouse — shown in the form as a hint. */
@@ -409,24 +592,121 @@ export class RestaurantWasteService {
     return Number(row?.available ?? 0);
   }
 
+  /** Stock lots with balance left for a product in a warehouse (for the waste form's lot picker). */
+  public getProductLots(warehouseId: string, productId: string): Array<{ id: string; lotNumber: string | null; expiryDate: string; remaining: number; supplierId: string | null; supplierName: string | null }> {
+    this.requirePermission('restaurant.view');
+    if (!warehouseId || !productId) return [];
+    return this.db.query<any>(
+      `SELECT l.id, l.lot_number AS lotNumber, l.expiry_date AS expiryDate, l.quantity_remaining AS remaining,
+              l.supplier_id AS supplierId, s.name AS supplierName
+       FROM product_expiry_lots l
+       LEFT JOIN suppliers s ON s.id = l.supplier_id
+       WHERE l.product_id = ? AND (l.warehouse_id = ? OR l.warehouse_id IS NULL) AND l.quantity_remaining > 0
+       ORDER BY l.expiry_date ASC LIMIT 50`,
+      [productId, warehouseId],
+    ).map((l: any) => ({ ...l, remaining: Number(l.remaining) }));
+  }
+
+  /** Active users who can be recorded as the responsible employee on a waste record. */
+  public getEmployees(): Array<{ id: string; name: string }> {
+    this.requirePermission('restaurant.view');
+    return this.db.query<{ id: string; name: string }>(
+      `SELECT id, full_name AS name FROM users WHERE is_active = 1 ORDER BY full_name LIMIT 300`,
+    );
+  }
+
+  /** Operation shifts (today or currently open) a waste record can be attributed to. */
+  public getShifts(): Array<{ id: string; label: string }> {
+    const actor = this.requirePermission('restaurant.view');
+    try {
+      const scope = this.branchAccess.sqlScope('os.branch_id', undefined, actor);
+      return this.db.query<any>(
+        `SELECT os.id, os.business_date AS businessDate, os.status, sd.name AS definitionName
+         FROM operation_shifts os
+         LEFT JOIN operation_shift_definitions sd ON sd.id = os.definition_id
+         WHERE ${scope.clause} AND (date(os.business_date) = date('now') OR os.status = 'OPEN')
+         ORDER BY os.business_date DESC LIMIT 20`,
+        scope.params,
+      ).map((r: any) => ({
+        id: r.id,
+        label: `${r.definitionName ?? 'وردية'} — ${String(r.businessDate ?? '').slice(0, 10)} (${r.status ?? ''})`,
+      }));
+    } catch { return []; }
+  }
+
+  /**
+   * Rule-based reduction actions derived from the period's approved waste:
+   * dominant cause categories, the largest unexplained consumption variance,
+   * and employees with repeatedly approved waste.
+   */
+  public getReductionSuggestions(filters: { dateFrom?: string; dateTo?: string; warehouseId?: string } = {}): WasteReductionSuggestion[] {
+    this.requirePermission('restaurant.view');
+    const analytics = this.getAnalytics(filters);
+    const suggestions: WasteReductionSuggestion[] = [];
+    const CATEGORY_ACTIONS: Partial<Record<WasteCategory, { title: string; action: string }>> = {
+      EXPIRY: { title: 'تقليل هالك انتهاء الصلاحية', action: 'فعّل الصرف FEFO، راجع تواريخ الصلاحية أسبوعياً وخفّض كميات الطلب من الأصناف بطيئة الحركة.' },
+      SPOILAGE: { title: 'تقليل التلف أثناء التخزين', action: 'راجع درجات حرارة التخزين وسلسلة التبريد وترتيب التخزين وافصل التالف مبكراً في منطقة الحجر.' },
+      PREP: { title: 'تقليل هالك التحضير', action: 'عاير حصص الوصفات بالجرامات وراجع تقطيع وتجهيز التحضير اليومي (mise en place) قبل الذروة.' },
+      KITCHEN_ERROR: { title: 'تقليل أخطاء المطبخ', action: 'راجع ترتيب محطات العمل وكروت الطلبات، ودرب الموظفين المتكرر خطؤهم على وصفات الأصناف الأكثر هالكاً.' },
+      CUSTOMER_RETURN: { title: 'تقليل مرتجعات العملاء', action: 'أكّد الطلبات الخاصة قبل التحضير وراجع سياسة الإلغاء بعد بدء التحضير مع الكاشير والموزعين.' },
+      SAMPLES: { title: 'ضبط هالك العينات والتذوق', action: 'حدّد سقف عينات شهري باعتماد مسبق وسجّل كل عينة بسببها حتى لا تتحول إلى قناة هالك غير مراقبة.' },
+      UNUSUAL: { title: 'التحقيق في الهالك غير المعتاد', action: 'راجع كل عملية هالك غير معتاد مع مسؤول الوردية ووثّق سببها الجذري قبل اعتمادها.' },
+      OTHER: { title: 'تصنيف أسباب أخرى', action: 'أعد تصنيف أسباب «أخرى» إلى أسباب معيارية أدق حتى يمكن قياس مصدر الفاقد وعلاجه.' },
+    };
+    for (const c of analytics.byCategory) {
+      if (analytics.wasteValue <= 0 || (c.value / analytics.wasteValue) * 100 < 20) continue;
+      const rule = CATEGORY_ACTIONS[c.category];
+      if (rule) suggestions.push({ ...rule, value: c.value });
+    }
+    const worst = analytics.consumption.find((x) => x.varianceQty > 0 && x.variancePct > 10);
+    if (worst) {
+      suggestions.push({
+        title: `التحقيق في انحراف استهلاك «${worst.productName}»`,
+        action: `الفرق غير المفسّر ${worst.varianceQty} (${worst.variancePct}%) بقيمة ${worst.varianceValue}: راجع معايرة الحصص والجرد والهالك المسجل لهذا الصنف.`,
+        value: Math.abs(worst.varianceValue),
+      });
+    }
+    const approved = this.getRecords({ status: 'APPROVED', dateFrom: filters.dateFrom, dateTo: filters.dateTo, warehouseId: filters.warehouseId });
+    const empCounts = new Map<string, number>();
+    const empValues = new Map<string, number>();
+    for (const r of approved) {
+      if (!r.employeeName) continue;
+      empCounts.set(r.employeeName, (empCounts.get(r.employeeName) ?? 0) + 1);
+      empValues.set(r.employeeName, (empValues.get(r.employeeName) ?? 0) + r.totalValue);
+    }
+    for (const [name, count] of empCounts) {
+      if (count >= 3) {
+        suggestions.push({
+          title: `مراجعة هالك متكرر للموظف ${name}`,
+          action: `${count} عمليات هالك معتمدة في الفترة بقيمة ${round2(empValues.get(name) ?? 0)}: راجع التدريب على التحضير والتخزين مع مسؤول الوردية.`,
+          value: round2(empValues.get(name) ?? 0),
+        });
+      }
+    }
+    return suggestions.sort((a, b) => b.value - a.value).slice(0, 8);
+  }
+
   /** Create a DRAFT, or update an existing DRAFT/REJECTED record when `id` is given. */
   public saveDraft(input: WasteInput, id?: string): WasteRecord {
     const actor = this.requirePermission('restaurant.waste.manage');
-    const { reason, unitCostMinor, branchId } = this.validate(input, actor);
+    const v = this.validate(input, actor);
+    const { reason, unitCostMinor, branchId } = v;
     const totalMinor = minor(input.quantity * major(unitCostMinor));
     const date = input.date || localDateString();
-    const employee = input.employeeName?.trim() || actor.fullName;
+    const employee = v.employeeName;
 
     if (id) {
       const existing = this.getRecord(id);
       if (existing.status !== 'DRAFT' && existing.status !== 'REJECTED') throw new Error('لا يمكن تعديل عملية قيد الاعتماد أو معتمدة.');
       this.db.run(
-        `UPDATE restaurant_waste_records SET date = ?, warehouse_id = ?, branch_id = ?, product_id = ?, quantity = ?,
-           unit_cost = ?, total_value = ?, reason_id = ?, reason_name = ?, employee_name = ?, notes = ?,
+        `UPDATE restaurant_waste_records SET date = ?, warehouse_id = ?, branch_id = ?, product_id = ?, quantity = ?, unit = ?,
+           unit_cost = ?, total_value = ?, reason_id = ?, reason_name = ?, employee_id = ?, employee_name = ?, department = ?,
+           shift_id = ?, lot_id = ?, recipe_id = ?, supplier_id = ?, supplier_name = ?, notes = ?,
            attachment = ?, attachment_name = ?, status = 'DRAFT', rejection_reason = NULL, updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
-        [date, input.warehouseId, branchId, input.productId, input.quantity, unitCostMinor, totalMinor, reason.id, reason.name,
-          employee, input.notes?.trim() || null, input.attachment ?? null, input.attachmentName ?? null, id]
+        [date, input.warehouseId, branchId, input.productId, input.quantity, v.unit, unitCostMinor, totalMinor, reason.id, reason.name,
+          v.employeeId, employee, v.department, v.shiftId, v.lotId, v.recipeId, v.supplierId, v.supplierName,
+          input.notes?.trim() || null, input.attachment ?? null, input.attachmentName ?? null, id]
       );
       const updated = this.getRecord(id);
       this.audit(actor, 'تعديل مسودة هالك', id, this.wasteAuditSnapshot(existing), this.wasteAuditSnapshot(updated));
@@ -437,11 +717,13 @@ export class RestaurantWasteService {
     this.db.executeTransaction((tx) => {
       const wasteNumber = tx.nextNumber('WST');
       tx.run(
-        `INSERT INTO restaurant_waste_records (id, waste_number, date, warehouse_id, branch_id, product_id, quantity, unit_cost,
-           total_value, reason_id, reason_name, employee_name, notes, attachment, attachment_name, status, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)`,
-        [newId, wasteNumber, date, input.warehouseId, branchId, input.productId, input.quantity, unitCostMinor, totalMinor,
-          reason.id, reason.name, employee, input.notes?.trim() || null, input.attachment ?? null, input.attachmentName ?? null, actor.id]
+        `INSERT INTO restaurant_waste_records (id, waste_number, date, warehouse_id, branch_id, product_id, quantity, unit, unit_cost,
+           total_value, reason_id, reason_name, employee_id, employee_name, department, shift_id, lot_id, recipe_id,
+           supplier_id, supplier_name, notes, attachment, attachment_name, status, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)`,
+        [newId, wasteNumber, date, input.warehouseId, branchId, input.productId, input.quantity, v.unit, unitCostMinor, totalMinor,
+          reason.id, reason.name, v.employeeId, employee, v.department, v.shiftId, v.lotId, v.recipeId, v.supplierId, v.supplierName,
+          input.notes?.trim() || null, input.attachment ?? null, input.attachmentName ?? null, actor.id]
       );
     });
     const created = this.getRecord(newId);
@@ -462,18 +744,61 @@ export class RestaurantWasteService {
     return submitted;
   }
 
-  /** Approve: deduct stock + post cost atomically via a system material issue, then freeze the cost on the record. */
-  public async approve(id: string): Promise<WasteRecord> {
+  /**
+   * Approve: deduct stock + post cost atomically via a system material issue, then freeze the cost on the record.
+   * Value/type gating: when the `restaurant.waste.approve` policy requires approval
+   * (APPROVAL mode, or total value above maxValue) — or the waste is of the UNUSUAL
+   * type — a separate approval request must be approved first and consumed here.
+   * Segregation: when a policy row disables self-approval, the record's creator
+   * can never approve it (even an admin), regardless of value.
+   */
+  public async approve(id: string, approvalId?: string): Promise<WasteRecord> {
     const actor = this.requirePermission('restaurant.waste.approve');
     const record = this.getRecord(id);
     if (record.status !== 'PENDING' && record.status !== 'DRAFT') throw new Error('لا يمكن اعتماد هذه العملية في حالتها الحالية.');
     this.branchAccess.requireWarehouseAuthorization(record.warehouseId, actor);
 
+    const policyRow = this.db.query<{ allowSelf: number }>(
+      `SELECT allow_self_approval AS allowSelf FROM approval_policies WHERE operation_code = 'restaurant.waste.approve'`,
+    )[0];
+    if (policyRow && Number(policyRow.allowSelf) === 0 && record.createdById && record.createdById === actor.id) {
+      throw new Error('لا يمكنك اعتماد عملية هالك أنشأتها بنفسك — فصل المهام مطلوب في سياسة الاعتماد.');
+    }
+
+    let consumedApproval: string | null = null;
+    const gate = new OperationApprovalGate(this.db);
+    const isAdmin = actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN';
+    if (!isAdmin) {
+      const policy = new ApprovalPolicyService().getPolicy('restaurant.waste.approve');
+      const { required } = gate.evaluate('restaurant.waste.approve', record.totalValue);
+      const needsApproval = required || record.reasonCategory === 'UNUSUAL';
+      if (needsApproval) {
+        const matchDetails = { wasteId: id };
+        if (approvalId) {
+          gate.assertApproved(approvalId, 'restaurant.waste.approve', matchDetails);
+          consumedApproval = approvalId;
+        } else {
+          const found = gate.findApproved('restaurant.waste.approve', 'OTHER', matchDetails);
+          if (found) consumedApproval = found;
+          else {
+            const requestedId = gate.requestApproval({
+              operationCode: 'restaurant.waste.approve', requestType: 'OTHER',
+              title: `اعتماد هالك ${record.wasteNumber}`, branchId: record.branchId ?? undefined,
+              requestedValue: record.totalValue,
+              details: { ...matchDetails, dedupeKey: `restaurant-waste:${id}`, policy },
+            });
+            gate.throwRequested(requestedId);
+          }
+        }
+      }
+    }
+    if (consumedApproval) gate.consume(consumedApproval, 'RESTAURANT_WASTE', id, this.db);
+
     // A lot disposal (restaurant stock control) writes the lot off only through this approved stock movement.
     const disposal = (await this.db.queryAsync<{ id: string; lotId: string; quantity: number }>(
       `SELECT id, lot_id AS lotId, quantity FROM restaurant_lot_quarantine WHERE waste_id = ? AND status = 'DISPOSAL_PENDING'`, [id]
     ))[0];
-    const lotSnapshot = disposal
+    const lotSnapshot = disposal || record.lotId
       ? await this.db.queryAsync<{ id: string; remaining: number }>(
         `SELECT id, quantity_remaining AS remaining FROM product_expiry_lots WHERE product_id = ? AND (warehouse_id = ? OR warehouse_id IS NULL)`,
         [record.productId, record.warehouseId])
@@ -492,6 +817,10 @@ export class RestaurantWasteService {
       for (const l of lotSnapshot) await this.db.runAsync(`UPDATE product_expiry_lots SET quantity_remaining = ? WHERE id = ?`, [l.remaining, l.id]);
       await this.db.runAsync(`UPDATE product_expiry_lots SET quantity_remaining = MAX(0, quantity_remaining - ?) WHERE id = ?`, [disposal.quantity, disposal.lotId]);
       await this.db.runAsync(`UPDATE restaurant_lot_quarantine SET status = 'DISPOSED', resolved_at = CURRENT_TIMESTAMP WHERE id = ?`, [disposal.id]);
+    } else if (record.lotId) {
+      // A manually linked lot: undo the issue's FEFO draw, then write off exactly the recorded quantity from that lot (no double deduction).
+      for (const l of lotSnapshot) await this.db.runAsync(`UPDATE product_expiry_lots SET quantity_remaining = ? WHERE id = ?`, [l.remaining, l.id]);
+      await this.db.runAsync(`UPDATE product_expiry_lots SET quantity_remaining = MAX(0, quantity_remaining - ?) WHERE id = ?`, [record.quantity, record.lotId]);
     }
     const unitCost = issue.items[0]?.unitCost ?? record.unitCost;
     const total = issue.totalValue || round2(unitCost * record.quantity);

@@ -3,14 +3,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { VoidItemModal, type VoidItemSubmit } from '../shared/VoidItemModal';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { ChefHat, Play, CheckCircle2, BellRing, Ban, Volume2, VolumeX, Printer, HandHelping, PauseCircle, Maximize2 } from 'lucide-react';
+import { ChefHat, Play, CheckCircle2, BellRing, Ban, Volume2, VolumeX, Printer, HandHelping, PauseCircle, Maximize2, Moon, Sun } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { useToast } from '../../../components/ui/Toast';
 import { LoadingState } from '../../../components/ui/StateViews';
 import { RestaurantService } from '../../../services/domains/restaurant/RestaurantService';
-import { RestaurantKitchenMetricsService, type RestaurantStationMetrics } from '../../../services/domains/restaurant/RestaurantKitchenMetricsService';
+import { RestaurantKitchenMetricsService, type RestaurantStationMetrics, type RestaurantChefMetrics, type RestaurantSlowestItem } from '../../../services/domains/restaurant/RestaurantKitchenMetricsService';
+import { printKitchenTicketsByStation } from '../../../services/domains/restaurant/kitchenTicketPrinter';
+import { orderTypeHeaderLines } from '../../../services/domains/restaurant/orderTypePrinting';
+import { createRoutedRestaurantPrintFailureService } from '../../../services/domains/restaurant/restaurantOpsLanOps';
 import { RestaurantMenuService } from '../../../services/domains/restaurant/RestaurantMenuService';
 import {
   restaurantSettingsService,
@@ -18,7 +21,7 @@ import {
 } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import type { RestaurantKdsHelpAlert } from '../../../services/domains/restaurant/RestaurantSettingsService';
 import { subscribeRestaurantKdsUpdates } from '../../../services/domains/restaurant/restaurantEvents';
-import { RESTAURANT_COURSE_LABELS } from '../../../services/domains/restaurant/types';
+import { RESTAURANT_COURSE_LABELS, RESTAURANT_COURSES } from '../../../services/domains/restaurant/types';
 import type { RestaurantKitchenStatus, RestaurantOrder, RestaurantOrderItem, RestaurantStation } from '../../../services/domains/restaurant/types';
 import { SERVICE_MODE_LABELS, ALL_SERVICE_MODES, type OrderReadyStatus } from '../../../services/domains/restaurant/restaurantConstants';
 import { OrderReadinessStrip } from './OrderReadinessStrip';
@@ -63,6 +66,7 @@ interface KdsSnapshot {
   orders: RestaurantOrder[];
   stations: RestaurantStation[];
   prepByMenuItem: Record<string, number>;
+  allergensByMenuItem?: Record<string, string>;
 }
 
 export const RestaurantKitchenPage: React.FC = () => {
@@ -73,6 +77,11 @@ export const RestaurantKitchenPage: React.FC = () => {
   const metricsService = useMemo(() => new RestaurantKitchenMetricsService(), []);
   const menuService = useMemo(() => new RestaurantMenuService(), []);
   const [prepByMenuItem, setPrepByMenuItem] = useState<Record<string, number>>({});
+  const [allergensByMenuItem, setAllergensByMenuItem] = useState<Record<string, string>>({});
+  const [chefMetrics, setChefMetrics] = useState<RestaurantChefMetrics[]>([]);
+  const [slowestItems, setSlowestItems] = useState<RestaurantSlowestItem[]>([]);
+  const printFailureService = useMemo(() => createRoutedRestaurantPrintFailureService(), []);
+  const [nightMode, setNightMode] = useState<boolean>(() => { try { return localStorage.getItem('restaurant.kds.night.v1') === '1'; } catch { return false; } });
   /** Expected preparation minutes of an order = its slowest item (from the menu), or null when none is configured. */
   const expectedMinutes = (items: Array<{ menuItemId: string | null }>) => {
     const v = items.map((i) => (i.menuItemId ? prepByMenuItem[i.menuItemId] : 0) || 0);
@@ -140,6 +149,8 @@ export const RestaurantKitchenPage: React.FC = () => {
       const from = new Date(now - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       setStationMetrics(metricsService.getStationMetrics(from));
       setMetricsError(null);
+      try { setChefMetrics(metricsService.getChefMetrics(from)); } catch { setChefMetrics([]); }
+      try { setSlowestItems(metricsService.getSlowestItems(5, from)); } catch { setSlowestItems([]); }
     } catch (error) {
       setMetricsError(error instanceof Error ? error.message : 'تعذر تحميل مؤشرات المحطات.');
     }
@@ -160,10 +171,13 @@ export const RestaurantKitchenPage: React.FC = () => {
           open = snapshot.orders;
           setStations(snapshot.stations);
           setPrepByMenuItem(snapshot.prepByMenuItem);
+          setAllergensByMenuItem(snapshot.allergensByMenuItem ?? {});
         } else {
           setStations(menuService.getStations().filter((s) => s.isActive));
           try {
-            setPrepByMenuItem(Object.fromEntries(menuService.getMenuItems({ includeHidden: true }).filter((m) => m.prepMinutes && m.prepMinutes > 0).map((m) => [m.id, m.prepMinutes as number])));
+            const allMenu = menuService.getMenuItems({ includeHidden: true });
+            setPrepByMenuItem(Object.fromEntries(allMenu.filter((m) => m.prepMinutes && m.prepMinutes > 0).map((m) => [m.id, m.prepMinutes as number])));
+            setAllergensByMenuItem(Object.fromEntries(allMenu.filter((m) => (m.allergens?.trim().length ?? 0) > 0).map((m) => [m.id, m.allergens as string])));
           } catch { /* expected times are optional */ }
         }
         staticLoadedRef.current = true;
@@ -281,7 +295,15 @@ export const RestaurantKitchenPage: React.FC = () => {
     try { await routeRestaurant(restaurant, 'updateKitchenStatus', itemId, to); toast.success(success); void load(true); }
     catch (e: any) {
       if (e instanceof SafeOfflineQueuedError) toast.success(e.message);
-      else toast.error('تعذر تحديث الحالة', e?.message);
+      else {
+        toast.error('تعذر تحديث الحالة', e?.message);
+        // Ingredient stock-out at preparation start: alert the cashier/floor immediately.
+        const msg = e instanceof Error ? e.message : '';
+        if (/مخزون|مكونات|FIFO|غير كافٍ|لا يكفي|نقص/i.test(msg)) {
+          const ord = orders.find((o) => o.items.some((i) => i.id === itemId));
+          if (ord) void help({ order: ord, items: ord.items }, `نفاد مكونات عند بدء التحضير: ${msg}`);
+        }
+      }
     }
   };
 
@@ -319,11 +341,11 @@ export const RestaurantKitchenPage: React.FC = () => {
     logEvent(g.order, 'POSTPONE');
   };
 
-  const help = (g: Group) => {
+  const help = (g: Group, reason?: string) => {
     logEvent(g.order, 'HELP');
     try {
       const stationName = stations.find((s) => s.id === stationFilter)?.name ?? 'المطبخ';
-      const payload: RestaurantKdsHelpAlert = { orderId: g.order.id, orderNumber: g.order.orderNumber, station: stationName, at: new Date().toISOString() };
+      const payload: RestaurantKdsHelpAlert = { orderId: g.order.id, orderNumber: g.order.orderNumber, station: stationName, at: new Date().toISOString(), reason };
       restaurantSettingsRouted.saveJsonDoc(
         RestaurantSettingsService.DOC_KEYS.kdsHelpAlert, payload,
         RestaurantSettingsService.DOC_WRITE_PERMISSIONS.staff
@@ -338,8 +360,46 @@ export const RestaurantKitchenPage: React.FC = () => {
     toast.success(`تم إرسال طلب مساعدة للطلب ${g.order.orderNumber}`);
   };
 
-  const printTicket = (g: Group) => {
+  /** Reprint through each station's configured printer (same routing/failure recording as POS). */
+  const printTicket = async (g: Group) => {
     logEvent(g.order, 'PRINT');
+    try {
+      const result = await printKitchenTicketsByStation({
+        orderNumber: g.order.orderNumber,
+        serviceMode: g.order.serviceMode,
+        tableName: g.order.tableLabel ?? (g.order.tableNumber != null ? `طاولة ${g.order.tableNumber}` : null),
+        headerLines: orderTypeHeaderLines(g.order),
+        items: g.items.map((i) => ({
+          productName: i.productName,
+          quantity: i.quantity,
+          kitchenStationId: i.stationId,
+          seatNumber: i.seatNo,
+          notes: i.notes,
+          modifiers: i.modifiers.map((m) => m.name),
+          exclusions: (i.exclusions ?? []).map((x) => x.name),
+          priority: i.priority,
+          course: i.course ? RESTAURANT_COURSE_LABELS[i.course] : null,
+          groupLabel: i.groupLabel,
+        })),
+        stations,
+      });
+      for (const f of result.failed) {
+        void printFailureService.record(f.stationName, f.error).catch(() => { /* alerting must never block printing */ });
+      }
+      if (result.failed.length > 0) {
+        toast.error('تعذرت طباعة بعض التذاكر', result.failed.map((f) => `${f.stationName}: ${f.error}`).join('؛ '));
+        if (result.printed === 0) printTicketWindow(g);
+        return;
+      }
+      if (result.printed > 0) { toast.success(`طُبعت تذكرة ${g.order.orderNumber}`); return; }
+      // No direct printer available on this device (web): browser print fallback.
+      printTicketWindow(g);
+    } catch {
+      printTicketWindow(g);
+    }
+  };
+
+  const printTicketWindow = (g: Group) => {
     const w = window.open('', '_blank', 'width=320,height=600');
     if (!w) { toast.error('تعذر فتح نافذة الطباعة'); return; }
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -362,7 +422,7 @@ export const RestaurantKitchenPage: React.FC = () => {
   const totalActive = COLUMNS.filter((c) => c.key !== 'DONE').reduce((s, c) => s + board[c.key].length, 0);
 
   return (
-    <div className="space-y-4 p-4" dir="rtl">
+    <div className={`${nightMode ? 'dark ' : ''}space-y-4 p-4`} dir="rtl" style={nightMode ? { backgroundColor: 'var(--cerami-canvas)', minHeight: '100%' } : undefined}>
       <PageHeader
         title="شاشة المطبخ"
         description="الطلبات مجمّعة برقم الطلب وموزعة حسب المحطة — بدون أسعار. يتحدث فور وصول طلبات جديدة (وكل 15 ثانية كاحتياطي)"
@@ -377,6 +437,11 @@ export const RestaurantKitchenPage: React.FC = () => {
             <Button variant="ghost" size="sm" iconOnly title="ملء الشاشة" leadingIcon={<Maximize2 size={16} />}
               onClick={() => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); }} />
             <Button variant="ghost" size="sm" iconOnly leadingIcon={soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />} onClick={() => setSoundOn((s) => !s)} />
+            <Button
+              variant="ghost" size="sm" iconOnly title={nightMode ? 'الوضع النهاري' : 'الوضع الليلي'}
+              leadingIcon={nightMode ? <Sun size={16} /> : <Moon size={16} />}
+              onClick={() => { setNightMode((v) => { const next = !v; try { localStorage.setItem('restaurant.kds.night.v1', next ? '1' : '0'); } catch { /* device-local */ } return next; }); }}
+            />
             <Button variant="secondary" size="sm" onClick={() => { void load(false, { forceStatic: true, forceMetrics: true }); }}>تحديث</Button>
           </div>
         }
@@ -458,6 +523,33 @@ export const RestaurantKitchenPage: React.FC = () => {
           </div>
         )}
       </Card>
+
+      {(chefMetrics.length > 0 || slowestItems.length > 0) && (
+        <Card className="p-3">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+            {chefMetrics.length > 0 && (
+              <div>
+                <span className="font-bold">أداء الشيفات (30 يومًا): </span>
+                {chefMetrics.slice(0, 5).map((c) => (
+                  <span key={c.userId} className="me-2 rounded-full bg-surface-muted px-2 py-0.5 font-bold">
+                    {c.userName}: {c.completedItems} صنف{c.avgPrepMinutes != null ? ` · متوسط ${c.avgPrepMinutes} د` : ''}{c.voidItems > 0 ? ` · ملغاة ${c.voidItems}` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
+            {slowestItems.length > 0 && (
+              <div>
+                <span className="font-bold">أبطأ الأصناف تحضيرًا: </span>
+                {slowestItems.map((i) => (
+                  <span key={i.productId} className="me-2 rounded-full bg-warning-soft px-2 py-0.5 font-bold text-warning">
+                    {i.productName}: {i.avgPrepMinutes} د ({i.completedItems})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
 
       {expoMode ? (
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -571,7 +663,9 @@ export const RestaurantKitchenPage: React.FC = () => {
                       </div>
 
                       <div className="mt-2 space-y-1.5">
-                        {g.items.map((item) => {
+                        {[...g.items].sort((a, b) =>
+                          (a.course ? RESTAURANT_COURSES.indexOf(a.course) : 99) - (b.course ? RESTAURANT_COURSES.indexOf(b.course) : 99)
+                          || (b.priority ?? 0) - (a.priority ?? 0)).map((item) => {
                           const next = NEXT_ACTION[item.kitchenStatus];
                           return (
                             <div key={item.id} className="rounded-lg bg-[var(--cerami-surface-2)] p-1.5 text-sm">
@@ -581,6 +675,9 @@ export const RestaurantKitchenPage: React.FC = () => {
                               </div>
                               {item.modifiers.length > 0 && <div className="text-xs text-[var(--cerami-muted)]">+ {item.modifiers.map((m) => m.name).join('، ')}</div>}
                               {(item.exclusions ?? []).length > 0 && <div className="text-xs font-black text-danger">⛔ بدون: {(item.exclusions ?? []).map((x) => x.name).join('، ')}</div>}
+                              {item.menuItemId && allergensByMenuItem[item.menuItemId] && (
+                                <div className="text-xs font-black text-danger">⚠ حساسية: {allergensByMenuItem[item.menuItemId]}</div>
+                              )}
                               {item.notes && <div className="text-xs font-medium text-warning">ملاحظة: {item.notes}</div>}
                               {item.seatNo != null && <div className="text-[11px] text-[var(--cerami-muted)]">مقعد {item.seatNo}</div>}
                               {col.key === 'DONE' && item.kitchenStatus === 'SERVED' && (
@@ -611,6 +708,35 @@ export const RestaurantKitchenPage: React.FC = () => {
                           );
                         })}
                       </div>
+
+                      {col.key !== 'DONE' && (() => {
+                        const newCourses = RESTAURANT_COURSES.filter((c) => g.items.some((i) => i.course === c && i.kitchenStatus === 'NEW'));
+                        if (newCourses.length === 0) return null;
+                        return (
+                          <div className="mt-2 flex flex-wrap items-center gap-1">
+                            <span className="text-[11px] font-bold text-muted">مراحل قادمة:</span>
+                            {newCourses.map((c) => (
+                              <Button
+                                key={c} size="sm" variant="secondary" leadingIcon={<Play size={12} />}
+                                onClick={async () => {
+                                  try {
+                                    for (const i of g.items.filter((x) => x.course === c && x.kitchenStatus === 'NEW')) {
+                                      await routeRestaurant(restaurant, 'updateKitchenStatus', i.id, 'PREPARING');
+                                    }
+                                    toast.success(`بدأت مرحلة ${RESTAURANT_COURSE_LABELS[c]} — ${g.order.orderNumber}`);
+                                  } catch (e: any) {
+                                    if (e instanceof SafeOfflineQueuedError) toast.success(e.message);
+                                    else toast.error('تعذر بدء المرحلة', e?.message);
+                                  }
+                                  void load(true);
+                                }}
+                              >
+                                بدء {RESTAURANT_COURSE_LABELS[c]}
+                              </Button>
+                            ))}
+                          </div>
+                        );
+                      })()}
 
                       {col.key !== 'DONE' && (
                         <div className="mt-2 flex flex-wrap gap-1 border-t pt-2">

@@ -11,7 +11,10 @@ import {
   RestaurantChainHqService,
   type ChainEntityStatus,
   type RestaurantChainStatus,
+  type SyncQueueStatus, type BranchConnectionStatus, type SyncConflictRow, type PolicyVersionRow,
+  type ChangeRequestRow, type PublishWaveRow, type WaveVerification, type ComplianceReport,
 } from '../../../services/domains/restaurant/RestaurantChainHqService';
+import { FormField } from '../../../components/ui/FormField';
 
 /** Central-server base URL (same resolution as the platform clients), portal appended. */
 export function getChainPortalUrl(): string {
@@ -33,12 +36,31 @@ export const RestaurantChainHqPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<RestaurantChainStatus | null>(null);
+  const [queue, setQueue] = useState<SyncQueueStatus | null>(null);
+  const [connections, setConnections] = useState<BranchConnectionStatus[]>([]);
+  const [conflicts, setConflicts] = useState<SyncConflictRow[]>([]);
+  const [policyVersions, setPolicyVersions] = useState<PolicyVersionRow[]>([]);
+  const [reqs, setReqs] = useState<ChangeRequestRow[]>([]);
+  const [waves, setWaves] = useState<PublishWaveRow[]>([]);
+  const [verification, setVerification] = useState<WaveVerification | null>(null);
+  const [compliance, setCompliance] = useState<ComplianceReport | null>(null);
+  const [permForm, setPermForm] = useState({ branchId: '', entityType: 'restaurant_menu_branch_price', canEditLocally: false, requiresApproval: true });
+  const [waveForm, setWaveForm] = useState({ name: '', branchIds: [] as string[] });
+  const [reqForm, setReqForm] = useState({ branchId: '', entityType: 'restaurant_menu_item', title: '', detail: '' });
   const canManage = can('restaurant.chain.manage');
+  const act = async (fn: () => unknown, ok: string) => { setBusy(true); try { await fn(); toast.success(ok); load(); } catch (e) { toast.error('تعذرت العملية', e instanceof Error ? e.message : undefined); } finally { setBusy(false); } };
 
   const load = useCallback(() => {
     setLoading(true);
     try {
       setStatus(service.getStatus());
+      try { setQueue(service.getSyncQueueStatus()); } catch { setQueue(null); }
+      try { setConnections(service.getBranchConnections()); } catch { setConnections([]); }
+      try { setConflicts(service.listConflicts()); } catch { setConflicts([]); }
+      try { setPolicyVersions(service.getPolicyVersions()); } catch { setPolicyVersions([]); }
+      try { setReqs(service.getChangeRequests()); } catch { setReqs([]); }
+      try { setWaves(service.getPublishWaves()); } catch { setWaves([]); }
+      try { setCompliance(service.getComplianceReport()); } catch { setCompliance(null); }
     } catch (e) {
       toast.error('تعذر تحميل حالة سلسلة المطاعم', e instanceof Error ? e.message : undefined);
     } finally {
@@ -230,6 +252,93 @@ export const RestaurantChainHqPage: React.FC = () => {
           )}
         </Card>
       </div>
+
+      <Card className="p-4">
+        <div className="mb-3 flex flex-wrap items-center gap-2"><span className="font-bold">مراقبة طوابير المزامنة والتعارضات</span>
+          {queue && <span className="text-xs text-muted">{queue.byStatus.map((s) => `${s.status}: ${s.count}`).join(' • ')}{queue.oldestPendingAgeMinutes !== null && ` — أقدم معلّقة منذ ${queue.oldestPendingAgeMinutes} دقيقة`}</span>}
+          <Button size="sm" variant="secondary" disabled={!canManage || busy} onClick={() => act(() => service.retryFailedSync(), 'أُعيدت الأحداث الفاشلة للطابور')}>إعادة محاولة الفاشلة تلقائيًا</Button></div>
+        {queue && queue.deadLetter.length > 0 && <p className="text-sm font-bold text-danger">{queue.deadLetter.length} حدث في صندوق الموتى — آخر خطأ: {queue.deadLetter[0].lastError ?? '—'}</p>}
+        {conflicts.length === 0 ? <p className="text-sm text-muted">لا تعارضات مزامنة مفتوحة.</p> : (
+          <ul className="space-y-1.5 text-sm">{conflicts.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-center gap-2 rounded border bg-warning/5 px-3 py-1.5">
+              <span>{c.entityType} — {c.entityId} من فرع {c.sourceBranchId}: {c.reason}</span>
+              <Button size="sm" variant="secondary" disabled={!canManage} onClick={() => act(() => service.resolveSyncConflict(c.id, 'KEEP_LOCAL'), 'حُل التعارض بالإبقاء على المحلي')}>إبقاء المحلي</Button>
+              <Button size="sm" variant="secondary" disabled={!canManage} onClick={() => act(() => service.resolveSyncConflict(c.id, 'ACCEPT_REMOTE'), 'حُل التعارض بقبول الوارد')}>قبول الوارد</Button>
+            </li>))}</ul>
+        )}
+      </Card>
+
+      <Card className="p-4">
+        <div className="mb-3 font-bold">آخر اتصال لكل فرع</div>
+        <DataTable ariaLabel="اتصال الفروع" columns={[
+          { key: 'b', header: 'الفرع', render: (r: BranchConnectionStatus) => <span className="font-medium">{r.branchName}</span> },
+          { key: 'd', header: 'الجهاز', render: (r: BranchConnectionStatus) => r.deviceId ? `${r.deviceName ?? r.deviceId} (${r.status})` : <span className="text-warning">لا جهاز مسجل</span> },
+          { key: 'lc', header: 'آخر اتصال', render: (r: BranchConnectionStatus) => r.lastContactAt ?? '—' },
+          { key: 'ls', header: 'آخر مزامنة', render: (r: BranchConnectionStatus) => r.lastSyncAt ?? '—' },
+        ]} rows={connections} rowKey={(r) => r.branchId} emptyTitle="لا فروع" emptyDescription="" />
+      </Card>
+
+      <Card className="space-y-4 p-4">
+        <div className="font-bold">النشر على مراحل (موجات) والتحقق من الوصول والتطبيق</div>
+        {canManage && <div className="flex flex-wrap items-end gap-2">
+          <FormField label="اسم الموجة"><input className="rounded-lg border bg-surface px-3 py-2 text-sm" value={waveForm.name} onChange={(e) => setWaveForm({ ...waveForm, name: e.target.value })} /></FormField>
+          <FormField label="الفروع المستهدفة"><span className="flex flex-wrap gap-1">{(status?.branches ?? []).map((b) => (
+            <label key={b.id} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={waveForm.branchIds.includes(b.id)} onChange={(e) => setWaveForm({ ...waveForm, branchIds: e.target.checked ? [...waveForm.branchIds, b.id] : waveForm.branchIds.filter((x) => x !== b.id) })} />{b.name}</label>))}</span></FormField>
+          <Button size="sm" variant="primary" disabled={busy || !waveForm.name.trim() || !waveForm.branchIds.length} onClick={() => act(() => service.createPublishWave(waveForm), 'أُنشئت الموجة')}>إنشاء موجة</Button>
+        </div>}
+        <ul className="space-y-1.5 text-sm">{waves.map((w) => (
+          <li key={w.id} className="flex flex-wrap items-center gap-2 rounded border bg-surface-muted/40 px-3 py-1.5">
+            <span><b>{w.name}</b> — {w.status} • {w.branchIds.length} فرع{w.publishedAt ? ` • نُشرت ${w.publishedAt}` : ''}</span>
+            {canManage && w.status === 'DRAFT' && <Button size="sm" variant="primary" disabled={busy} onClick={() => act(() => service.publishWave(w.id), 'نُشرت الموجة')}>نشر الموجة</Button>}
+            <Button size="sm" variant="secondary" onClick={() => { try { setVerification(service.getWaveVerification(w.id)); } catch (e) { toast.error('تعذر التحقق', e instanceof Error ? e.message : undefined); } }}>التحقق من الاستلام</Button>
+          </li>))}{!waves.length && <li className="text-muted">لا موجات نشر بعد.</li>}</ul>
+        {verification && <div className="text-sm"><b>تحقق موجة «{verification.wave.name}»:</b> {verification.complete ? <span className="text-success">اكتملت لجميع الفروع</span> : <span className="text-warning">لم تستلم بعد: {verification.missingBranchIds.join('، ') || '—'}</span>}
+          <ul className="mt-1 list-disc ps-5">{verification.branches.map((b) => <li key={b.branchId}>{b.branchName} — {b.received ? `استُلمت (${b.source === 'DEVICE_SYNC' ? 'مزامنة جهاز' : 'تأكيد يدوي'} ${b.receivedAt ?? ''})` : 'بانتظار الاستلام'} {canManage && !b.received && <Button size="sm" variant="secondary" onClick={() => act(() => service.markWaveBranchReceived(verification.wave.id, b.branchId), 'سُجل الاستلام')}>تسجيل استلام يدوي</Button>}</li>)}</ul></div>}
+      </Card>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Card className="space-y-3 p-4">
+          <div className="font-bold">إصدارات السياسات والرجوع للإصدار السابق</div>
+          <ul className="space-y-1.5 text-sm">{policyVersions.slice(0, 10).map((v) => (
+            <li key={v.id} className="flex flex-wrap items-center gap-2 rounded border bg-surface-muted/40 px-3 py-1.5">
+              <span>{v.entityType} — {v.createdAt}{v.note ? ` (${v.note})` : ''}</span>
+              {canManage && <Button size="sm" variant="secondary" disabled={busy} onClick={() => act(() => service.rollbackPolicy(v.entityType, v.id), 'تم الرجوع للإصدار السابق')}>رجوع لهذا الإصدار</Button>}
+            </li>))}{!policyVersions.length && <li className="text-muted">لا إصدارات سياسات محفوظة بعد — تُحفظ تلقائيًا قبل كل تعديل.</li>}</ul>
+        </Card>
+        <Card className="space-y-3 p-4">
+          <div className="font-bold">صلاحيات التعديل المحلي وطلبات الاعتماد</div>
+          {canManage && <div className="flex flex-wrap items-end gap-2">
+            <FormField label="الفرع"><select className="rounded-lg border bg-surface px-3 py-2 text-sm" value={permForm.branchId} onChange={(e) => setPermForm({ ...permForm, branchId: e.target.value })}><option value="">اختر…</option>{(status?.branches ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></FormField>
+            <FormField label="نوع البيانات"><select className="rounded-lg border bg-surface px-3 py-2 text-sm" value={permForm.entityType} onChange={(e) => setPermForm({ ...permForm, entityType: e.target.value })}>{(status?.entities ?? []).map((e) => <option key={e.entityType} value={e.entityType}>{e.label}</option>)}</select></FormField>
+            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={permForm.canEditLocally} onChange={(e) => setPermForm({ ...permForm, canEditLocally: e.target.checked })} />يسمح بالتعديل محليًا</label>
+            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={permForm.requiresApproval} onChange={(e) => setPermForm({ ...permForm, requiresApproval: e.target.checked })} />يتطلب اعتماد المقر</label>
+            <Button size="sm" variant="primary" disabled={busy || !permForm.branchId} onClick={() => act(() => service.setLocalPermission(permForm), 'حُفظت الصلاحية')}>حفظ</Button>
+          </div>}
+          <div className="flex flex-wrap items-end gap-2">
+            <FormField label="طلب تعديل محلي — الفرع"><select className="rounded-lg border bg-surface px-3 py-2 text-sm" value={reqForm.branchId} onChange={(e) => setReqForm({ ...reqForm, branchId: e.target.value })}><option value="">اختر…</option>{(status?.branches ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></FormField>
+            <FormField label="العنوان"><input className="rounded-lg border bg-surface px-3 py-2 text-sm" value={reqForm.title} onChange={(e) => setReqForm({ ...reqForm, title: e.target.value })} /></FormField>
+            <Button size="sm" variant="secondary" disabled={busy || !reqForm.branchId || !reqForm.title.trim()} onClick={() => act(() => service.submitChangeRequest({ branchId: reqForm.branchId, entityType: reqForm.entityType, title: reqForm.title, detail: reqForm.detail || undefined }), 'أُرسل الطلب')}>إرسال طلب</Button>
+          </div>
+          <ul className="space-y-1.5 text-sm">{reqs.slice(0, 10).map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center gap-2 rounded border bg-surface-muted/40 px-3 py-1.5">
+              <span>{r.title} — {r.branchId} ({r.status})</span>
+              {canManage && r.status === 'PENDING' && <><Button size="sm" variant="secondary" disabled={busy} onClick={() => act(() => service.decideChangeRequest(r.id, 'APPROVED'), 'اعتُمد الطلب')}>اعتماد</Button><Button size="sm" variant="secondary" disabled={busy} onClick={() => act(() => service.decideChangeRequest(r.id, 'REJECTED'), 'رُفض الطلب')}>رفض</Button></>}
+            </li>))}{!reqs.length && <li className="text-muted">لا طلبات تعديل محلي.</li>}</ul>
+        </Card>
+      </div>
+
+      <Card className="p-4">
+        <div className="mb-3 font-bold">تقرير الالتزام بالمعايير المركزية واختلافات الفروع{compliance && <span className="text-xs text-muted"> ({compliance.entitiesManagedByHq} من {compliance.entitiesTotal} نوع بيانات مُدار مركزيًا)</span>}</div>
+        <DataTable ariaLabel="الالتزام المركزي" columns={[
+          { key: 'b', header: 'الفرع', render: (r: ComplianceReport['branches'][number]) => <span className="font-medium">{r.branchName}</span> },
+          { key: 'bp', header: 'أسعار فروع محلية', render: (r: ComplianceReport['branches'][number]) => r.branchPriceOverrides },
+          { key: 'pl', header: 'قوائم أسعار', render: (r: ComplianceReport['branches'][number]) => r.priceLists },
+          { key: 'h', header: 'أصناف مخفية محليًا', render: (r: ComplianceReport['branches'][number]) => r.hiddenItems },
+          { key: 'p', header: 'طلبات معلقة', render: (r: ComplianceReport['branches'][number]) => r.pendingChangeRequests },
+          { key: 'v', header: 'مخالفات', render: (r: ComplianceReport['branches'][number]) => r.violations.length ? <span className="font-bold text-danger">{r.violations.join(' • ')}</span> : <span className="text-success">ملتزم</span> },
+        ]} rows={compliance?.branches ?? []} rowKey={(r) => r.branchId} emptyTitle="لا بيانات" emptyDescription="" />
+        <div className="mt-3 flex flex-wrap gap-2 text-sm"><b>تقارير موحدة:</b>{service.getUnifiedReportLinks().map((l) => <a key={l.path} href={l.path} title={l.description} className="rounded-full border bg-surface-muted/40 px-3 py-1 text-xs font-medium">{l.label}</a>)}</div>
+      </Card>
     </div>
   );
 };

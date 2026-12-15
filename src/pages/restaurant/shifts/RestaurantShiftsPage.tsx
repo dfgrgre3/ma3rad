@@ -34,7 +34,8 @@ interface OpenForm { registerId: string; openingBalance: number }
 interface CloseForm { shift: CashShift; actualEndingCash: number; notes: string; blind: boolean; denominationJson: string; managerName: string; differenceReason: string; approvalId: string }
 interface MoveForm { shiftId: string; direction: 'IN' | 'OUT'; amount: number; notes: string; counterKind: 'BANK' | 'SAFE' | 'OTHER' }
 interface ExpenseForm { shiftId: string; registerId: string; category: string; amount: number; description: string; recipient: string; costCenterId: string; attachment: string | null; attachmentName: string | null }
-interface CountForm { shiftId: string; counted: number; notes: string; result: { expected: number; difference: number } | null }
+interface CountForm { shiftId: string; counted: number; notes: string; blind: boolean; result: { expected: number; difference: number } | null }
+interface ReconState { shift: CashShift; data: { ok: boolean; issues: string[]; cashSalesRecorded: number; cashSalesPayments: number; cardSalesRecorded: number; cardSalesPayments: number; transferSalesRecorded: number; transferSalesPayments: number; billedOrders: number; openOrders: number; pendingRecipeDeductions: number }; providerCard: string }
 
 export const RestaurantShiftsPage: React.FC = () => {
   const toast = useToast();
@@ -50,6 +51,7 @@ export const RestaurantShiftsPage: React.FC = () => {
   const canApproveVariance = can('ui.cashier.cashier.approve_variance');
   const [expenseForm, setExpenseForm] = useState<ExpenseForm | null>(null);
   const [countForm, setCountForm] = useState<CountForm | null>(null);
+  const [recon, setRecon] = useState<ReconState | null>(null);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [costCenters, setCostCenters] = useState<Array<{ id: string; code: string; name: string }>>([]);
   const [tipsCfg, setTipsCfg] = useState<RestaurantTipsPoolingConfig>(() => {
@@ -179,10 +181,10 @@ export const RestaurantShiftsPage: React.FC = () => {
     try {
       await cashier.closeShift(
         closeForm.shift.id,
-        closeForm.blind ? null : closeForm.actualEndingCash,
+        closeForm.actualEndingCash,
         closeForm.notes,
         actor?.id ?? 'usr_admin',
-        closeForm.blind || !closeForm.denominationJson.trim()
+        !closeForm.denominationJson.trim()
           ? null
           : (JSON.parse(closeForm.denominationJson) as Record<string, number>),
         closeForm.managerName.trim() || undefined,
@@ -286,8 +288,9 @@ export const RestaurantShiftsPage: React.FC = () => {
           <Button size="sm" variant="secondary" leadingIcon={<ArrowDownToLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'IN', amount: 0, notes: '', counterKind: 'OTHER' })}>إيداع</Button>
           <Button size="sm" variant="secondary" leadingIcon={<ArrowUpFromLine size={13} />} onClick={() => setMoveForm({ shiftId: s.id, direction: 'OUT', amount: 0, notes: '', counterKind: 'BANK' })}>سحب</Button>
           <Button size="sm" variant="secondary" leadingIcon={<Receipt size={13} />} onClick={() => setExpenseForm({ shiftId: s.id, registerId: s.registerId, category: categories[0]?.name ?? '', amount: 0, description: '', recipient: '', costCenterId: '', attachment: null, attachmentName: null })}>مصروف</Button>
-          <Button size="sm" variant="secondary" leadingIcon={<Calculator size={13} />} onClick={() => setCountForm({ shiftId: s.id, counted: s.expectedEndingCash ?? 0, notes: '', result: null })}>جرد</Button>
-          <Button size="sm" variant="primary" leadingIcon={<Square size={13} />} onClick={() => setCloseForm({ shift: s, actualEndingCash: s.expectedEndingCash ?? 0, notes: '', blind: false, denominationJson: '', managerName: '', differenceReason: '', approvalId: '' })}>إغلاق</Button>
+          <Button size="sm" variant="secondary" leadingIcon={<Calculator size={13} />} onClick={() => setCountForm({ shiftId: s.id, counted: 0, notes: '', blind: true, result: null })}>جرد</Button>
+          <Button size="sm" variant="secondary" leadingIcon={<Receipt size={13} />} onClick={async () => { try { const data = await cashier.getRestaurantCloseReconciliation(s.id); setRecon({ shift: s, data, providerCard: '' }); } catch (e: any) { toast.error('تعذرت المطابقة', e?.message); } }}>مطابقة</Button>
+          <Button size="sm" variant="primary" leadingIcon={<Square size={13} />} onClick={() => setCloseForm({ shift: s, actualEndingCash: 0, notes: '', blind: true, denominationJson: '', managerName: '', differenceReason: '', approvalId: '' })}>إغلاق</Button>
         </div>
       ) : (
         <Button size="sm" variant="ghost" leadingIcon={<Printer size={13} />} onClick={() => { void printShiftReport(s); }}>تقرير</Button>
@@ -297,7 +300,7 @@ export const RestaurantShiftsPage: React.FC = () => {
 
   return (
     <div className="space-y-4 p-6" dir="rtl">
-      <PageHeader title="ورديات الكاشير" description="فتح وإغلاق ورديات الصناديق وعدّ النقدية"
+      <PageHeader title="ورديات الكاشير والخزينة" description="فتح وردية برصيد افتتاحي مقترح من آخر إغلاق، نقدية متوقعة وإجماليات بكل وسيلة دفع، جرد أعمى دون كشف المتوقع، فرق بسبب إلزامي واعتماد مدير مستقل، منع إغلاق مع معاملات غير مكتملة، مطابقة مزود الدفع، وإقفال يومي وأداء كاشير — كل مبلغ مرتبط بفاتورة أو حركة أو مستند"
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <select className="rounded-lg border px-2 py-1 text-xs" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
@@ -324,6 +327,30 @@ export const RestaurantShiftsPage: React.FC = () => {
         <StatCard label="خزائن نشطة" value={registers.length} />
         <StatCard label="إجمالي المبيعات النقدية (مفتوحة)" value={currency.format(activeShifts.reduce((s, x) => s + (x.totalSalesCash ?? 0), 0))} />
       </div>
+
+      <Card className="p-4">
+        <h3 className="mb-2 text-sm font-bold">الإقفال اليومي وأداء الكاشير (من الورديات المعروضة)</h3>
+        {(() => {
+          const todayStr = new Date().toDateString();
+          const closedToday = shifts.filter((s) => s.status !== 'OPEN' && s.closedAt && new Date(s.closedAt).toDateString() === todayStr);
+          const netDiff = closedToday.reduce((sum, s) => sum + (s.cashDifference ?? 0), 0);
+          const byCashier = new Map<string, { name: string; count: number; sales: number; shortages: number; overages: number; net: number }>();
+          for (const s of shifts.filter((x) => x.status !== 'OPEN')) {
+            const cur = byCashier.get(s.userName) ?? { name: s.userName, count: 0, sales: 0, shortages: 0, overages: 0, net: 0 };
+            cur.count++; cur.sales += (s.totalSalesCash ?? 0) + (s.totalSalesCard ?? 0) + (s.totalSalesTransfer ?? 0);
+            if ((s.cashDifference ?? 0) < 0) cur.shortages++; if ((s.cashDifference ?? 0) > 0) cur.overages++;
+            cur.net += s.cashDifference ?? 0; byCashier.set(s.userName, cur);
+          }
+          return (
+            <div className="space-y-2 text-sm">
+              <p>ورديات أُغلقت اليوم: <b>{closedToday.length}</b> • صافي فروقها: <b className={netDiff < 0 ? 'text-danger' : netDiff > 0 ? 'text-success' : ''}>{currency.format(netDiff)}</b> • مبيعاتها النقدية: <b>{currency.format(closedToday.reduce((sum, s) => sum + (s.totalSalesCash ?? 0), 0))}</b></p>
+              {[...byCashier.values()].length === 0 ? <p className="text-muted text-xs">لا ورديات مغلقة في القائمة الحالية.</p> : [...byCashier.values()].map((c) => (
+                <p key={c.name} className="text-xs">• {c.name}: {c.count} وردية مغلقة • مبيعات {currency.format(c.sales)} • عجز ×{c.shortages} • زيادة ×{c.overages} • صافي <b className={c.net < 0 ? 'text-danger' : c.net > 0 ? 'text-success' : ''}>{currency.format(c.net)}</b></p>
+              ))}
+            </div>
+          );
+        })()}
+      </Card>
 
       {/* Tips Pooling */}
       <Card className="p-4">
@@ -396,17 +423,14 @@ export const RestaurantShiftsPage: React.FC = () => {
               <div className="flex justify-between"><span>الرصيد المتوقع</span><b>{closeForm.blind ? '— (وهمي)' : currency.format(closeForm.shift.expectedEndingCash ?? 0)}</b></div>
               <div className="flex justify-between"><span>مبيعات نقدية</span><b>{currency.format(closeForm.shift.totalSalesCash ?? 0)}</b></div>
             </div>
-            {closeForm.blind ? (
+            {closeForm.blind && (
               <p className="rounded-lg bg-[var(--cerami-surface-2)] px-3 py-2 text-[11px] font-bold text-ink-secondary">
-                وضع الإغلاق الظاهري: لا يُظهر المبلغ المتوقع ولا يُدخل العد النقدي.
+                جرد أعمى: عُدّ النقدية فعليًا دون رؤية المتوقع؛ يُحسب الفرق ويُعتمد عند الإغلاق.
               </p>
-            ) : (
-              <>
-                <FormField label="النقد الفعلي بعد العد" required>
-                  <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={closeForm.actualEndingCash} onChange={(e) => setCloseForm({ ...closeForm, actualEndingCash: Number(e.target.value) })} />
-                </FormField>
-              </>
             )}
+            <FormField label="النقد الفعلي بعد العد" required>
+              <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={closeForm.actualEndingCash} onChange={(e) => setCloseForm({ ...closeForm, actualEndingCash: Number(e.target.value) })} />
+            </FormField>
             <FormField label="عدّ فئات النقد (JSON — اختياري)">
               <textarea
                 className="h-20 w-full rounded-lg border px-2 py-1.5 font-mono text-xs"
@@ -490,11 +514,36 @@ export const RestaurantShiftsPage: React.FC = () => {
         })()}
       </Modal>
 
+      <Modal open={!!recon} onClose={() => setRecon(null)} title={recon ? `مطابقة الوردية ${recon.shift.shiftNumber}` : ''} size="md"
+        footer={<Button variant="secondary" onClick={() => setRecon(null)}>إغلاق</Button>}>
+        {recon && (
+          <div className="space-y-2 text-sm">
+            <p>فواتير مطعم مفوترة: <b>{recon.data.billedOrders}</b> • طلبات مفتوحة: <b className={recon.data.openOrders ? 'text-danger' : ''}>{recon.data.openOrders}</b> • استهلاك وصفة فاشل: <b className={recon.data.pendingRecipeDeductions ? 'text-danger' : ''}>{recon.data.pendingRecipeDeductions}</b></p>
+            <p>نقدي — مسجل بالوردية: <b>{currency.format(recon.data.cashSalesRecorded)}</b> مقابل دفعات الفواتير: <b>{currency.format(recon.data.cashSalesPayments)}</b></p>
+            <p>بطاقة — مسجل: <b>{currency.format(recon.data.cardSalesRecorded)}</b> مقابل دفعات: <b>{currency.format(recon.data.cardSalesPayments)}</b></p>
+            <p>تحويلات — مسجل: <b>{currency.format(recon.data.transferSalesRecorded)}</b> مقابل دفعات: <b>{currency.format(recon.data.transferSalesPayments)}</b></p>
+            <FormField label="إجمالي البطاقة حسب تقرير مزود الدفع (تسوية المزود)" hint="قارنه بمجموع دفعات البطاقة أعلاه لكشف أي فرق تحصيل">
+              <input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={recon.providerCard} onChange={(e) => setRecon({ ...recon, providerCard: e.target.value })} />
+            </FormField>
+            {recon.providerCard !== '' && (
+              <p className={Math.abs(Number(recon.providerCard) - recon.data.cardSalesPayments) > 0.005 ? 'font-bold text-danger' : 'font-bold text-success'}>
+                فرق مزود الدفع: {currency.format(Number(recon.providerCard) - recon.data.cardSalesPayments)}
+              </p>
+            )}
+            {recon.data.issues.length ? <div className="rounded bg-danger-soft p-2 text-danger text-xs">{recon.data.issues.map((i, ix) => <p key={ix}>⛔ {i}</p>)}<p className="mt-1">الإغلاق محظور حتى زوال هذه الموانع.</p></div> : <p className="text-success font-bold">المطابقة الداخلية سليمة ✓</p>}
+          </div>
+        )}
+      </Modal>
+
       <Modal open={!!countForm} onClose={() => setCountForm(null)} title="جرد الصندوق (بدون إغلاق)" size="sm"
         footer={<><Button variant="secondary" onClick={() => setCountForm(null)}>إغلاق</Button><Button variant="primary" loading={busy} onClick={saveCount}>تسجيل الجرد</Button></>}>
         {countForm && (
           <div className="space-y-3">
             <FormField label="النقد المعدود" required><input type="number" min={0} step="0.01" className="w-full rounded-lg border px-2 py-1.5" value={countForm.counted} onChange={(e) => setCountForm({ ...countForm, counted: Number(e.target.value), result: null })} /></FormField>
+            <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold">
+              <input type="checkbox" checked={countForm.blind} onChange={(e) => setCountForm({ ...countForm, blind: e.target.checked })} />
+              جرد أعمى — لا يُكشف المتوقع قبل إدخال العد
+            </label>
             <FormField label="ملاحظات"><input className="w-full rounded-lg border px-2 py-1.5" value={countForm.notes} onChange={(e) => setCountForm({ ...countForm, notes: e.target.value })} /></FormField>
             {countForm.result && (
               <div className="rounded-lg bg-[var(--cerami-surface-2)] p-3 text-sm">

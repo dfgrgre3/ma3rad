@@ -2,7 +2,8 @@ import type { User } from '../../../types';
 
 /** Widgets that can be shown/hidden/reordered on the restaurant home dashboard. */
 export type DashboardWidgetId =
-  | 'quickActions' | 'alerts' | 'kpis' | 'modelKpis' | 'liveOps' | 'insights'
+  | 'decisions' | 'quickActions' | 'alerts' | 'kpis' | 'profitability' | 'branches' | 'forecast'
+  | 'modelKpis' | 'liveOps' | 'insights'
   | 'salesAnalysis' | 'menuPerformance' | 'inventory' | 'staff' | 'operations' | 'floor';
 
 export interface DashboardWidgetMeta {
@@ -13,9 +14,13 @@ export interface DashboardWidgetMeta {
 }
 
 export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
+  { id: 'decisions', label: 'مركز القرارات — ماذا يحدث ولماذا وما الإجراء', anyOf: ['restaurant.view'] },
   { id: 'quickActions', label: 'اختصارات سريعة', anyOf: ['restaurant.view'] },
   { id: 'alerts', label: 'التنبيهات والإجراءات المطلوبة', anyOf: ['restaurant.view'] },
   { id: 'kpis', label: 'مؤشرات الأداء الرئيسية', anyOf: ['restaurant.reports.view', 'restaurant.view'] },
+  { id: 'profitability', label: 'الربحية والتكلفة والهدف', anyOf: ['restaurant.reports.view'] },
+  { id: 'branches', label: 'متابعة الفروع لحظياً', anyOf: ['restaurant.view'] },
+  { id: 'forecast', label: 'توقع المبيعات والطلب والمخزون', anyOf: ['restaurant.reports.view'] },
   { id: 'modelKpis', label: 'مؤشرات نموذج التشغيل', anyOf: ['restaurant.reports.view'] },
   { id: 'liveOps', label: 'حالة التشغيل المباشر', anyOf: ['restaurant.view'] },
   { id: 'insights', label: 'الذكاء والتحليل', anyOf: ['restaurant.reports.view'] },
@@ -43,6 +48,14 @@ export const DASHBOARD_ITEMS: DashboardItemMeta[] = [
   { id: 'kpi.expenses', widget: 'kpis', label: 'المصروفات' },
   { id: 'kpi.openOrders', widget: 'kpis', label: 'الطلبات المفتوحة' },
   { id: 'kpi.topItem', widget: 'kpis', label: 'الأكثر مبيعاً' },
+  { id: 'kpi.meals', widget: 'kpis', label: 'عدد الوجبات المباعة' },
+  { id: 'kpi.turnover', widget: 'kpis', label: 'معدل دوران الطاولات' },
+  { id: 'kpi.grossProfit', widget: 'kpis', label: 'مجمل الربح' },
+  { id: 'prof.foodCost', widget: 'profitability', label: 'تكلفة الطعام Food Cost' },
+  { id: 'prof.labor', widget: 'profitability', label: 'تكلفة العمالة Labor Cost' },
+  { id: 'prof.contribution', widget: 'profitability', label: 'هامش المساهمة' },
+  { id: 'prof.expenseRatio', widget: 'profitability', label: 'نسبة المصروفات' },
+  { id: 'prof.target', widget: 'profitability', label: 'هدف مبيعات الفترة' },
   { id: 'sales.summary', widget: 'salesAnalysis', label: 'ملخص المبيعات (البطاقات الأربع)' },
   { id: 'sales.daily', widget: 'salesAnalysis', label: 'مخطط المبيعات اليومية' },
   { id: 'sales.branch', widget: 'salesAnalysis', label: 'المبيعات حسب الفرع' },
@@ -66,6 +79,7 @@ export const DASHBOARD_ITEMS: DashboardItemMeta[] = [
   { id: 'live.occupied', widget: 'liveOps', label: 'طاولات مشغولة' },
   { id: 'live.available', widget: 'liveOps', label: 'طاولات متاحة' },
   { id: 'live.reservations', widget: 'liveOps', label: 'حجوزات قادمة' },
+  { id: 'live.stations', widget: 'liveOps', label: 'المحطات المزدحمة الآن' },
   { id: 'menu.chips', widget: 'menuPerformance', label: 'ملخص تصنيفات المنيو' },
   { id: 'menu.table', widget: 'menuPerformance', label: 'جدول الأصناف' },
   { id: 'inv.pending', widget: 'inventory', label: 'طلبات شراء معلقة' },
@@ -76,7 +90,10 @@ export const DASHBOARD_ITEMS: DashboardItemMeta[] = [
   { id: 'inv.out', widget: 'inventory', label: 'مواد نفدت' },
   { id: 'inv.low', widget: 'inventory', label: 'وصلت لحد إعادة الطلب' },
   { id: 'inv.table', widget: 'inventory', label: 'جدول الأصناف تحت الحد' },
+  { id: 'inv.waste', widget: 'inventory', label: 'الهالك المعتمد' },
   { id: 'staff.workforce', widget: 'staff', label: 'الحضور (موجودون/متأخرون/غائبون)' },
+  { id: 'staff.coverage', widget: 'staff', label: 'التغطية التشغيلية' },
+  { id: 'staff.labor', widget: 'staff', label: 'تكلفة العمالة' },
   { id: 'staff.feedback', widget: 'staff', label: 'تقييمات العملاء' },
   { id: 'staff.table', widget: 'staff', label: 'جدول مبيعات الموظفين' },
   { id: 'ops.orders', widget: 'operations', label: 'آخر الطلبات' },
@@ -110,11 +127,25 @@ export const buildDefaultLayout = (): DashboardLayout => ({
   hidden: [],
 });
 
+/** New executive widgets are inserted after their anchor instead of buried at the end of saved layouts. */
+const INSERT_AFTER: Partial<Record<DashboardWidgetId, DashboardWidgetId>> = {
+  decisions: 'alerts',
+  profitability: 'kpis',
+  branches: 'profitability',
+  forecast: 'insights',
+};
+
 /** Drop unknown widget ids and append widgets added in newer versions. */
 export const normalizeLayout = (layout: DashboardLayout): DashboardLayout => {
   const known = new Set<string>(ALL_IDS);
   const order = layout.order.filter((id, i, arr) => known.has(id) && arr.indexOf(id) === i);
-  for (const id of ALL_IDS) if (!order.includes(id)) order.push(id);
+  for (const id of ALL_IDS) {
+    if (order.includes(id)) continue;
+    const anchor = INSERT_AFTER[id];
+    const at = anchor ? order.indexOf(anchor) : -1;
+    if (at >= 0) order.splice(at + 1, 0, id);
+    else order.push(id);
+  }
   return {
     ...layout,
     order,
@@ -146,7 +177,68 @@ export const parseLayoutStore = (raw: string | null): DashboardLayoutStore | nul
 
 const fallbackStore = (): DashboardLayoutStore => ({ layouts: [buildDefaultLayout()], defaultId: DEFAULT_LAYOUT_ID });
 
-/** User layouts win; otherwise the role template, otherwise the built-in layout. */
+export type DashboardRolePresetKey = 'owner' | 'generalManager' | 'branchManager' | 'kitchenManager' | 'cashier';
+
+export interface DashboardRolePreset {
+  key: DashboardRolePresetKey;
+  label: string;
+  order: DashboardWidgetId[];
+  hidden: DashboardWidgetId[];
+}
+
+const ALL_WIDGETS: DashboardWidgetId[] = [...ALL_IDS];
+
+/** Built-in per-role dashboards. Permission filtering still applies at render time. */
+export const DASHBOARD_ROLE_PRESETS: DashboardRolePreset[] = [
+  {
+    key: 'owner', label: 'مالك النشاط',
+    order: ['decisions', 'kpis', 'profitability', 'branches', 'forecast', 'alerts', 'insights', 'salesAnalysis', 'menuPerformance', 'inventory', 'staff', 'liveOps', 'operations', 'floor', 'modelKpis', 'quickActions'],
+    hidden: [],
+  },
+  {
+    key: 'generalManager', label: 'المدير العام',
+    order: ['decisions', 'branches', 'kpis', 'profitability', 'forecast', 'liveOps', 'alerts', 'staff', 'inventory', 'salesAnalysis', 'insights', 'menuPerformance', 'operations', 'floor', 'modelKpis', 'quickActions'],
+    hidden: [],
+  },
+  {
+    key: 'branchManager', label: 'مدير الفرع',
+    order: ['kpis', 'decisions', 'profitability', 'liveOps', 'staff', 'inventory', 'alerts', 'forecast', 'salesAnalysis', 'insights', 'menuPerformance', 'operations', 'floor', 'branches', 'modelKpis', 'quickActions'],
+    hidden: [],
+  },
+  {
+    key: 'kitchenManager', label: 'مدير المطبخ',
+    order: ['liveOps', 'decisions', 'kpis', 'menuPerformance', 'inventory', 'forecast', 'alerts', 'insights', 'profitability', 'staff', 'operations', 'floor', 'quickActions', 'salesAnalysis', 'branches', 'modelKpis'],
+    hidden: ['branches', 'modelKpis'],
+  },
+  {
+    key: 'cashier', label: 'الكاشير',
+    order: ['quickActions', 'liveOps', 'operations', 'floor', 'alerts', 'decisions', 'kpis', 'insights', 'inventory', 'staff', 'salesAnalysis', 'menuPerformance', 'profitability', 'branches', 'forecast', 'modelKpis'],
+    hidden: ['profitability', 'branches', 'forecast', 'menuPerformance', 'inventory', 'staff', 'insights', 'salesAnalysis', 'modelKpis'],
+  },
+];
+
+/** Map any system role spelling (OWNER / RESTAURANT_OWNER / SAAS_OWNER / CASHIER …) to a preset. */
+export const getDashboardRolePreset = (role?: string | null): DashboardRolePreset | null => {
+  if (!role) return null;
+  const normalized = role.toUpperCase().replace(/^(RESTAURANT_|SAAS_)/, '');
+  const key: DashboardRolePresetKey | null =
+    normalized === 'OWNER' || normalized === 'ADMIN' || normalized === 'SUPER_ADMIN' ? 'owner'
+    : normalized === 'GENERAL_MANAGER' || normalized === 'MANAGER' ? 'generalManager'
+    : normalized === 'BRANCH_MANAGER' ? 'branchManager'
+    : normalized === 'KITCHEN_MANAGER' || normalized === 'CHEF' ? 'kitchenManager'
+    : normalized === 'CASHIER' ? 'cashier'
+    : null;
+  return key ? DASHBOARD_ROLE_PRESETS.find((p) => p.key === key) ?? null : null;
+};
+
+export const buildRolePresetLayout = (preset: DashboardRolePreset): DashboardLayout => ({
+  id: `preset-${preset.key}`,
+  name: `تخطيط ${preset.label}`,
+  order: [...new Set([...preset.order, ...ALL_WIDGETS])],
+  hidden: [...preset.hidden],
+});
+
+/** User layouts win; otherwise the saved role template, then the built-in role preset, otherwise the default layout. */
 export const loadLayoutStore = (user: User | null): { store: DashboardLayoutStore; fromRole: boolean } => {
   try {
     const own = parseLayoutStore(localStorage.getItem(userKey(user)));
@@ -154,6 +246,11 @@ export const loadLayoutStore = (user: User | null): { store: DashboardLayoutStor
     const role = parseLayoutStore(localStorage.getItem(roleKey(user)));
     if (role) return { store: role, fromRole: true };
   } catch { /* storage unavailable */ }
+  const preset = getDashboardRolePreset(user?.role);
+  if (preset) {
+    const layout = buildRolePresetLayout(preset);
+    return { store: { layouts: [layout], defaultId: layout.id }, fromRole: true };
+  }
   return { store: fallbackStore(), fromRole: false };
 };
 

@@ -8,7 +8,7 @@ import { useDashboardExport } from './useDashboardExport';
 import type { useRestaurantDashboardBase } from './useRestaurantDashboardBase';
 
 export function useRestaurantDashboardPart2(s: ReturnType<typeof useRestaurantDashboardBase>) {
-  const { alerts, branchAccess, branchId, branches, can, canPurchase, kpis, liveService, load, menuReport, operatingModelService, orders, overview, period, previousDaily, range, rangeLabel, reports, service, setBranchId, setLiveOps, setTables, toast } = s;
+  const { alerts, branchAccess, branchId, branches, can, canPurchase, executive, kpis, liveService, load, menuReport, operatingModelService, orders, overview, period, previousDaily, range, rangeLabel, reports, service, setBranchId, setLiveOps, setTables, tables, toast } = s;
   useEffect(() => { load(); }, [load]);
 
   // Keep live operations fresh without re-running the heavy period reports.
@@ -44,8 +44,8 @@ export function useRestaurantDashboardPart2(s: ReturnType<typeof useRestaurantDa
   };
 
   const branchName = branches.find((b) => b.id === branchId)?.name ?? 'الفرع الحالي';
-  const { canExport, buildExportOptions, handleExport } = useDashboardExport({ toast, liveService, branchId, kpis, overview, orders, range, rangeLabel, branchName });
-  const { cmp, topItem, operatingModel, canFinance, canViewInventory, cogs, profitIncomplete, profitValue, marginPct, dailyChart, hourChart, pieData } = useDashboardDerived({ can, operatingModelService, overview, orders, menuReport, previousDaily });
+  const { canExport, buildExportOptions, handleExport } = useDashboardExport({ toast, liveService, branchId, kpis, overview, orders, range, rangeLabel, branchName, executive });
+  const { cmp, topItem, operatingModel, canFinance, canViewInventory, cogs, profitIncomplete, profitValue, marginPct, dailyChart, hourChart, pieData, grossProfit, invoiceCogs, foodCostPctInvoice, foodCostPctRecipe, laborCost, laborPct, contributionMargin, contributionPct, expenseRatioPct, waste, wastePct, mealsSold, dineInOrders, tableTurnover } = useDashboardDerived({ can, operatingModelService, overview, orders, menuReport, previousDaily, executive, activeTables: tables.length });
   const quickActions: QuickAction[] = [
     { id: 'order', label: 'طلب جديد', path: '/restaurant/pos', allowed: can('restaurant.orders.create') },
     { id: 'reservation', label: 'حجز جديد', path: '/restaurant/reservations', allowed: can('restaurant.reservations.manage') },
@@ -77,5 +77,19 @@ export function useRestaurantDashboardPart2(s: ReturnType<typeof useRestaurantDa
     quickActions,
     switchBranch,
     topItem,
+    grossProfit,
+    invoiceCogs,
+    foodCostPctInvoice,
+    foodCostPctRecipe,
+    laborCost,
+    laborPct,
+    contributionMargin,
+    contributionPct,
+    expenseRatioPct,
+    waste,
+    wastePct,
+    mealsSold,
+    dineInOrders,
+    tableTurnover,
   };
 }

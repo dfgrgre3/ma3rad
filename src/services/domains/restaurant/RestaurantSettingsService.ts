@@ -2,6 +2,7 @@ import { DatabaseManager } from '../../../database/repositories/databaseManager'
 import { AuthService } from '../auth/AuthService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+import { writeAuditLog } from '../security/auditWriter';
 
 /**
  * Restaurant-wide settings persisted in `system_settings` under the
@@ -241,6 +242,8 @@ export interface RestaurantKdsHelpAlert {
   orderNumber: string;
   station: string;
   at: string;
+  /** Why help was requested (e.g. ingredient stock-out at preparation start). */
+  reason?: string;
 }
 
 export const RESTAURANT_SETTINGS_DEFAULTS: RestaurantSettingsValues = {
@@ -358,6 +361,8 @@ function assertRange(label: string, value: number, min: number, max: number): vo
 
 export class RestaurantSettingsService {
   private db = DatabaseManager.getInstance();
+  getIntegrations: any;
+  saveIntegrations: any;
 
   private actor() {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -392,7 +397,12 @@ export class RestaurantSettingsService {
       'restaurant.manage',
       'restaurant.view',
     ]);
-    return this.readAll();
+    const all = this.readAll();
+    // Secrets are never returned in clear text to non-settings managers.
+    if (!PermissionService.can(actor, 'restaurant.settings.manage') && all.qrProxySecret) {
+      all.qrProxySecret = `•••${all.qrProxySecret.slice(-4)}`;
+    }
+    return all;
   }
 
   /** Operational subset needed by POS/KDS — available to anyone who can work orders. */
@@ -488,6 +498,8 @@ export class RestaurantSettingsService {
       tipPresets: parseTipPresets(values.tipPresets).join(','),
       roundingMode: (['NONE', 'HALF', 'ONE'] as const).includes(values.roundingMode) ? values.roundingMode : 'NONE',
     };
+    const before = this.readAll();
+    const changedKeys = (Object.keys(SETTINGS_KEYS) as Array<keyof RestaurantSettingsValues>).filter((k) => String((before as any)[k]) !== String((normalized as any)[k]));
     this.db.executeTransaction((d) => {
       (Object.keys(SETTINGS_KEYS) as Array<keyof RestaurantSettingsValues>).forEach((k) => {
         const v = normalized[k];
@@ -497,6 +509,14 @@ export class RestaurantSettingsService {
         ]);
       });
     });
+    if (changedKeys.length) {
+      writeAuditLog({
+        userId: actor.id, userName: actor.fullName, action: 'تعديل إعدادات مطعم عامة', module: 'RESTAURANT', recordId: 'restaurant-settings',
+        oldValues: JSON.stringify(Object.fromEntries(changedKeys.map((k) => [k, (before as any)[k]]))),
+        newValues: JSON.stringify(Object.fromEntries(changedKeys.map((k) => [k, (normalized as any)[k]]))),
+        source: 'RESTAURANT',
+      });
+    }
   }
 
   // ── JSON document settings ────────────────────────────────────────────
@@ -596,6 +616,20 @@ export class RestaurantSettingsService {
       key,
       JSON.stringify(value ?? null),
     ]);
+    // Audit configuration-grade documents (not high-frequency operational docs like held orders/KDS flags).
+    const AUDITED_DOCS = new Set<string>([
+      RestaurantSettingsService.DOC_KEYS.printTax, RestaurantSettingsService.DOC_KEYS.taxRules,
+      RestaurantSettingsService.DOC_KEYS.discountPolicy, RestaurantSettingsService.DOC_KEYS.financeAccountMapping,
+      RestaurantSettingsService.DOC_KEYS.happyHour, RestaurantSettingsService.DOC_KEYS.multiMenus,
+      RestaurantSettingsService.DOC_KEYS.timePriceRules, RestaurantSettingsService.DOC_KEYS.tipsPooling,
+      RestaurantSettingsService.DOC_KEYS.printRouting,
+    ]);
+    if (AUDITED_DOCS.has(key)) {
+      writeAuditLog({
+        userId: actor.id, userName: actor.fullName, action: 'تعديل وثيقة إعدادات مطعم', module: 'RESTAURANT', recordId: key,
+        newValues: JSON.stringify({ key }), source: 'RESTAURANT',
+      });
+    }
   }
 
   public getPrintTaxConfig(): RestaurantPrintTaxConfig {

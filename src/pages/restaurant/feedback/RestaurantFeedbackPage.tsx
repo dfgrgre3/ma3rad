@@ -59,13 +59,14 @@ export const RestaurantFeedbackPage: React.FC = () => {
   const [newEmployee, setNewEmployee] = useState('');
   const [staff, setStaff] = useState<Array<{ id: string; name: string }>>([]);
   const [stats, setStats] = useState<RestaurantRecoveryStats | null>(null);
+  const [analytics, setAnalytics] = useState<ReturnType<RestaurantEngagementService['getFeedbackAnalytics']> | null>(null);
   const [compFor, setCompFor] = useState<RestaurantFeedback | null>(null);
   const [compType, setCompType] = useState<RestaurantCompensationType>('POINTS');
   const [compValue, setCompValue] = useState('');
   const [compNote, setCompNote] = useState('');
 
   const load = () => {
-    try { setItems(service.getFeedback()); setStats(service.getRecoveryStats()); setError(null); try { setStaff(service.getComplaintStaff()); } catch { /* اختياري */ } }
+    try { setItems(service.getFeedback()); setStats(service.getRecoveryStats()); setError(null); try { setStaff(service.getComplaintStaff()); } catch { /* اختياري */ } try { setAnalytics(service.getFeedbackAnalytics()); } catch { setAnalytics(null); } }
     catch (e) { setError(e instanceof Error ? e.message : 'تعذر تحميل التقييمات.'); }
     finally { setLoading(false); }
   };
@@ -215,6 +216,14 @@ export const RestaurantFeedbackPage: React.FC = () => {
             <div className="rounded-lg bg-muted/30 p-2"><div className="text-lg font-extrabold">{stats.byCategory[0] ? (CATEGORIES[stats.byCategory[0].category as RestaurantComplaintCategory] ?? 'غير محدد') : '—'}</div>أكثر سبب شكاوى</div>
           </div>
         )}
+        {analytics && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className={analytics.slaBreached ? 'font-bold text-danger' : ''}>تجاوز SLA: {analytics.slaBreached}</span>
+            {analytics.byChannel.slice(0, 4).map((c) => <span key={c.key} className="rounded-full bg-muted/40 px-2 py-0.5">{c.key}: {c.count}</span>)}
+            {analytics.byItem.slice(0, 4).map((c) => <span key={c.key} className="rounded-full bg-muted/40 px-2 py-0.5">صنف {c.key}: {c.count}</span>)}
+            <Button size="sm" variant="secondary" onClick={() => act(async () => { const n = await service.escalateBreaching(); toast.success(`صُعّدت ${n} شكوى متجاوزة`); }, 'تم التصعيد.')}>تصعيد المتجاوزة للـSLA</Button>
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <input className="rounded-lg border px-2 py-1" placeholder="بحث: عميل / تعليق / رقم طلب" value={search} onChange={(e) => setSearch(e.target.value)} />
           <label className="flex items-center gap-1">من <input type="date" className="rounded-lg border px-2 py-1" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
@@ -238,6 +247,9 @@ export const RestaurantFeedbackPage: React.FC = () => {
                       : <span className="text-[10px] text-muted">طلب #{f.orderNumber}</span>
                   )}
                   {f.isComplaint && <span className="flex items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger"><Flag className="h-3 w-3" />شكوى</span>}
+                  {f.isComplaint && <span className="rounded-full bg-muted/40 px-2 py-0.5 text-[10px]">{f.priority} · {f.severity}{f.slaDueAt ? ` · SLA ${new Date(f.slaDueAt).toLocaleString('ar-EG')}` : ''}{f.sourceChannel ? ` · ${f.sourceChannel}` : ''}</span>}
+                  {f.slaBreached && <span className="rounded-full bg-danger px-2 py-0.5 text-[10px] font-bold text-white">⛔ تجاوز SLA{f.escalatedAt ? ' (مصعّدة)' : ''}</span>}
+                  {f.rootCause && <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10px] text-success" title={f.rootCause}>سبب جذري موثق</span>}
                   <span className="text-[10px] text-muted">{new Date(f.createdAt).toLocaleString('ar-EG')}</span>
                 </div>
                 {SUB_RATINGS.some(([k]) => f[k]) && (
@@ -249,7 +261,17 @@ export const RestaurantFeedbackPage: React.FC = () => {
                 {f.isComplaint && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     <select className="rounded-lg border px-2 py-1" value={f.status}
-                      onChange={(e) => act(async () => await service.updateComplaint(f.id, { status: e.target.value as RestaurantComplaintStatus }), 'تم تحديث الحالة.')}>
+                      onChange={(e) => act(async () => {
+                        const st = e.target.value as RestaurantComplaintStatus;
+                        let rootCause = f.rootCause ?? undefined;
+                        if ((st === 'RESOLVED' || st === 'CLOSED') && !rootCause) {
+                          const entered = window.prompt('سبب الجذر وإجراء المعالجة الموثق (إلزامي قبل الإغلاق/الحل):');
+                          if (!entered?.trim()) throw new Error('أدخل سبب الجذر أولًا.');
+                          rootCause = entered.trim();
+                        }
+                        if (st === 'CLOSED' && f.followUpRating == null) throw new Error('لا إغلاق نهائي قبل قياس رضا العميل بعد المعالجة (سجّل تقييم المتابعة) — أو أبقِها «تم الحل».');
+                        await service.updateComplaint(f.id, { status: st, rootCause });
+                      }, 'تم تحديث الحالة.')}>
                       {Object.entries(STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
                     <select className="rounded-lg border px-2 py-1" value={f.category ?? ''}

@@ -54,8 +54,11 @@ export const RestaurantCustomersPage: React.FC = () => {
   const [rewardsList, setRewardsList] = useState<LoyaltyReward[]>([]);
   const [rewardTarget, setRewardTarget] = useState<LoyaltyReward | null>(null);
   const [profileForm, setProfileForm] = useState<{ allergies: string; foodPreferences: string } | null>(null);
+  const [duplicates, setDuplicates] = useState<Array<{ key: string; basis: string; customers: Array<{ id: string; name: string; ordersCount: number; totalSpent: number }> }>>([]);
 
   const load = () => {
+    try { setRows(crm.getCustomers(search || undefined, showHidden)); setError(null); } catch { /* handled below */ }
+    try { setDuplicates(crm.getDuplicateCustomers()); } catch { setDuplicates([]); }
     try { setRows(crm.getCustomers(search || undefined, showHidden)); setError(null); }
     catch (e) { setError(e instanceof Error ? e.message : 'تعذر تحميل العملاء.'); }
     finally { setLoading(false); }
@@ -154,6 +157,8 @@ export const RestaurantCustomersPage: React.FC = () => {
     { key: 'avg', header: 'متوسط الفاتورة', align: 'end', render: (r) => fmt(r.avgInvoice) },
     { key: 'points', header: 'نقاط الولاء', align: 'end', render: (r) => <span className="font-extrabold text-primary">{r.loyaltyPoints}</span> },
     { key: 'last', header: 'آخر طلب', render: (r) => fmtDate(r.lastOrderAt) },
+    { key: 'seg', header: 'الشريحة/المخاطر', render: (r) => <span className="text-xs">{({ VIP: 'VIP', REGULAR: 'منتظم', NEW: 'جديد', AT_RISK: 'معرّض للغياب', DORMANT: 'خامل' } as const)[r.segment]}{r.churnRisk === 'HIGH' ? <span className="block font-bold text-danger">خطر فقدان مرتفع</span> : r.churnRisk === 'MEDIUM' ? <span className="block text-warning">خطر متوسط</span> : null}<span className="block text-muted">كل {r.avgVisitIntervalDays ?? '—'} يوم • منذ {r.daysSinceLastOrder ?? '—'} يوم</span></span> },
+    { key: 'consent', header: 'موافقة تسويق', render: (r) => <span className="text-xs">{r.marketingOptIn === true ? 'موافق ✓' : r.marketingOptIn === false ? 'مرفوض ✗' : 'غير محددة'}</span> },
     {
       key: 'actions', header: '', render: (r) => (
         <div className="flex flex-wrap gap-1">
@@ -210,6 +215,26 @@ export const RestaurantCustomersPage: React.FC = () => {
         <Card><div className="text-[11px] text-muted">متوسط الفاتورة</div><div className="text-xl font-extrabold">{fmt(totalOrders ? totalSpent / totalOrders : 0)}</div></Card>
       </div>
 
+      {duplicates.length > 0 && (
+        <Card className="border-warning">
+          <div className="mb-2 text-sm font-bold text-warning">عملاء مكررون محتملون ({duplicates.length} مجموعة — بنفس الهاتف/البريد)</div>
+          {duplicates.slice(0, 10).map((g) => {
+            const primary = [...g.customers].sort((a, b) => b.totalSpent - a.totalSpent)[0];
+            return (
+              <div key={`${g.basis}|${g.key}`} className="flex flex-wrap items-center gap-2 border-t py-1.5 text-sm">
+                <span className="text-xs text-muted">{g.basis === 'phone' ? 'هاتف' : 'بريد'}: {g.key}</span>
+                {g.customers.map((cu) => <span key={cu.id} className={cu.id === primary.id ? 'font-bold' : ''}>{cu.name} ({cu.ordersCount} طلب • {fmt(cu.totalSpent)}){cu.id === primary.id ? ' ★ الأساسي' : ''}</span>)}
+                <Button size="sm" variant="secondary" onClick={async () => {
+                  if (!window.confirm(`دمج ${g.customers.length - 1} حساب في العميل الأساسي «${primary.name}»؟ ستُنقل الطلبات والنقاط والسجل إليه ويُعطَّل المكرر.`)) return;
+                  try { for (const cu of g.customers) if (cu.id !== primary.id) await crm.mergeCustomers(primary.id, cu.id); toast.success('تم الدمج في سجل موحّد'); load(); }
+                  catch (e: any) { toast.error('تعذر الدمج', e?.message); }
+                }}>دمج في الأساسي</Button>
+              </div>
+            );
+          })}
+        </Card>
+      )}
+
       <Card><DataTable ariaLabel="عملاء المطعم" columns={columns} rows={rows} rowKey={(r) => r.id} emptyTitle="لا يوجد عملاء" /></Card>
 
       {/* Customer details */}
@@ -250,6 +275,13 @@ export const RestaurantCustomersPage: React.FC = () => {
                   <div className="text-xs">{detail.profile.foodPreferences || 'لا توجد تفضيلات مسجلة.'}</div>
                 </div>
                 <div><div className="mb-1 text-xs font-bold text-muted">الملاحظات</div><div className="rounded-lg bg-muted/10 p-2 text-xs">{c.notes || 'لا توجد ملاحظات.'}</div></div>
+                {(() => { const row = rows.find((x) => x.id === c.id); return row ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
+                    <span>الشريحة: <b>{row.segment}</b> • خطر الفقدان: <b className={row.churnRisk === 'HIGH' ? 'text-danger' : ''}>{row.churnRisk}</b> • تكرار الزيارة كل {row.avgVisitIntervalDays ?? '—'} يوم</span>
+                    <span className="ms-auto flex items-center gap-2">موافقة تسويق:
+                      <Button size="sm" variant="secondary" onClick={async () => { try { await crm.setMarketingConsent(c.id, !(row.marketingOptIn === true)); load(); openDetail(c.id, 'info'); } catch (e: any) { toast.error(e?.message); } }}>{row.marketingOptIn === true ? 'موافق ✓ (إلغاء)' : 'غير موافق/غير محدد (تفعيل)'}</Button>
+                    </span>
+                  </div>) : null; })()}
               </div>
             )}
             {tab === 'orders' && (

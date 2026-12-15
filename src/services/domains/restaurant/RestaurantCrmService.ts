@@ -16,7 +16,34 @@ export interface CrmCustomerRow {
   id: string; name: string; phone: string; email: string;
   ordersCount: number; totalSpent: number; avgInvoice: number;
   loyaltyPoints: number; lastOrderAt: string | null; isActive: boolean;
+  marketingOptIn: boolean | null;
+  firstOrderAt: string | null;
+  avgVisitIntervalDays: number | null;
+  daysSinceLastOrder: number | null;
+  segment: 'VIP' | 'REGULAR' | 'NEW' | 'AT_RISK' | 'DORMANT';
+  churnRisk: 'LOW' | 'MEDIUM' | 'HIGH';
 }
+
+/** Normalize a phone for duplicate detection (digits, drop leading country/trunk noise, keep last 10). */
+export function normalizePhone(raw: string | null | undefined): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+/** Segment + churn risk from recency/frequency/value (pure, testable). */
+export function classifyCustomer(input: { ordersCount: number; totalSpent: number; daysSinceLastOrder: number | null; avgVisitIntervalDays: number | null }): { segment: CrmCustomerRow['segment']; churnRisk: CrmCustomerRow['churnRisk'] } {
+  const { ordersCount, totalSpent, daysSinceLastOrder, avgVisitIntervalDays } = input;
+  if (ordersCount <= 2) return { segment: 'NEW', churnRisk: 'LOW' };
+  if (daysSinceLastOrder != null && daysSinceLastOrder > 90) return { segment: 'DORMANT', churnRisk: 'HIGH' };
+  const expected = avgVisitIntervalDays && avgVisitIntervalDays > 0 ? avgVisitIntervalDays * 2 : 30;
+  if (daysSinceLastOrder != null && daysSinceLastOrder > Math.max(expected, 30)) return { segment: 'AT_RISK', churnRisk: 'HIGH' };
+  if (ordersCount >= 10 || totalSpent >= 5000) return { segment: 'VIP', churnRisk: 'LOW' };
+  if (daysSinceLastOrder != null && daysSinceLastOrder > 14) return { segment: 'REGULAR', churnRisk: 'MEDIUM' };
+  return { segment: 'REGULAR', churnRisk: 'LOW' };
+}
+
+export interface CrmDuplicateGroup { key: string; basis: 'phone' | 'email'; customers: Array<{ id: string; name: string; ordersCount: number; totalSpent: number }> }
 export interface CrmOrderRow { id: string; orderNumber: string; serviceMode: string; status: string; total: number; createdAt: string; }
 export interface CrmInvoiceRow { id: string; invoiceNumber: string; date: string; total: number; paymentStatus: string; }
 export interface CrmFavoriteRow { name: string; quantity: number; }
@@ -60,10 +87,10 @@ export class RestaurantCrmService {
     let where = includeInactive ? '1=1' : 'COALESCE(c.is_active, 1) = 1';
     if (term) { where += ' AND (c.name LIKE ? OR c.phone LIKE ? OR c.email LIKE ?)'; params.push(`%${term}%`, `%${term}%`, `%${term}%`); }
     const rows = this.db.query<any>(
-      `SELECT c.id, c.name, c.phone, c.email, COALESCE(c.is_active, 1) AS active,
+      `SELECT c.id, c.name, c.phone, c.email, COALESCE(c.is_active, 1) AS active, c.marketing_opt_in AS marketingOptIn,
               COUNT(o.id) AS ordersCount,
               COALESCE(SUM(${ORDER_TOTAL_SQL}), 0) AS totalMinor,
-              MAX(o.created_at) AS lastOrderAt,
+              MAX(o.created_at) AS lastOrderAt, MIN(o.created_at) AS firstOrderAt,
               COALESCE((SELECT a.points_balance FROM restaurant_loyalty_accounts a WHERE a.customer_id = c.id LIMIT 1), 0) AS points
        FROM customers c
        LEFT JOIN restaurant_orders o ON o.customer_id = c.id AND o.status = 'BILLED'
@@ -74,13 +101,32 @@ export class RestaurantCrmService {
        GROUP BY c.id ORDER BY totalMinor DESC, c.name LIMIT 500`,
       params
     );
+    const datesBy = new Map<string, number[]>();
+    try {
+      for (const d of this.db.query<{ customerId: string; createdAt: string }>(`SELECT customer_id AS customerId, created_at AS createdAt FROM restaurant_orders WHERE status = 'BILLED' AND customer_id IS NOT NULL ORDER BY customer_id, created_at`)) {
+        const a = datesBy.get(d.customerId) ?? []; a.push(Date.parse(d.createdAt)); datesBy.set(d.customerId, a);
+      }
+    } catch { /* optional */ }
+    const now = Date.now();
     return rows.map((r: any): CrmCustomerRow => {
       const total = major(r.totalMinor);
+      const ordersCount = Number(r.ordersCount) || 0;
+      const daysSinceLastOrder = r.lastOrderAt ? Math.max(0, Math.floor((now - Date.parse(r.lastOrderAt)) / 86400000)) : null;
+      const dates = (datesBy.get(r.id) ?? []).filter((v) => Number.isFinite(v));
+      let avgVisitIntervalDays: number | null = null;
+      if (dates.length >= 2) {
+        const spanDays = (dates[dates.length - 1] - dates[0]) / 86400000;
+        avgVisitIntervalDays = Math.round((spanDays / (dates.length - 1)) * 10) / 10;
+      }
+      const cls = classifyCustomer({ ordersCount, totalSpent: total, daysSinceLastOrder, avgVisitIntervalDays });
       return {
         id: r.id, name: r.name, phone: r.phone ?? '', email: r.email ?? '',
-        ordersCount: r.ordersCount, totalSpent: total,
-        avgInvoice: r.ordersCount ? total / r.ordersCount : 0,
+        ordersCount, totalSpent: total,
+        avgInvoice: ordersCount ? total / ordersCount : 0,
         loyaltyPoints: r.points, lastOrderAt: r.lastOrderAt, isActive: r.active === 1,
+        marketingOptIn: r.marketingOptIn == null ? null : r.marketingOptIn === 1,
+        firstOrderAt: r.firstOrderAt ?? null, avgVisitIntervalDays, daysSinceLastOrder,
+        segment: cls.segment, churnRisk: cls.churnRisk,
       };
     });
   }
@@ -188,6 +234,92 @@ export class RestaurantCrmService {
       `INSERT INTO restaurant_customer_contacts (id, customer_id, channel, subject, message, created_by) VALUES (?, ?, ?, ?, ?, ?)`,
       [id('rcc'), customerId, channel, subject.trim() || null, message.trim() || null, actor.id]
     );
+  }
+
+  /** Duplicate detection by normalized phone or email across all customers. */
+  public getDuplicateCustomers(): CrmDuplicateGroup[] {
+    this.require('restaurant.view');
+    const all = this.db.query<{ id: string; name: string; phone: string | null; email: string | null }>(`SELECT id, name, phone, email FROM customers WHERE COALESCE(is_active,1) = 1`);
+    const byKey = new Map<string, CrmDuplicateGroup>();
+    const add = (key: string, basis: 'phone' | 'email', c: any) => {
+      if (!key) return;
+      const g = byKey.get(`${basis}|${key}`) ?? { key, basis, customers: [] };
+      g.customers.push(c); byKey.set(`${basis}|${key}`, g);
+    };
+    const stats = new Map(this.getCustomers().map((c) => [c.id, c]));
+    for (const c of all) {
+      const s = stats.get(c.id);
+      add(normalizePhone(c.phone), 'phone', { id: c.id, name: c.name, ordersCount: s?.ordersCount ?? 0, totalSpent: s?.totalSpent ?? 0 });
+      const em = (c.email ?? '').trim().toLowerCase();
+      if (em) add(em, 'email', { id: c.id, name: c.name, ordersCount: s?.ordersCount ?? 0, totalSpent: s?.totalSpent ?? 0 });
+    }
+    return [...byKey.values()].filter((g) => g.customers.length > 1);
+  }
+
+  /** Merge a duplicate customer into the primary: history, loyalty points and profile move; source is deactivated (never deleted). */
+  public mergeCustomers(primaryId: string, duplicateId: string): void {
+    const actor = this.require('restaurant.manage');
+    if (primaryId === duplicateId) throw new Error('اختر عميلين مختلفين للدمج.');
+    const primary = this.customers.getCustomerById(primaryId);
+    const dup = this.customers.getCustomerById(duplicateId);
+    if (!primary || !dup) throw new Error('العميل غير موجود.');
+    const move = (table: string, col = 'customer_id') => {
+      try { this.db.run(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?`, [primaryId, duplicateId]); } catch { /* table/column optional */ }
+    };
+    this.db.executeTransaction((db) => {
+      for (const t of ['restaurant_orders', 'sales_invoices', 'restaurant_customer_contacts', 'restaurant_feedback', 'restaurant_coupon_redemptions', 'restaurant_reservations']) move(t);
+      // Loyalty: fold duplicate points into primary account (create if missing), drop duplicate account.
+      try {
+        const dupAcc = db.query<{ id: string; points: number }>(`SELECT id, points_balance AS points FROM restaurant_loyalty_accounts WHERE customer_id = ? LIMIT 1`, [duplicateId])[0];
+        const priAcc = db.query<{ id: string }>(`SELECT id FROM restaurant_loyalty_accounts WHERE customer_id = ? LIMIT 1`, [primaryId])[0];
+        if (dupAcc) {
+          if (priAcc) db.run(`UPDATE restaurant_loyalty_accounts SET points_balance = points_balance + ? WHERE id = ?`, [Number(dupAcc.points) || 0, priAcc.id]);
+          else db.run(`UPDATE restaurant_loyalty_accounts SET customer_id = ? WHERE id = ?`, [primaryId, dupAcc.id]);
+          if (priAcc) db.run(`DELETE FROM restaurant_loyalty_accounts WHERE id = ?`, [dupAcc.id]);
+        }
+      } catch { /* loyalty optional */ }
+      // Profiles: keep primary's, append duplicate allergies/preferences when primary empty.
+      try {
+        const dp = db.query<{ allergies: string | null; foodPreferences: string | null }>(`SELECT allergies, food_preferences AS foodPreferences FROM restaurant_customer_profiles WHERE customer_id = ?`, [duplicateId])[0];
+        if (dp) db.run(`UPDATE restaurant_customer_profiles SET allergies = COALESCE(NULLIF((SELECT allergies FROM restaurant_customer_profiles WHERE customer_id = ?), ''), ?), food_preferences = COALESCE(NULLIF((SELECT food_preferences FROM restaurant_customer_profiles WHERE customer_id = ?), ''), ?) WHERE customer_id = ?`, [primaryId, dp.allergies, primaryId, dp.foodPreferences, primaryId]);
+        db.run(`DELETE FROM restaurant_customer_profiles WHERE customer_id = ?`, [duplicateId]);
+      } catch { /* profile optional */ }
+      db.run(`UPDATE customers SET notes = TRIM(COALESCE(notes,'') || CASE WHEN COALESCE(notes,'') = '' THEN '' ELSE char(10) END || ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [`دُمج من العميل المكرر ${dup.name} (${dup.id})`, primaryId]);
+      db.run(`UPDATE customers SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [duplicateId]);
+      db.run(`INSERT INTO restaurant_customer_merges (id, primary_customer_id, duplicate_customer_id, merged_by, notes) VALUES (?, ?, ?, ?, ?)`, [id('rcm'), primaryId, duplicateId, actor.id, `دُمج ${dup.name} في ${primary.name}`]);
+    });
+  }
+
+  /** Marketing consent (opt-in/opt-out) with timestamp — campaigns only reach explicit opt-ins. */
+  public setMarketingConsent(customerId: string, optIn: boolean): void {
+    const actor = this.require('restaurant.manage'); void actor;
+    if (!this.customers.getCustomerById(customerId)) throw new Error('العميل غير موجود.');
+    this.db.run(`UPDATE customers SET marketing_opt_in = ?, marketing_opt_in_at = CURRENT_TIMESTAMP WHERE id = ?`, [optIn ? 1 : 0, customerId]);
+  }
+
+  /** Log a marketing campaign message to opted-in customers only; returns sent/skipped counts. */
+  public logCampaign(customerIds: string[], channel: ContactChannel, subject: string, message: string): { sent: number; skippedNoConsent: number } {
+    const actor = this.require('restaurant.manage');
+    let sent = 0; let skippedNoConsent = 0;
+    for (const cid of customerIds) {
+      const c = this.db.query<{ opt: number | null }>(`SELECT marketing_opt_in AS opt FROM customers WHERE id = ?`, [cid])[0];
+      if (!c || c.opt !== 1) { skippedNoConsent++; continue; }
+      this.db.run(`INSERT INTO restaurant_customer_contacts (id, customer_id, channel, subject, message, created_by) VALUES (?, ?, ?, ?, ?, ?)`, [id('rcc'), cid, channel, subject.trim() || null, message.trim() || null, actor.id]);
+      sent++;
+    }
+    return { sent, skippedNoConsent };
+  }
+
+  /** Segment counts + at-risk customers for marketing follow-up. */
+  public getSegmentSummary(): { segments: Record<string, number>; atRisk: Array<{ id: string; name: string; segment: string; daysSinceLastOrder: number | null; totalSpent: number }> } {
+    this.require('restaurant.view');
+    const rows = this.getCustomers();
+    const segments: Record<string, number> = {};
+    for (const r of rows) segments[r.segment] = (segments[r.segment] ?? 0) + 1;
+    return {
+      segments,
+      atRisk: rows.filter((r) => r.churnRisk === 'HIGH').map((r) => ({ id: r.id, name: r.name, segment: r.segment, daysSinceLastOrder: r.daysSinceLastOrder, totalSpent: r.totalSpent })),
+    };
   }
 
   // ── Loyalty program: rewards & tiers ────────────────────────────────────

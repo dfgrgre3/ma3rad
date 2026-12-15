@@ -7,7 +7,7 @@ interface Props {
 }
 
 export const DashboardStaffSection: React.FC<Props> = ({ ctx }) => {
-  const { feedback, navigate, staffSales, staffSalesError, workforce, workforceError } = ctx;
+  const { feedback, laborCost, laborPct, navigate, staffSales, staffSalesError, workforce, workforceError } = ctx;
   return (
     <>{(
       <StaffSection
@@ -16,6 +16,8 @@ export const DashboardStaffSection: React.FC<Props> = ({ ctx }) => {
         sales={staffSales}
         salesError={staffSalesError}
         feedback={feedback}
+        laborCost={laborCost}
+        laborPct={laborPct}
         onGo={navigate}
       />
     )}</>

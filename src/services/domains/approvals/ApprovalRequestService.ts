@@ -11,6 +11,7 @@ import { resolveActorApprovalChain } from './departmentApprovalChain';
 import { ApprovalChainService } from './ApprovalChainService';
 import { resolveApprovalRequestScope } from './requestScope';
 import { BusinessRecordSyncService } from '../../../sync/BusinessRecordSyncService';
+import { writeAuditLog } from '../security/auditWriter';
 
 export class ApprovalRequestService {
   private readonly db = DatabaseManager.getInstance();
@@ -56,11 +57,11 @@ export class ApprovalRequestService {
         input.requestedValue ?? null,
         input.currentValue ?? null, input.priority || 'NORMAL', actor.id,
       ]);
-      db.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-        VALUES (?, ?, ?, 'إنشاء طلب اعتماد', 'APPROVALS', ?, ?)`, [
-        `aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id,
-        JSON.stringify({ operationCode: null, requestNumber, status: 'PENDING' }),
-      ]);
+      writeAuditLog({
+        userId: actor.id, userName: actor.fullName, action: 'إنشاء طلب اعتماد',
+        module: 'APPROVALS', recordId: id,
+        newValues: JSON.stringify({ operationCode: null, requestNumber, status: 'PENDING' }),
+      });
       return db.query<ApprovalRequest>('SELECT * FROM approval_requests WHERE id = ?', [id])[0];
     });
     try {
@@ -111,11 +112,11 @@ export class ApprovalRequestService {
         warehouseId: input.warehouseId, warehouseName: warehouse.name, quantity: input.quantity, reason: input.reason,
         ...(approvalChain.length ? { approvalChain } : {}) }),
       input.quantity, actor.id, expiresAt]);
-    db.run(`
-      INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-      VALUES (?, ?, ?, 'إنشاء طلب إضافة مخزون', 'APPROVALS', ?, ?)
-    `, [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id,
-      JSON.stringify({ requestNumber, operation: 'inventory.adjustment.create', quantity: input.quantity, adjustmentId: input.id })]);
+    writeAuditLog({
+      userId: actor.id, userName: actor.fullName, action: 'إنشاء طلب إضافة مخزون',
+      module: 'APPROVALS', recordId: id,
+      newValues: JSON.stringify({ requestNumber, operation: 'inventory.adjustment.create', quantity: input.quantity, adjustmentId: input.id }),
+    });
     try {
       new NotificationService().createNotification(
         'SYSTEM',
@@ -155,11 +156,11 @@ export class ApprovalRequestService {
          WHERE id = ? AND status = 'PENDING'`,
         [actor.id, new Date().toISOString(), id]
       );
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, 'إلغاء طلب اعتماد', 'APPROVALS', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ status: 'CANCELLED' })]
-      );
+      writeAuditLog({
+        userId: actor.id, userName: actor.fullName, action: 'إلغاء طلب اعتماد',
+        module: 'APPROVALS', recordId: id,
+        newValues: JSON.stringify({ status: 'CANCELLED' }),
+      });
     });
   }
 

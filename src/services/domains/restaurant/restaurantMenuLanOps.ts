@@ -19,6 +19,11 @@ export const RESTAURANT_MENU_LAN_OPS = [
   'saveMenuItemBranchPrices',
   'saveMenuItemSizes',
   'saveMenuItem',
+  'setMenuItemPublicationStatus',
+  'moveMenuItem',
+  'refreshStockAvailability',
+  'createMenuVersion',
+  'restoreMenuVersion',
   'setMenuItemAvailability',
   'setMenuItemHidden',
   'setMenuItemServiceModes',
@@ -56,6 +61,12 @@ export const createRoutedRestaurantProductBuilderService = () => createRoutedByO
 
 export const MENU_ENGINEERING_LAN_OPS = [
   'applyPrice',
+  'createProposal',
+  'decideProposal',
+  'applyProposal',
+  'createPriceTest',
+  'startPriceTest',
+  'completePriceTest',
 ] as const satisfies readonly (keyof MenuEngineeringService)[];
 export type RoutedMenuEngineeringService = {
   [K in keyof MenuEngineeringService]: K extends typeof MENU_ENGINEERING_LAN_OPS[number]

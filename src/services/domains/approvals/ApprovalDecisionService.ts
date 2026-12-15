@@ -1,4 +1,5 @@
 import { SodEngine, FINANCIAL_APPROVAL_TYPES } from '../security/SodEngine';
+import { writeAuditLog } from '../security/auditWriter';
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { v4 as uuidv4 } from 'uuid';
 import { AuthService } from '../auth/AuthService';
@@ -132,12 +133,11 @@ export class ApprovalDecisionService {
             [`apd_${uuidv4().substring(0, 8)}`, id, actor.id, notes || null]
           );
           if (approvedSoFar + 1 < approvalChain.length) {
-            db.run(
-              `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-               VALUES (?, ?, ?, 'اعتماد مرحلي لتسلسل الإدارة', 'APPROVALS', ?, ?)`,
-              [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id,
-               JSON.stringify({ step: approvedSoFar + 1, total: approvalChain.length })]
-            );
+            writeAuditLog({
+              userId: actor.id, userName: actor.fullName, action: 'اعتماد مرحلي لتسلسل الإدارة',
+              module: 'APPROVALS', recordId: id,
+              newValues: JSON.stringify({ step: approvedSoFar + 1, total: approvalChain.length }),
+            });
             return;
           }
         }
@@ -156,8 +156,11 @@ export class ApprovalDecisionService {
               [`apd_${uuidv4().substring(0, 8)}`, id, actor.id, notes || null]);
             const approvals = db.query<{ count: number }>(`SELECT COUNT(*) AS count FROM approval_decisions WHERE approval_request_id = ? AND decision = 'APPROVED'`, [id])[0]?.count || 0;
             if (approvals < Math.max(1, details.policy.minApprovals || 1)) {
-              db.run(`INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values) VALUES (?, ?, ?, 'تسجيل موافقة مرحلية', 'APPROVALS', ?, ?)`,
-                [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ approvals, required: details.policy.minApprovals })]);
+              writeAuditLog({
+                userId: actor.id, userName: actor.fullName, action: 'تسجيل موافقة مرحلية',
+                module: 'APPROVALS', recordId: id,
+                newValues: JSON.stringify({ approvals, required: details.policy.minApprovals }),
+              });
               return;
             }
           }
@@ -173,15 +176,12 @@ export class ApprovalDecisionService {
         `UPDATE approval_requests SET status = ?, decided_by = ?, decided_at = ?, decision_notes = ? WHERE id = ? AND status = 'PENDING'`,
         [approved ? 'APPROVED' : 'REJECTED', actor.id, new Date().toISOString(), notes || null, id]
       );
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, ?, 'APPROVALS', ?, ?)`,
-        [
-          `aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName,
-          approved ? 'اعتماد طلب' : 'رفض طلب', id,
-          JSON.stringify({ decision: approved ? 'APPROVED' : 'REJECTED', notes, applied }),
-        ]
-      );
+      writeAuditLog({
+        userId: actor.id, userName: actor.fullName,
+        action: approved ? 'اعتماد طلب' : 'رفض طلب',
+        module: 'APPROVALS', recordId: id,
+        newValues: JSON.stringify({ decision: approved ? 'APPROVED' : 'REJECTED', notes, applied }),
+      });
     });
 
     // Notify the requester once the request reaches a terminal state. In

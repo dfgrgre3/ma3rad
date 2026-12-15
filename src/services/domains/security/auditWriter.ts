@@ -65,8 +65,10 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
     const newValues = entry.newValues || null;
     const recordId = entry.recordId || null;
 
+    // Chain order is append (rowid) order: created_at can tie or be skewed
+    // (e.g. imported/backdated rows) and must not fork the chain head.
     const latest = db.query<{ recordHash: string | null; record_hash?: string | null }>(
-      'SELECT record_hash AS recordHash FROM audit_logs ORDER BY created_at DESC, rowid DESC LIMIT 1'
+      'SELECT record_hash AS recordHash FROM audit_logs ORDER BY rowid DESC LIMIT 1'
     )[0];
     const prevHash = latest?.recordHash ?? latest?.record_hash ?? AUDIT_GENESIS_HASH;
     const recordHash = computeAuditRecordHash({
