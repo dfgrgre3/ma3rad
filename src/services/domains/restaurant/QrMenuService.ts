@@ -404,6 +404,168 @@ export class QrMenuService {
     return { orderNumber: order.orderNumber, appended: false, itemCount: rawItems.length };
   }
 
+  public getStandaloneMenu(mode: 'KIOSK' | 'WAITER'): QrPublicMenu {
+    this.guard();
+    const branchId = this.onlineBranchId();
+    return {
+      restaurantName: this.restaurantName(branchId),
+      tableLabel: mode === 'KIOSK' ? 'كشك طلب ذاتي' : 'تطبيق النادل',
+      tableNumber: 0,
+      categories: this.buildMenuCategories(branchId, mode === 'KIOSK' ? 'COUNTER' : 'DINE_IN'),
+    };
+  }
+
+  public getWaiterContext(): { restaurantName: string; tables: Array<{ id: string; number: number; label: string | null; occupied: boolean; billRequested: boolean }> } {
+    this.guard();
+    const branchId = this.onlineBranchId();
+    const tables = this.restaurant.getTables()
+      .filter((table) => table.branchId === branchId)
+      .map((table) => ({
+        id: table.id,
+        number: table.tableNumber,
+        label: table.label,
+        occupied: table.occupied,
+        billRequested: table.billRequested,
+      }));
+    return { restaurantName: this.restaurantName(branchId), tables };
+  }
+
+  private buildStandaloneItems(branchId: string, rawItems: QrOrderItemInput[]): RestaurantOrderItemInput[] {
+    if (!Array.isArray(rawItems) || rawItems.length === 0) throw new Error('أضف صنفاً واحداً على الأقل.');
+    if (rawItems.length > 100) throw new Error('عدد الأصناف كبير جداً.');
+    return rawItems.map((entry) => {
+      const menuItemId = String(entry?.menuItemId ?? '');
+      const quantity = Number(entry?.quantity);
+      if (!menuItemId || !Number.isFinite(quantity) || quantity <= 0 || quantity > 999) {
+        throw new Error('بيانات أحد الأصناف غير صالحة.');
+      }
+      const menuItem = this.db.query<{ productId: string }>(
+        `SELECT m.product_id AS productId FROM restaurant_menu_items m JOIN products p ON p.id = m.product_id
+         WHERE m.id = ? AND m.branch_id = ? AND m.is_available = 1 AND m.is_hidden = 0 AND p.is_active = 1`,
+        [menuItemId, branchId]
+      )[0];
+      if (!menuItem) throw new Error('أحد الأصناف غير متاح.');
+      const modifierIds = Array.isArray(entry.modifierIds) ? entry.modifierIds.slice(0, 20) : [];
+      const modifiers = modifierIds.map((mid) => this.resolveModifier(menuItemId, String(mid), branchId));
+      return {
+        productId: menuItem.productId,
+        menuItemId,
+        quantity,
+        notes: String(entry.notes ?? '').trim().slice(0, 300) || undefined,
+        modifiers,
+      };
+    });
+  }
+
+  public createStandaloneOrder(input: {
+    mode: 'KIOSK' | 'WAITER';
+    tableId?: string;
+    items?: QrOrderItemInput[];
+    guestName?: string;
+    guestPhone?: string;
+    guestCount?: number;
+  }): QrOrderResult {
+    this.guard();
+    const branchId = this.onlineBranchId();
+    const items = this.buildStandaloneItems(branchId, input.items ?? []);
+    if (input.mode === 'WAITER') {
+      if (!input.tableId) throw new Error('اختر طاولة للطلب.');
+      const table = this.db.query<{ id: string; branchId: string; isActive: number }>(
+        `SELECT id, branch_id AS branchId, is_active AS isActive FROM restaurant_tables WHERE id = ?`,
+        [input.tableId]
+      )[0];
+      if (!table || !table.isActive || table.branchId !== branchId) throw new Error('الطاولة غير متاحة.');
+      const openOrder = this.db.query<{ id: string; orderNumber: string }>(
+        `SELECT id, order_number AS orderNumber FROM restaurant_orders WHERE table_id = ? AND status = 'OPEN' LIMIT 1`,
+        [table.id]
+      )[0];
+      if (openOrder) {
+        this.restaurant.addItemsToOrder(openOrder.id, items);
+        return { orderNumber: openOrder.orderNumber, appended: true, itemCount: items.length };
+      }
+      const order = this.restaurant.createOrder({
+        serviceMode: 'DINE_IN',
+        channel: 'QR',
+        tableId: table.id,
+        customerId: this.walkInCustomerId(),
+        warehouseId: this.defaultWarehouseId(),
+        guestCount: Math.min(50, Math.max(1, Number(input.guestCount) || 1)),
+        guestName: String(input.guestName ?? '').trim() || undefined,
+        guestPhone: String(input.guestPhone ?? '').trim() || undefined,
+        notes: 'طلب من تطبيق النادل المستقل',
+        items,
+      });
+      return { orderNumber: order.orderNumber, appended: false, itemCount: items.length };
+    }
+
+    const order = this.restaurant.createOrder({
+      serviceMode: 'COUNTER',
+      channel: 'QR',
+      customerId: this.walkInCustomerId(),
+      warehouseId: this.defaultWarehouseId(),
+      guestCount: 1,
+      guestName: String(input.guestName ?? '').trim() || 'عميل الكشك',
+      notes: 'طلب ذاتي من كشك الطلب',
+      items,
+    });
+    return { orderNumber: order.orderNumber, appended: false, itemCount: items.length };
+  }
+
+  public getPaymentStatus(token: string, orderNumber: string): {
+    orderNumber: string;
+    status: 'PENDING' | 'PAID';
+    amount: number;
+  } {
+    this.guard();
+    const table = this.resolveTable(token);
+    const order = this.db.query<{ id: string; orderNumber: string; totalMinor: number; paid: number }>(
+      `SELECT o.id, o.order_number AS orderNumber,
+              COALESCE(o.service_charge_minor, 0) + COALESCE(o.tax_minor, 0)
+                + COALESCE((SELECT SUM(quantity * unit_price_minor - COALESCE(discount_minor, 0)
+                                  + COALESCE((SELECT SUM(price_minor)
+                                              FROM restaurant_order_item_modifiers im
+                                              WHERE im.order_item_id = oi.id), 0))
+                            FROM restaurant_order_items oi WHERE oi.order_id = o.id), 0) AS totalMinor,
+              COALESCE(o.paid, 0) AS paid
+       FROM restaurant_orders o WHERE o.table_id = ? AND o.order_number = ? ORDER BY o.created_at DESC LIMIT 1`,
+      [table.id, orderNumber]
+    )[0];
+    if (!order) throw new Error('الطلب غير موجود لهذه الطاولة.');
+    return { orderNumber: order.orderNumber, status: order.paid === 1 ? 'PAID' : 'PENDING', amount: major(order.totalMinor) };
+  }
+
+  public requestTablePayment(token: string, orderNumber: string, provider: string): {
+    orderNumber: string;
+    status: 'PENDING';
+    amount: number;
+  } {
+    this.guard();
+    const table = this.resolveTable(token);
+    const order = this.db.query<{ id: string; orderNumber: string; totalMinor: number }>(
+      `SELECT o.id, o.order_number AS orderNumber,
+              COALESCE(o.service_charge_minor, 0) + COALESCE(o.tax_minor, 0)
+                + COALESCE((SELECT SUM(quantity * unit_price_minor
+                                  + COALESCE((SELECT SUM(price_minor)
+                                              FROM restaurant_order_item_modifiers im
+                                              WHERE im.order_item_id = oi.id), 0))
+                            FROM restaurant_order_items oi WHERE oi.order_id = o.id), 0) AS totalMinor
+       FROM restaurant_orders o WHERE o.table_id = ? AND o.order_number = ? ORDER BY o.created_at DESC LIMIT 1`,
+      [table.id, orderNumber]
+    )[0];
+    if (!order) throw new Error('الطلب غير موجود لهذه الطاولة.');
+    const allowed = new Set(['CARD', 'CASH', 'WALLET']);
+    const gateway = allowed.has(String(provider).toUpperCase()) ? String(provider).toUpperCase() : 'CARD';
+    const amount = Number(order.totalMinor || 0);
+    const id = `restpay_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    this.db.run(
+      `INSERT INTO restaurant_payment_transactions
+       (id, order_id, order_number, gateway_id, gateway_name, amount, currency, status)
+       VALUES (?, ?, ?, ?, ?, ?, 'EGP', 'PENDING')`,
+      [id, order.id, order.orderNumber, gateway, gateway, amount]
+    );
+    return { orderNumber: order.orderNumber, status: 'PENDING', amount: major(amount) };
+  }
+
   // ── Public online ordering (pickup / delivery, no table) ───────────────
   //
   // Guests order from `/o` on the same local HTTP server. Orders are never

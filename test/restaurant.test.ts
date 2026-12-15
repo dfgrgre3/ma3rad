@@ -18,7 +18,7 @@ import { RestaurantDeliveryService } from '../src/services/domains/restaurant/Re
 import { RestaurantTaskService } from '../src/services/domains/restaurant/RestaurantTaskService.ts';
 import { RestaurantKitchenMetricsService } from '../src/services/domains/restaurant/RestaurantKitchenMetricsService.ts';
 import { MenuEngineeringService } from '../src/services/domains/restaurant/MenuEngineeringService.ts';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { APPROVAL_OPERATIONS } from '../src/services/domains/approvals/ApprovalPolicyService.ts';
 import { extractApprovalId, isApprovalRequiredError } from '../src/pages/restaurant/shared/approvalError.ts';
 import {
@@ -815,6 +815,70 @@ test('restaurant operating models compose modules, service modes and three layer
     ),
     '/restaurant/delivery'
   );
+});
+
+test('all registered restaurant operational pages belong to a suitable operating model', () => {
+  const affectedPaths = [
+    '/restaurant/alerts',
+    '/restaurant/branch-comparison',
+    '/restaurant/haccp',
+    '/restaurant/intelligence',
+    '/restaurant/inventory',
+    '/restaurant/item-360',
+    '/restaurant/maintenance',
+    '/restaurant/menu-engineering',
+    '/restaurant/nutrition',
+    '/restaurant/online-orders',
+    '/restaurant/orders-analysis',
+    '/restaurant/prep-batches',
+    '/restaurant/prep-plan',
+    '/restaurant/profit-leaks',
+    '/restaurant/scheduled-reports',
+    '/restaurant/staff',
+    '/restaurant/supplier-contracts',
+  ];
+
+  const coveredByUnion = new Set(
+    RESTAURANT_OPERATING_MODELS.flatMap((entry) => getRestaurantModelPaths(entry.id))
+  );
+  for (const path of affectedPaths) {
+    assert.ok(coveredByUnion.has(path), `${path} is absent from every restaurant operating model`);
+  }
+
+  const chain = RESTAURANT_OPERATING_MODELS.find((entry) => entry.id === 'CHAIN')!;
+  for (const path of affectedPaths) {
+    assert.ok(getRestaurantModelPaths(chain.id).includes(path), `CHAIN does not expose ${path}`);
+  }
+
+  assert.equal(resolveRestaurantLayer('CHAIN', '/restaurant/haccp'), 'MANAGEMENT');
+  assert.equal(resolveRestaurantLayer('CHAIN', '/restaurant/inventory'), 'MANAGEMENT');
+  assert.equal(resolveRestaurantLayer('CHAIN', '/restaurant/maintenance'), 'MANAGEMENT');
+  assert.equal(resolveRestaurantLayer('CHAIN', '/restaurant/staff'), 'MANAGEMENT');
+  assert.equal(resolveRestaurantLayer('CHAIN', '/restaurant/menu-engineering'), 'INTELLIGENCE');
+  assert.equal(resolveRestaurantLayer('CHAIN', '/restaurant/branch-comparison'), 'INTELLIGENCE');
+  assert.equal(resolveRestaurantLayer('CHAIN', '/restaurant/prep-plan'), 'OPERATIONS');
+});
+
+test('independent waiter kiosk and pay-at-table experiences are wired', () => {
+  const server = readFileSync(new URL('../electron/qrMenuServer.js', import.meta.url), 'utf8');
+  const bridge = readFileSync(new URL('../src/services/domains/restaurant/QrMenuBridge.ts', import.meta.url), 'utf8');
+  const experience = readFileSync(new URL('../src/pages/restaurant/public/PublicRestaurantExperience.tsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../src/app/App.tsx', import.meta.url), 'utf8');
+  assert.match(server, /\/waiter/);
+  assert.match(server, /\/kiosk/);
+  assert.match(server, /DIST_DIR|payTable|SPA_INDEX_PATH/);
+  assert.match(server, /\/api\/w\/orders/);
+  assert.match(server, /\/api\/k\/orders/);
+  assert.match(server, /paymentStatus/);
+  assert.match(server, /requestPayment/);
+  assert.match(bridge, /waiterCreateOrder/);
+  assert.match(bridge, /kioskCreateOrder/);
+  assert.match(bridge, /requestTablePayment/);
+  assert.match(experience, /PublicRestaurantExperience/);
+  assert.match(app, /PublicRestaurantExperience/);
+  assert.ok(!existsSync(new URL('../electron/waiterAppPage.html', import.meta.url)));
+  assert.ok(!existsSync(new URL('../electron/kioskOrderPage.html', import.meta.url)));
+  assert.ok(!existsSync(new URL('../electron/payTablePage.html', import.meta.url)));
 });
 
 test('restaurant operating model selection is persisted and drives layer visibility', async () => {

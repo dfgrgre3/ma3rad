@@ -88,7 +88,8 @@ export interface RestorableConsumption {
 export interface RecipeConsumptionResult { deducted: number; failed: number; error?: string }
 
 export interface FailedRecipeConsumption {
-  id: string; orderId: string; orderNumber: string | null; createdAt: string; error: string | null;
+  id: string; orderId: string; orderNumber: string | null; invoiceId: string | null; invoiceNumber: string | null;
+  invoiceStatus: string | null; createdAt: string; error: string | null;
   lines: Array<{ productId: string; productName: string; quantity: number }>;
 }
 
@@ -1045,11 +1046,19 @@ export class RestaurantRecipeService {
     const actor = this.requirePermission('restaurant.view');
     const wh = this.branchAccess.sqlScope('w.branch_id', undefined, actor);
     return this.db.query<any>(
-      `SELECT c.id, c.order_id AS orderId, c.order_number AS orderNumber, c.created_at AS createdAt, c.error, c.lines_json AS linesJson
-       FROM restaurant_recipe_consumptions c JOIN warehouses w ON w.id = c.warehouse_id
+      `SELECT c.id, c.order_id AS orderId, c.order_number AS orderNumber, c.invoice_id AS invoiceId,
+              si.invoice_number AS invoiceNumber, si.invoice_status AS invoiceStatus,
+              c.created_at AS createdAt, c.error, c.lines_json AS linesJson
+       FROM restaurant_recipe_consumptions c
+       JOIN warehouses w ON w.id = c.warehouse_id
+       LEFT JOIN sales_invoices si ON si.id = c.invoice_id
        WHERE c.status = 'FAILED' AND ${wh.clause} ORDER BY c.created_at`,
       wh.params
-    ).map((r: any) => ({ id: r.id, orderId: r.orderId, orderNumber: r.orderNumber, createdAt: r.createdAt, error: r.error, lines: JSON.parse(r.linesJson) }));
+    ).map((r: any) => ({
+      id: r.id, orderId: r.orderId, orderNumber: r.orderNumber, invoiceId: r.invoiceId ?? null,
+      invoiceNumber: r.invoiceNumber ?? null, invoiceStatus: r.invoiceStatus ?? null,
+      createdAt: r.createdAt, error: r.error, lines: JSON.parse(r.linesJson),
+    }));
   }
 
   /** Retry every failed deduction (one stock issue per bill's warehouse+order group). */

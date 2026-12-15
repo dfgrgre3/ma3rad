@@ -259,7 +259,12 @@ export const RestaurantRecipesPage: React.FC = () => {
           </div>
           <ul className="mt-1 space-y-0.5 text-xs">
             {failedDeductions.slice(0, 6).map((f) => (
-              <li key={f.id}><b>{f.orderNumber ?? f.orderId}</b>: {f.lines.map((l) => `${l.productName} ${Number(l.quantity.toFixed(3))}`).join('، ')} — {f.error}</li>
+              <li key={f.id}>
+                <b>{f.orderNumber ?? f.orderId}</b>
+                {f.invoiceNumber ? ` · فاتورة ${f.invoiceNumber}` : ''}
+                {f.invoiceStatus ? ` · الحالة ${f.invoiceStatus}` : ''}
+                : {f.lines.map((l) => `${l.productName} ${Number(l.quantity.toFixed(3))}`).join('، ')} — {f.error}
+              </li>
             ))}
           </ul>
         </Card>

@@ -16,7 +16,10 @@ import { RestaurantEngagementService } from '../../../services/domains/restauran
 import { CustomerService } from '../../../services/domains/customers/CustomerService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { getLanClientSnapshot, isLanClient } from '../../../services/domains/lan/LanClientService';
-import { isHostOfflineError, loadOfflineOrders, newOfflineOrder, saveOfflineOrders, type OfflineOrder } from './posOfflineQueue';
+import {
+  isHostOfflineError, loadOfflineOrders, loadOfflineBillings, newOfflineOrder, newOfflineBilling,
+  saveOfflineOrders, saveOfflineBillings, type OfflineOrder, type OfflineBilling,
+} from './posOfflineQueue';
 import { CashierService } from '../../../services/domains/finance/CashierService';
 import { SalesService } from '../../../services/domains/sales/SalesService';
 import { PrintService } from '../../../services/shared/PrintService';
@@ -230,6 +233,7 @@ export function useRestaurantPos() {
   const [openOrders, setOpenOrders] = useState<RestaurantOrder[]>([]);
   const [heldOrders, setHeldOrders] = useState<HeldPosOrder[]>(() => loadHeldOrders());
   const [offlineOrders, setOfflineOrders] = useState<OfflineOrder[]>([]);
+  const [offlineBillings, setOfflineBillings] = useState<OfflineBilling[]>([]);
 
   const [quickView, setQuickView] = useState<'ALL' | 'FAVORITES' | 'RECENT' | 'BEST' | 'OFFERS'>('ALL');
   const [favorites, setFavorites] = useState<PosFavorites>(() => loadFavorites(AuthService.getCurrentUser()?.id ?? ''));
@@ -2215,6 +2219,45 @@ export function useRestaurantPos() {
     return () => { window.clearInterval(timer); window.removeEventListener('online', flushOfflineOrders); };
   }, [flushOfflineOrders]);
 
+  const flushingBillingsRef = useRef(false);
+  const flushOfflineBillings = useCallback(async () => {
+    if (flushingBillingsRef.current || !isLanClient()) return;
+    flushingBillingsRef.current = true;
+    try {
+      let queue = await loadOfflineBillings();
+      setOfflineBillings(queue);
+      for (const item of queue) {
+        try {
+          await routeCall(
+            'restaurant.billOrder',
+            restaurant,
+            'billOrder',
+            [item.orderId, item.paymentType as never, item.options as never],
+            item.key,
+          );
+          queue = queue.filter((billing) => billing.id !== item.id);
+          await saveOfflineBillings(queue);
+          setOfflineBillings(queue);
+        } catch (error: any) {
+          if (isHostOfflineError(error) || /الجهاز الرئيسي غير متصل|ECONNREFUSED|ETIMEDOUT/i.test(String(error?.message ?? error))) break;
+          throw error;
+        }
+      }
+    } catch (error: any) {
+      toast.error('تعذر إرسال الفواتير المعلقة', error?.message);
+    } finally {
+      flushingBillingsRef.current = false;
+    }
+  }, [restaurant, toast]);
+
+  useEffect(() => {
+    if (!isLanClient()) return undefined;
+    void flushOfflineBillings();
+    const timer = window.setInterval(() => { void flushOfflineBillings(); }, 15_000);
+    window.addEventListener('online', flushOfflineBillings);
+    return () => { window.clearInterval(timer); window.removeEventListener('online', flushOfflineBillings); };
+  }, [flushOfflineBillings]);
+
   /** Waiter flow: flags the table as asking for the bill so the cashier collects it. */
   const requestBillNow = useCallback(async () => {
     if (!order) { toast.error('لا يوجد طلب مفتوح'); return; }
@@ -2262,6 +2305,10 @@ export function useRestaurantPos() {
 
   const confirmPayment = useCallback(async (approvalIdOverride?: string) => {
     if (!order || processing) return;
+    if (offlineBillings.some((item) => item.orderId === order.id)) {
+      toast.error('التحصيل لهذا الطلب بانتظار الاتصال');
+      return;
+    }
     const approvalId = typeof approvalIdOverride === 'string' && approvalIdOverride.trim()
       ? approvalIdOverride.trim()
       : (discountApprovalId.trim() || undefined);
@@ -2358,13 +2405,41 @@ export function useRestaurantPos() {
     } catch (e: any) {
       if (isApprovalRequiredError(e?.message)) {
         setApprovalRetry({ approvalId: extractApprovalId(e.message), message: e.message });
+      } else if (isLanClient() && /الجهاز الرئيسي غير متصل|ECONNREFUSED|ETIMEDOUT|network|offline/i.test(String(e?.message ?? e))) {
+        try {
+          const entry = newOfflineBilling(order.id, paymentType, {
+            discountMinor,
+            serviceChargeMinor: serviceMinor,
+            taxPercentage: effTaxPct,
+            tipAmount: preview.tipAmt > 0 ? preview.tipAmt : undefined,
+            payments,
+            itemIds,
+            couponCode: couponCode || undefined,
+            shiftId: activeShift?.id,
+            loyaltyRedemption,
+            giftCard: giftCard && giftAmt > 0 ? { code: giftCard.code, amount: giftAmt } : undefined,
+            approvalId,
+            discountReason: discountReason || undefined,
+          });
+          const queue = [...await loadOfflineBillings(), entry].filter((b, i, list) =>
+            list.findIndex((x) => x.orderId === b.orderId && x.key === b.key) === i);
+          await saveOfflineBillings(queue);
+          setOfflineBillings(queue);
+          setPayOpen(false);
+          toast.warning(
+            `تم حفظ التحصيل مؤقتاً`,
+            `سيُرسل ${entry.localNumber} إلى الجهاز الرئيسي عند عودة الاتصال ولا تُكرر الفاتورة.`,
+          );
+        } catch (saveError: any) {
+          toast.error('تعذر حفظ التحصيل محلياً', saveError?.message || 'لن تُفقد الفاتورة إلا عند تأمين التخزين.');
+        }
       } else {
         toast.error('تعذر إتمام التحصيل', e?.message);
       }
     } finally {
       setProcessing(false);
     }
-  }, [order, processing, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, paymentRefs, terminalConfirmed, effTaxPct, couponCode, discountReason, loyaltyRedeemValue, loyaltyRedeemed, activeShift?.id, discountApprovalId, giftCard, autoOpenDrawerAfterCash, restaurant, salesService, toast]);
+  }, [order, processing, offlineBillings, activeBillPreview, splitBillMode, orderItems, billItemIds, paymentType, splitAmounts, cashReceived, paymentRefs, terminalConfirmed, effTaxPct, couponCode, discountReason, loyaltyRedeemValue, loyaltyRedeemed, activeShift?.id, discountApprovalId, giftCard, autoOpenDrawerAfterCash, restaurant, salesService, toast]);
 
   /** Stored tax breakdown of the shown receipt (empty for invoices created before tax lines were stored). */
   const receiptTaxLines = useMemo(() => {
@@ -2465,7 +2540,7 @@ export function useRestaurantPos() {
     addCartLine, updateCartLine, removeCartLine, clearCart,
     sendPendingToKitchen, fireHeldToKitchen, holdOrder, resumeHeld, deleteHeld, resumeOpenOrder, refreshOrder,
     changeItemQty, setItemQty, removeOrderItemNow, voidOrderItemNow, voidTarget, setVoidTarget, submitVoidItem, editSentItemNotes,
-    offlineOrders, requestBillNow, saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
+    offlineOrders, offlineBillings, requestBillNow, saveOrderNotes, saveOrderDetails, changeMode, assignTable, assignWaiter, waiterOptions, mergeWithTable, cancelOrderNow, splitOpen, setSplitOpen, splitOrderNow,
     defaultPrepMinutes, tablePickerOpen, setTablePickerOpen, restaurant, refreshFloor, setOrderFees, recalcOrder,
     payOpen, setPayOpen, openPayment, paymentType, setPaymentType, PAYMENT_LABELS,
     cashReceived, setCashReceived, splitAmounts, setSplitAmounts,

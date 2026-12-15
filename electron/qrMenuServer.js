@@ -24,8 +24,8 @@ const RATE_LIMIT_PER_MINUTE = 60;
 const ORDER_RATE_LIMIT_PER_MINUTE = 12;
 const ONLINE_ORDER_RATE_LIMIT_PER_MINUTE = 5;
 
-const MENU_PAGE_PATH = path.join(__dirname, 'qrMenuPage.html');
-const ONLINE_PAGE_PATH = path.join(__dirname, 'onlineOrderPage.html');
+const DIST_DIR = path.join(__dirname, '../dist');
+const SPA_INDEX_PATH = path.join(DIST_DIR, 'index.html');
 
 let server = null;
 let serverError = null;
@@ -34,28 +34,6 @@ let getWebContents = () => null;
 let requestSeq = 0;
 const pending = new Map();
 const rateBuckets = new Map();
-let menuPageCache = null;
-let onlinePageCache = null;
-
-function loadMenuPage() {
-  if (menuPageCache != null) return menuPageCache;
-  try {
-    menuPageCache = fs.readFileSync(MENU_PAGE_PATH, 'utf8');
-  } catch {
-    menuPageCache = '<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:2rem">صفحة المنيو غير متوفرة في هذا الإصدار.</body>';
-  }
-  return menuPageCache;
-}
-
-function loadOnlinePage() {
-  if (onlinePageCache != null) return onlinePageCache;
-  try {
-    onlinePageCache = fs.readFileSync(ONLINE_PAGE_PATH, 'utf8');
-  } catch {
-    onlinePageCache = '<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:2rem">صفحة الطلب الأونلاين غير متوفرة في هذا الإصدار.</body>';
-  }
-  return onlinePageCache;
-}
 
 function lanAddresses() {
   const out = [];
@@ -123,6 +101,43 @@ function sendJson(res, status, payload) {
     'X-Content-Type-Options': 'nosniff',
   });
   res.end(body);
+}
+
+function sendSpaFile(res, urlPath) {
+  if (urlPath.startsWith('/assets/') || urlPath.startsWith('/dist/')) {
+    const relative = urlPath.startsWith('/dist/') ? urlPath.slice('/dist/'.length) : urlPath.slice('/assets/'.length);
+    const root = urlPath.startsWith('/dist/') ? DIST_DIR : path.join(DIST_DIR, 'assets');
+    const filePath = path.resolve(root, relative);
+    if (!filePath.startsWith(path.resolve(root) + path.sep) && filePath !== path.resolve(root)) {
+      res.writeHead(403); res.end('forbidden'); return true;
+    }
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      res.writeHead(404); res.end('not-found'); return true;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const contentTypes = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.svg': 'image/svg+xml',
+      '.woff': 'font/woff',
+      '.woff2': 'font/woff2',
+      '.json': 'application/json; charset=utf-8',
+    };
+    res.writeHead(200, { 'Content-Type': contentTypes[ext] || 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000', 'X-Content-Type-Options': 'nosniff' });
+    fs.createReadStream(filePath).pipe(res);
+    return true;
+  }
+  if (!fs.existsSync(SPA_INDEX_PATH)) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('واجهة المطعم غير مبنية بعد. شغّل npm run build.');
+    return true;
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  fs.createReadStream(SPA_INDEX_PATH).pipe(res);
+  return true;
 }
 
 function readBody(req) {
@@ -347,6 +362,36 @@ async function handleOnlineApi(req, res, urlPath, ip) {
   return sendJson(res, 404, { error: 'not-found' });
 }
 
+async function handleStandaloneApi(req, res, urlPath, ip) {
+  if (urlPath === '/api/w/context' && req.method === 'GET') {
+    try { return sendJson(res, 200, await callRenderer('waiterContext', {})); }
+    catch (error) { return sendJson(res, 503, { error: error.message || 'تعذر تحميل واجهة النادل.' }); }
+  }
+  if (urlPath === '/api/w/menu' && req.method === 'GET') {
+    try { return sendJson(res, 200, await callRenderer('waiterMenu', {})); }
+    catch (error) { return sendJson(res, 503, { error: error.message || 'تعذر تحميل المنيو.' }); }
+  }
+  if (urlPath === '/api/w/orders' && req.method === 'POST') {
+    if (rateLimited(`${ip}:waiter-order`, ORDER_RATE_LIMIT_PER_MINUTE)) return sendJson(res, 429, { error: 'طلبات كثيرة.' });
+    let body;
+    try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'طلب غير صالح.' }); }
+    try { return sendJson(res, 200, await callRenderer('waiterCreateOrder', body)); }
+    catch (error) { return sendJson(res, 400, { error: error.message || 'تعذر إنشاء الطلب.' }); }
+  }
+  if (urlPath === '/api/k/menu' && req.method === 'GET') {
+    try { return sendJson(res, 200, await callRenderer('kioskMenu', {})); }
+    catch (error) { return sendJson(res, 503, { error: error.message || 'تعذر تحميل المنيو.' }); }
+  }
+  if (urlPath === '/api/k/orders' && req.method === 'POST') {
+    if (rateLimited(`${ip}:kiosk-order`, ORDER_RATE_LIMIT_PER_MINUTE)) return sendJson(res, 429, { error: 'طلبات كثيرة.' });
+    let body;
+    try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'طلب غير صالح.' }); }
+    try { return sendJson(res, 200, await callRenderer('kioskCreateOrder', body)); }
+    catch (error) { return sendJson(res, 400, { error: error.message || 'تعذر إنشاء الطلب.' }); }
+  }
+  return sendJson(res, 404, { error: 'not-found' });
+}
+
 async function handleRequest(req, res) {
   const remoteIp = req.socket.remoteAddress || 'unknown';
   const { ip, trusted } = resolveClientIp(req, remoteIp, config.proxySecret);
@@ -365,21 +410,25 @@ async function handleRequest(req, res) {
   }
 
   if (req.method === 'GET' && /^\/m\/[A-Za-z0-9]+$/.test(urlPath)) {
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    return res.end(loadMenuPage());
+    return sendSpaFile(res, urlPath);
   }
 
   if (req.method === 'GET' && /^\/o\/?$/.test(urlPath)) {
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    return res.end(loadOnlinePage());
+    return sendSpaFile(res, urlPath);
+  }
+
+  if (req.method === 'GET' && urlPath === '/waiter') {
+    return sendSpaFile(res, urlPath);
+  }
+  if (req.method === 'GET' && urlPath === '/kiosk') {
+    return sendSpaFile(res, urlPath);
+  }
+  if (req.method === 'GET' && /^\/pay\/[A-Za-z0-9]+$/.test(urlPath)) {
+    return sendSpaFile(res, urlPath);
+  }
+
+  if (req.method === 'GET' && (urlPath.startsWith('/assets/') || urlPath.startsWith('/dist/'))) {
+    return sendSpaFile(res, urlPath);
   }
 
   if (rateLimited(ip, RATE_LIMIT_PER_MINUTE)) {
@@ -388,6 +437,10 @@ async function handleRequest(req, res) {
 
   if (urlPath.startsWith('/api/o/')) {
     return handleOnlineApi(req, res, urlPath, ip);
+  }
+
+  if (urlPath.startsWith('/api/w/') || urlPath.startsWith('/api/k/')) {
+    return handleStandaloneApi(req, res, urlPath, ip);
   }
 
   if (urlPath.startsWith('/api/')) {

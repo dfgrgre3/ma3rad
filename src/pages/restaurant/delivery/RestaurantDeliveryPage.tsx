@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RestaurantTabStrip } from '../shared/RestaurantTabStrip';
-import { Plus, MapPin, UserCheck, PackageCheck, XCircle, Phone, Map as MapIcon, Undo2, AlertTriangle } from 'lucide-react';
+import { Plus, MapPin, UserCheck, PackageCheck, XCircle, Phone, Undo2, AlertTriangle } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -41,10 +41,6 @@ const timeFmt = (iso: string | null) => {
   if (!iso) return '—';
   const d = new Date(iso.includes('T') || iso.endsWith('Z') ? iso : `${iso.replace(' ', 'T')}Z`);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-};
-const mapUrl = (o: RestaurantDeliveryOrder) => {
-  const q = o.locationLat != null && o.locationLng != null ? `${o.locationLat},${o.locationLng}` : (o.address ?? '');
-  return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
 };
 const telHref = (phone: string | null) => (phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : null);
 
@@ -175,7 +171,6 @@ export const RestaurantDeliveryPage: React.FC = () => {
             <Button size="sm" variant="ghost" className="text-danger" leadingIcon={<XCircle size={13} />}
               onClick={() => setPrompt({ kind: 'cancel', id: o.id })}>إلغاء</Button>
           )}
-          {mapUrl(o) && <a href={mapUrl(o)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><MapIcon size={13} />الخريطة</a>}
           {telHref(o.phone) && <a href={telHref(o.phone)!} className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><Phone size={13} />العميل</a>}
           {telHref(o.driverPhone) && <a href={telHref(o.driverPhone)!} className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs"><Phone size={13} />المندوب</a>}
         </div>

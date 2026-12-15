@@ -104,6 +104,7 @@ export const RestaurantSettingsPage: React.FC = () => {
   };
 
   const [onlineLink, setOnlineLink] = useState('');
+  const [standaloneLinks, setStandaloneLinks] = useState({ waiter: '', kiosk: '', payTable: '' });
   const [onlineBranches, setOnlineBranches] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => {
     void import('../../../services/domains/restaurant/QrMenuBridge')
@@ -114,7 +115,14 @@ export const RestaurantSettingsPage: React.FC = () => {
     let alive = true;
     void import('../../../services/domains/restaurant/QrMenuBridge')
       .then((m) => m.getQrBaseUrl())
-      .then((r) => { if (alive) setOnlineLink(`${settings.qrPublicUrl.trim() ? settings.qrPublicUrl.trim().replace(/\/+$/, '') : r.base}/o`); })
+      .then((r) => {
+        if (!alive) return;
+        const base = settings.qrPublicUrl.trim()
+          ? settings.qrPublicUrl.trim().replace(/\/+$/, '')
+          : r.base;
+        setOnlineLink(`${base}/o`);
+        setStandaloneLinks({ waiter: `${base}/waiter`, kiosk: `${base}/kiosk`, payTable: `${base}/pay` });
+      })
       .catch(() => { /* server info unavailable */ });
     return () => { alive = false; };
   }, [settings.qrPublicUrl, settings.qrPort, settings.onlineEnabled]);
@@ -305,6 +313,21 @@ export const RestaurantSettingsPage: React.FC = () => {
                   <p className="mt-2 text-[var(--cerami-muted)]">تصل طلبات قائمة QR المحلية إلى صفحة «طلبات QR الواردة» بانتظار قبولك — لا تدخل المطبخ تلقائياً. خارج ساعات العمل أو في أيام الإغلاق يُرفض الطلب. بدون «الرابط العام» تعمل الصفحة داخل شبكة المطعم فقط. الدفع نقداً عند الاستلام/التوصيل. أنشئ مناطق التوصيل من صفحة التوصيل.</p>
                 </div>
               )}
+              <div className="grid gap-2 sm:grid-cols-3">
+                {[
+                  ['waiter', 'تطبيق النادل المستقل', standaloneLinks.waiter],
+                  ['kiosk', 'كشك الطلب الذاتي', standaloneLinks.kiosk],
+                  ['payTable', 'الدفع الذاتي للطاولة', `${standaloneLinks.payTable}/<رمز-الطاولة>`],
+                ].map(([key, label, link]) => (
+                  <div key={key} className="rounded-lg border p-3 text-xs">
+                    <div className="mb-1 font-semibold">{label}</div>
+                    <div className="break-all font-mono" dir="ltr">{link || '…'}</div>
+                    {link && !link.includes('<رمز') && (
+                      <Button className="mt-2" size="sm" variant="secondary" onClick={() => { void navigator.clipboard.writeText(link).then(() => toast.success('تم نسخ الرابط')); }}>نسخ</Button>
+                    )}
+                  </div>
+                ))}
+              </div>
               <p className="text-xs text-[var(--cerami-muted)]">بعد التفعيل، اطبع رمز QR لكل طاولة من صفحة «الطاولات والأقسام» — يظهر للضيف زر «طلب» في كل صنف ويصل الطلب للمطبخ مباشرة.</p>
             </div>
           </div>

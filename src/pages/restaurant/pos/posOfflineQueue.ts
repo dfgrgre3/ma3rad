@@ -9,6 +9,7 @@ import type { PosDraft } from './posShared';
  * key, so replaying it after a lost reply or an app restart can never create a second order.
  */
 export const OFFLINE_ORDERS_KEY = 'restaurant_pos_offline_orders_v1';
+export const OFFLINE_BILLINGS_KEY = 'restaurant_pos_offline_billings_v1';
 export const HOST_OFFLINE_MARKER = 'الجهاز الرئيسي غير متصل';
 
 const OFFLINE_DB_NAME = 'restaurant-pos-offline';
@@ -28,6 +29,30 @@ export interface OfflineOrder {
   input: Record<string, unknown>;
   /** Cart snapshot, used to restore the order as a held order if the replay conflicts. */
   draft: PosDraft;
+}
+
+export interface OfflineBilling {
+  id: string;
+  key: string;
+  localNumber: string;
+  savedAt: string;
+  orderId: string;
+  paymentType: string;
+  options: Record<string, unknown>;
+  status: 'PENDING';
+}
+
+function isOfflineBilling(value: unknown): value is OfflineBilling {
+  if (!value || typeof value !== 'object') return false;
+  const billing = value as Partial<OfflineBilling>;
+  return typeof billing.id === 'string'
+    && typeof billing.key === 'string'
+    && typeof billing.localNumber === 'string'
+    && typeof billing.savedAt === 'string'
+    && typeof billing.orderId === 'string'
+    && typeof billing.paymentType === 'string'
+    && Boolean(billing.options && typeof billing.options === 'object')
+    && billing.status === 'PENDING';
 }
 
 export const isHostOfflineError = (error: unknown): boolean =>
@@ -211,5 +236,86 @@ export function newOfflineOrder(input: Record<string, unknown>, draft: PosDraft)
     savedAt: new Date().toISOString(),
     input,
     draft,
+  };
+}
+
+function parseBillingQueue(raw: string | null): OfflineBilling[] {
+  if (raw === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('طابور الفواتير غير المتصلة تالف ولا يمكن قراءته.');
+  }
+  if (!Array.isArray(parsed) || !parsed.every(isOfflineBilling)) {
+    throw new Error('صيغة طابور الفواتير غير المتصلة غير صالحة.');
+  }
+  return parsed;
+}
+
+async function writeDatabaseQueueByKey(db: IDBDatabase, recordKey: string, serialized: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(OFFLINE_STORE, 'readwrite');
+    transaction.objectStore(OFFLINE_STORE).put(serialized, recordKey);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('تعذر حفظ طابور الفواتير غير المتصلة.'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('أُلغيت كتابة طابور الفواتير غير المتصلة.'));
+  });
+}
+
+export async function loadOfflineBillings(): Promise<OfflineBilling[]> {
+  const fallback = () => parseBillingQueue(localStorage.getItem(OFFLINE_BILLINGS_KEY));
+  if (typeof indexedDB === 'undefined') return fallback();
+  const db = await openQueueDatabase();
+  try {
+    const recordKey = 'billings';
+    const transaction = db.transaction(OFFLINE_STORE, 'readonly');
+    const result = await new Promise<string | undefined>((resolve, reject) => {
+      const request = transaction.objectStore(OFFLINE_STORE).get(recordKey);
+      request.onsuccess = () => resolve(request.result as string | undefined);
+      request.onerror = () => reject(request.error ?? new Error('تعذرت قراءة طابور الفواتير غير المتصلة.'));
+    });
+    if (result !== undefined) return parseBillingQueue(result);
+    const initial = fallback();
+    await writeDatabaseQueueByKey(db, recordKey, JSON.stringify(initial));
+    return initial;
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveOfflineBillings(list: OfflineBilling[]): Promise<void> {
+  if (!Array.isArray(list) || !list.every(isOfflineBilling)) {
+    throw new Error('تعذر حفظ طابور الفواتير: يحتوي على بيانات غير صالحة.');
+  }
+  const serialized = JSON.stringify(list);
+  if (typeof indexedDB === 'undefined') {
+    localStorage.setItem(OFFLINE_BILLINGS_KEY, serialized);
+    return;
+  }
+  const db = await openQueueDatabase();
+  try {
+    await writeDatabaseQueueByKey(db, 'billings', serialized);
+    try {
+      localStorage.setItem(OFFLINE_BILLINGS_KEY, serialized);
+    } catch {
+      // IndexedDB remains authoritative.
+    }
+  } finally {
+    db.close();
+  }
+}
+
+export function newOfflineBilling(orderId: string, paymentType: string, options: Record<string, unknown>): OfflineBilling {
+  const uid = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return {
+    id: `offbill_${uid}`,
+    key: `restaurant-offline-billing:${uid}`,
+    localNumber: `OFF-BILL-${uid.slice(0, 6).toUpperCase()}`,
+    savedAt: new Date().toISOString(),
+    orderId,
+    paymentType,
+    options,
+    status: 'PENDING',
   };
 }

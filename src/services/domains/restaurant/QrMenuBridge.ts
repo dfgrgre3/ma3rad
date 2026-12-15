@@ -81,6 +81,44 @@ export function initQrMenuBridge(): void {
             guestName: payload.guestName as string | undefined,
           });
           break;
+        case 'paymentStatus':
+          data = service.getPaymentStatus(String(payload.token ?? ''), String(payload.orderNumber ?? ''));
+          break;
+        case 'requestPayment':
+          data = service.requestTablePayment(
+            String(payload.token ?? ''),
+            String(payload.orderNumber ?? ''),
+            String(payload.provider ?? 'CARD')
+          );
+          break;
+        case 'waiterContext':
+          data = service.getWaiterContext();
+          break;
+        case 'waiterMenu':
+          data = service.getStandaloneMenu('WAITER');
+          break;
+        case 'waiterCreateOrder':
+          data = service.createStandaloneOrder({
+            mode: 'WAITER',
+            tableId: payload.tableId as string | undefined,
+            items: payload.items as QrOrderItemInput[] | undefined,
+            guestName: payload.guestName as string | undefined,
+            guestPhone: payload.guestPhone as string | undefined,
+            guestCount: payload.guestCount as number | undefined,
+          });
+          notifyRestaurantKdsUpdate('ORDER_CREATED');
+          break;
+        case 'kioskMenu':
+          data = service.getStandaloneMenu('KIOSK');
+          break;
+        case 'kioskCreateOrder':
+          data = service.createStandaloneOrder({
+            mode: 'KIOSK',
+            items: payload.items as QrOrderItemInput[] | undefined,
+            guestName: payload.guestName as string | undefined,
+          });
+          notifyRestaurantKdsUpdate('ORDER_CREATED');
+          break;
         case 'onlineMenu':
           data = service.getOnlineMenu();
           break;

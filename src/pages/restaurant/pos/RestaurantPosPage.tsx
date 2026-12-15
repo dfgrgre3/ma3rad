@@ -98,9 +98,10 @@ export const RestaurantPosPage: React.FC = () => {
   const notices = useMemo<PosNotice[]>(() => {
     const list: PosNotice[] = [];
     if (!online) list.push({ id: 'offline', level: 'danger', text: isLanClient()
-      ? 'لا يوجد اتصال بالشبكة — يمكن إنشاء طلبات جديدة وإرسالها للمطبخ (تُحفظ محلياً وتُرسل عند عودة الاتصال). الدفع والفوترة وتعديل الطلبات القائمة متوقفة لمنع تكرار الفواتير وأخطاء المخزون.'
+      ? 'لا يوجد اتصال بالشبكة — تُحفظ الطلبات والتحصيلات والفوترة مؤقتاً وتُرسل للجهاز الرئيسي عند عودة الاتصال بمفاتيح تمنع التكرار.'
       : 'لا يوجد اتصال بالإنترنت — البيع المحلي يعمل، لكن التكاملات الخارجية والمزامنة السحابية متوقفة.' });
     if (vm.offlineOrders.length > 0) list.push({ id: 'offline-queue', level: 'warning', text: `${vm.offlineOrders.length} طلب محفوظ محلياً بانتظار عودة الاتصال بالجهاز الرئيسي: ${vm.offlineOrders.map((o) => o.localNumber).join('، ')}` });
+    if (vm.offlineBillings.length > 0) list.push({ id: 'offline-billing', level: 'danger', text: `${vm.offlineBillings.length} فاتورة/تحصيل محجوز بانتظار الجهاز الرئيسي: ${vm.offlineBillings.map((b) => b.localNumber).join('، ')}` });
     if (!waiterMode && !activeShift) list.push({ id: 'shift', level: 'warning', text: 'لا توجد وردية مفتوحة — لا يمكن استقبال المدفوعات.' });
     if (!waiterMode && !printerName) list.push({ id: 'printer', level: 'warning', text: 'لا توجد طابعة إيصالات مضبوطة.' });
     vm.kotFailures.forEach((f, i) => list.push({ id: `kot-${i}`, level: 'danger', text: `فشلت طباعة تذكرة المطبخ (${f.stationName}): ${f.error}` }));

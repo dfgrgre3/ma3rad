@@ -39,7 +39,7 @@ export interface StockOverrideRecord {
 }
 
 const DEFAULT_SETTINGS: StockPolicySettings = {
-  policy: 'WARN',
+  policy: 'MANAGER_OVERRIDE',
   enabled: true,
   warningThreshold: 10,
 };

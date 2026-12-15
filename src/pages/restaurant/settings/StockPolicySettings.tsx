@@ -85,7 +85,7 @@ export const StockPolicySettings: React.FC = () => {
                   <div className="flex-1">
                     <div className="flex items-center gap-2 font-bold">
                       <AlertTriangle className="h-4 w-4 text-warning" />
-                      تحذير فقط (السلوك الحالي)
+                      تحذير فقط
                     </div>
                     <p className="text-xs text-muted mt-1">
                       السماح بالبيع مع عرض تحذير عن نقص المكونات. مناسب للمطاعم التي ترغب في المرونة.

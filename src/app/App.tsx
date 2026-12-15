@@ -37,6 +37,7 @@ const DevicePunchBridge = React.lazy(() => import('../components/shared/DevicePu
 const ScheduledReportsBridge = React.lazy(() => import('../components/shared/ScheduledReportsBridge').then(m => ({ default: m.ScheduledReportsBridge })));
 import { useAppStartup } from '../hooks/domains/auth/useAppStartup';
 import { useAppSession } from '../hooks/domains/auth/useAppSession';
+import { PublicRestaurantExperience } from '../pages/restaurant/public/PublicRestaurantExperience';
 
 const GuardedRouter: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
@@ -456,6 +457,27 @@ export const App: React.FC = () => {
     activationComplete,
     preAuthSetupCheckAttempt,
   ]);
+
+  if (typeof window !== 'undefined') {
+    const publicPath = window.location.pathname;
+    const qrMatch = /^\/m\/([A-Za-z0-9]+)$/.exec(publicPath);
+    const payMatch = /^\/pay\/([A-Za-z0-9]+)$/.exec(publicPath);
+    if (publicPath === '/waiter') {
+      return <PublicRestaurantExperience mode="WAITER" />;
+    }
+    if (publicPath === '/kiosk') {
+      return <PublicRestaurantExperience mode="KIOSK" />;
+    }
+    if (publicPath === '/o') {
+      return <PublicRestaurantExperience mode="ONLINE" />;
+    }
+    if (qrMatch) {
+      return <PublicRestaurantExperience mode="QR" token={qrMatch[1]} />;
+    }
+    if (payMatch) {
+      return <PublicRestaurantExperience mode="PAY" token={payMatch[1]} />;
+    }
+  }
 
   if (licenseBlocked) {
     return (

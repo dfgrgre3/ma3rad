@@ -178,6 +178,26 @@ const CRM_PATHS = ['/restaurant/customers', '/restaurant/loyalty', '/restaurant/
 const SHIFT_PATHS = ['/restaurant/shifts'];
 const RECIPE_PATHS = ['/restaurant/recipes'];
 
+const PREPARATION_PATHS = ['/restaurant/prep-plan', '/restaurant/prep-batches'];
+const QR_ORDER_PATHS = ['/restaurant/online-orders'];
+const MANAGEMENT_DETAIL_PATHS = [
+  '/restaurant/alerts',
+  '/restaurant/haccp',
+  '/restaurant/inventory',
+  '/restaurant/maintenance',
+  '/restaurant/nutrition',
+  '/restaurant/staff',
+  '/restaurant/supplier-contracts',
+];
+const INTELLIGENCE_DETAIL_PATHS = [
+  '/restaurant/intelligence',
+  '/restaurant/item-360',
+  '/restaurant/menu-engineering',
+  '/restaurant/orders-analysis',
+  '/restaurant/profit-leaks',
+  '/restaurant/scheduled-reports',
+];
+
 const unique = <T,>(values: T[]): T[] => Array.from(new Set(values));
 
 const model = (input: Omit<RestaurantOperatingModel, 'home'> & Partial<Pick<RestaurantOperatingModel, 'home'>>): RestaurantOperatingModel => ({
@@ -204,9 +224,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['COUNTER', 'TAKEAWAY'],
     capabilities: ['SHIFTS', 'KITCHEN_STATIONS', 'QR_MENU'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...SHIFT_PATHS, ...PREPARATION_PATHS, ...QR_ORDER_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS],
     },
     kpis: ['orders_per_hour', 'avg_prep_time', 'avg_ticket', 'cancelled_orders', 'top_items'],
     defaultRoles: ['RESTAURANT_OWNER', 'RESTAURANT_BRANCH_MANAGER', 'RESTAURANT_CASHIER', 'RESTAURANT_KITCHEN_MANAGER', 'RESTAURANT_CHEF'],
@@ -219,9 +239,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['DINE_IN', 'TAKEAWAY', 'DELIVERY'],
     capabilities: ['TABLES', 'RESERVATIONS', 'DELIVERY', 'WAITLIST', 'KITCHEN_STATIONS', 'RECIPES', 'SHIFTS', 'LOYALTY'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS, ...PREPARATION_PATHS, ...QR_ORDER_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS],
     },
     kpis: ['table_turnover', 'occupancy_rate', 'avg_ticket', 'avg_prep_time', 'waiter_sales', 'cancelled_orders'],
     defaultRoles: [
@@ -237,9 +257,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['COUNTER', 'TAKEAWAY', 'DINE_IN'],
     capabilities: ['LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'SHIFTS', 'QR_MENU'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...SHIFT_PATHS, ...PREPARATION_PATHS, ...QR_ORDER_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS],
     },
     kpis: ['avg_ticket', 'items_per_ticket', 'peak_hours', 'loyalty_redemptions', 'top_items'],
     defaultRoles: ['RESTAURANT_OWNER', 'RESTAURANT_BRANCH_MANAGER', 'RESTAURANT_CASHIER', 'RESTAURANT_CHEF', 'RESTAURANT_CUSTOMER_SERVICE'],
@@ -252,9 +272,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['DINE_IN', 'TAKEAWAY', 'COUNTER', 'DELIVERY'],
     capabilities: ['TABLES', 'RESERVATIONS', 'DELIVERY', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'RECIPES', 'SHIFTS', 'QR_MENU'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS, ...PREPARATION_PATHS, ...QR_ORDER_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS],
     },
     kpis: ['restaurant_vs_cafe_sales', 'table_turnover', 'avg_ticket', 'top_items', 'peak_hours'],
     defaultRoles: ['RESTAURANT_OWNER', 'RESTAURANT_GENERAL_MANAGER', 'RESTAURANT_BRANCH_MANAGER', 'RESTAURANT_CASHIER', 'RESTAURANT_WAITER', 'RESTAURANT_CHEF', 'RESTAURANT_CUSTOMER_SERVICE'],
@@ -267,9 +287,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['DELIVERY', 'TAKEAWAY'],
     capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'KITCHEN_STATIONS', 'WASTE'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS, ...PREPARATION_PATHS, ...QR_ORDER_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS],
     },
     kpis: ['avg_prep_time', 'delivery_time', 'cancelled_orders', 'platform_mix', 'driver_settlement'],
     defaultRoles: ['RESTAURANT_OWNER', 'RESTAURANT_OPERATIONS_MANAGER', 'RESTAURANT_KITCHEN_MANAGER', 'RESTAURANT_CHEF', 'RESTAURANT_DELIVERY_OFFICER', 'RESTAURANT_DRIVER'],
@@ -282,9 +302,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'COUNTER'],
     capabilities: ['MULTI_BRANCH', 'TABLES', 'RESERVATIONS', 'DELIVERY', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'RECIPES', 'SHIFTS', 'WASTE', 'PURCHASING'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...DELIVERY_PATHS, ...SHIFT_PATHS, ...PREPARATION_PATHS, ...QR_ORDER_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...RECIPE_PATHS, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS, '/restaurant/branch-comparison'],
     },
     kpis: ['branch_comparison', 'consolidated_sales', 'branch_margin', 'waste_rate', 'stock_transfers', 'approval_backlog'],
     defaultRoles: ['SAAS_OWNER', 'RESTAURANT_OWNER', 'RESTAURANT_GENERAL_MANAGER', 'RESTAURANT_BRANCH_MANAGER', 'RESTAURANT_OPERATIONS_MANAGER', 'RESTAURANT_ACCOUNTANT', 'RESTAURANT_WAREHOUSE_MANAGER', 'RESTAURANT_PURCHASING', 'RESTAURANT_AUDITOR'],
@@ -297,9 +317,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['DELIVERY', 'TAKEAWAY', 'DINE_IN'],
     capabilities: ['DELIVERY', 'DRIVER_DISPATCH', 'LOYALTY', 'COUPONS', 'KITCHEN_STATIONS', 'SHIFTS'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...DELIVERY_PATHS, ...SHIFT_PATHS, ...PREPARATION_PATHS, ...QR_ORDER_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS],
     },
     kpis: ['delivery_time', 'delivery_cost', 'cancelled_orders', 'platform_mix', 'avg_ticket', 'driver_utilization'],
     defaultRoles: ['RESTAURANT_OWNER', 'RESTAURANT_BRANCH_MANAGER', 'RESTAURANT_OPERATIONS_MANAGER', 'RESTAURANT_CASHIER', 'RESTAURANT_DELIVERY_OFFICER', 'RESTAURANT_DRIVER', 'RESTAURANT_CHEF'],
@@ -312,9 +332,9 @@ export const RESTAURANT_OPERATING_MODELS: RestaurantOperatingModel[] = [
     serviceModes: ['DINE_IN', 'TAKEAWAY'],
     capabilities: ['TABLES', 'RESERVATIONS', 'WAITLIST', 'LOYALTY', 'KITCHEN_STATIONS', 'SHIFTS'],
     layers: {
-      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...SHIFT_PATHS],
-      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS],
-      INTELLIGENCE: [...INTELLIGENCE_CORE],
+      OPERATIONS: [...OPERATIONS_CORE, ...FLOOR_PATHS, ...RESERVATION_PATHS, ...SHIFT_PATHS, ...PREPARATION_PATHS],
+      MANAGEMENT: [...MANAGEMENT_CORE, ...CRM_PATHS, ...MANAGEMENT_DETAIL_PATHS],
+      INTELLIGENCE: [...INTELLIGENCE_CORE, ...INTELLIGENCE_DETAIL_PATHS],
     },
     kpis: ['occupancy_rate', 'table_turnover', 'no_show_rate', 'avg_ticket', 'reservation_deposits'],
     defaultRoles: ['RESTAURANT_OWNER', 'RESTAURANT_BRANCH_MANAGER', 'RESTAURANT_OPERATIONS_MANAGER', 'RESTAURANT_CASHIER', 'RESTAURANT_WAITER', 'RESTAURANT_CUSTOMER_SERVICE'],
