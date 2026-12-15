@@ -32,7 +32,12 @@ test('haccp: failed check needs corrective action; overdue and last result are r
   const ok = svc.recordCheck({ checkpointId: id, value: 3 });
   assert.equal(ok.passed, true);
   assert.equal(svc.getCheckpoints().find((c) => c.id === id)?.overdue, false);
-  const bad = svc.recordCheck({ checkpointId: id, value: 9, correctiveAction: 'نقل المنتجات' });
+  const bad = svc.recordCheck({
+    checkpointId: id,
+    value: 9,
+    correctiveAction: 'نقل المنتجات',
+    correctiveOwner: user.fullName,
+  });
   assert.equal(bad.passed, false);
   assert.equal(svc.getCheckpoints().find((c) => c.id === id)?.lastPassed, false);
   assert.equal(svc.getLogs({ checkpointId: id, onlyFailed: true }).length, 1);

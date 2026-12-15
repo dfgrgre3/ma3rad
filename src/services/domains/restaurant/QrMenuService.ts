@@ -4,9 +4,12 @@ import { resolveRestaurantPrice } from './RestaurantPricingEngine';
 import { resolvePriceListMap } from './priceListResolver';
 import { menuChannelForMode } from './restaurantConstants';
 import { AuthService } from '../auth/AuthService';
+import { PermissionService } from '../auth/PermissionService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { RestaurantService } from './RestaurantService';
 import type { RestaurantOrderItemInput } from './types';
+import { decryptSecret } from './secretBox';
+import { writeAuditLog } from '../security/auditWriter';
 
 /**
  * QrMenuService — backend for the customer-facing QR self-ordering channel.
@@ -686,117 +689,6 @@ export class QrMenuService {
     return { orderNumber: order.orderNumber, status: order.paid === 1 ? 'PAID' : 'PENDING', amount: major(order.totalMinor) };
   }
 
-  public requestTablePayment(token: string, orderNumber: string, provider: string): {
-    orderNumber: string;
-    status: 'PENDING';
-    amount: number;
-    transactionId: string;
-  } {
-    this.guard();
-    const table = this.resolveTable(token);
-    const order = this.db.query<{ id: string; orderNumber: string; totalMinor: number; paid: number }>(
-      `SELECT o.id, o.order_number AS orderNumber,
-              COALESCE(o.service_charge_minor, 0) + COALESCE(o.tax_minor, 0)
-                + COALESCE((SELECT SUM(quantity * unit_price_minor
-                                  + COALESCE((SELECT SUM(price_minor)
-                                              FROM restaurant_order_item_modifiers im
-                                              WHERE im.order_item_id = oi.id), 0))
-                            FROM restaurant_order_items oi WHERE oi.order_id = o.id), 0) AS totalMinor,
-              COALESCE(o.paid, 0) AS paid
-       FROM restaurant_orders o WHERE o.table_id = ? AND o.order_number = ? ORDER BY o.created_at DESC LIMIT 1`,
-      [table.id, orderNumber]
-    )[0];
-    if (!order) throw new Error('الطلب غير موجود لهذه الطاولة.');
-    if (order.paid === 1) throw new Error('تم تحصيل هذا الطلب بالفعل.');
-    const allowed = new Set(['CARD', 'CASH', 'WALLET']);
-    const gateway = allowed.has(String(provider).toUpperCase()) ? String(provider).toUpperCase() : 'CARD';
-    const amount = Number(order.totalMinor || 0);
-    if (!Number.isFinite(amount) || amount <= 0) throw new Error('لا يوجد مبلغ قابل للتحصيل لهذا الطلب.');
-    const existing = this.db.query<{ id: string }>(
-      `SELECT id FROM restaurant_payment_transactions
-       WHERE order_id = ? AND amount = ? AND gateway_id = ? AND status IN ('PENDING','PROCESSING')
-       ORDER BY created_at DESC LIMIT 1`,
-      [order.id, amount, gateway]
-    )[0];
-    if (existing) {
-      return { orderNumber: order.orderNumber, status: 'PENDING', amount: major(amount), transactionId: existing.id };
-    }
-    const id = `restpay_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-    this.db.run(
-      `INSERT INTO restaurant_payment_transactions
-       (id, order_id, order_number, gateway_id, gateway_name, amount, currency, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'EGP', 'PENDING')`,
-      [id, order.id, order.orderNumber, gateway, gateway, amount]
-    );
-    return { orderNumber: order.orderNumber, status: 'PENDING', amount: major(amount), transactionId: id };
-  }
-
-  /**
-   * Staff-side reconciliation for a gateway-confirmed transaction. This intentionally
-   * requires an authenticated session and a real gateway reference; it does not invent
-   * success from a guest's PENDING response.
-   */
-  public async confirmTablePayment(orderNumber: string, transactionId: string, gatewayReference: string): Promise<{
-    orderNumber: string;
-    status: 'PAID';
-    amount: number;
-  }> {
-    this.guard();
-    const txId = String(transactionId ?? '').trim();
-    const reference = String(gatewayReference ?? '').trim();
-    if (!txId) throw new Error('معرّف معاملة الدفع مطلوب.');
-    if (!reference) throw new Error('مرجع تأكيد بوابة الدفع مطلوب.');
-
-    const transaction = this.db.query<{
-      id: string; orderId: string; orderNumber: string; gatewayId: string; amount: number; status: string;
-    }>(
-      `SELECT id, order_id AS orderId, order_number AS orderNumber,
-              gateway_id AS gatewayId, amount, status
-       FROM restaurant_payment_transactions WHERE id = ?`,
-      [txId]
-    )[0];
-    if (!transaction) throw new Error('معاملة الدفع غير موجودة.');
-    if (transaction.orderNumber !== String(orderNumber ?? '').trim()) throw new Error('معاملة الدفع لا تطابق رقم الطلب.');
-    if (transaction.status === 'SUCCEEDED') {
-      return {
-        orderNumber: transaction.orderNumber,
-        status: 'PAID',
-        amount: major(transaction.amount),
-      };
-    }
-    if (!['PENDING', 'PROCESSING'].includes(transaction.status)) throw new Error('معاملة الدفع لا يمكن تأكيدها في حالتها الحالية.');
-
-    const paymentType = transaction.gatewayId === 'CASH' ? 'CASH'
-      : transaction.gatewayId === 'WALLET' ? 'WALLET' : 'CARD';
-    try {
-      await this.restaurant.billOrder(transaction.orderId, paymentType, {
-        payments: [{ method: paymentType, amount: major(transaction.amount), reference }],
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'تعذر إنشاء فاتورة التحصيل.';
-      this.db.run(
-        `UPDATE restaurant_payment_transactions
-         SET status = 'FAILED', error = ?, gateway_response = ?, verified_at = CURRENT_TIMESTAMP
-         WHERE id = ?`,
-        [message, reference, txId]
-      );
-      throw error;
-    }
-
-    this.db.run(
-      `UPDATE restaurant_payment_transactions
-       SET status = 'SUCCEEDED', transaction_id = ?, gateway_reference = ?,
-           gateway_response = ?, verified_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [reference, reference, reference, txId]
-    );
-    this.db.run(
-      `UPDATE restaurant_orders SET paid = 1, payment_method = ? WHERE id = ?`,
-      [transaction.gatewayId, transaction.orderId]
-    );
-    return { orderNumber: transaction.orderNumber, status: 'PAID', amount: major(transaction.amount) };
-  }
-
   // ── Public online ordering (pickup / delivery, no table) ───────────────
   //
   // Guests order from `/o` on the same local HTTP server. Orders are never
@@ -888,6 +780,40 @@ export class QrMenuService {
       zones: modes.includes('DELIVERY')
         ? this.onlineZones(branchId).map(({ name, fee, minOrder, etaMinutes }) => ({ name, fee, minOrder, etaMinutes }))
         : [],
+    };
+  }
+
+  public getOnlineOperationsSnapshot(): {
+    total: number;
+    pending: number;
+    accepted: number;
+    preparing: number;
+    ready: number;
+    delivered: number;
+    failed: number;
+    avgOrderTotal: number;
+  } {
+    this.guard();
+    PermissionService.require(AuthService.requireAuth(), 'restaurant.view');
+    const rows = this.db.query<{ status: string; count: number; avgMinor: number }>(
+      `SELECT COALESCE(status, 'NEW') AS status, COUNT(*) AS count,
+              COALESCE(AVG(total_minor), 0) AS avgMinor
+       FROM restaurant_external_delivery_orders
+       WHERE platform = 'ONLINE'
+       GROUP BY COALESCE(status, 'NEW')`
+    );
+    const counts = new Map(rows.map((r) => [String(r.status).toUpperCase(), Number(r.count) || 0]));
+    const total = rows.reduce((sum, r) => sum + (Number(r.count) || 0), 0);
+    const avgMinor = rows.length ? rows.reduce((sum, r) => sum + (Number(r.avgMinor) || 0), 0) / rows.length : 0;
+    return {
+      total,
+      pending: counts.get('NEW') ?? 0,
+      accepted: counts.get('ACCEPTED') ?? 0,
+      preparing: counts.get('PREPARING') ?? 0,
+      ready: counts.get('READY') ?? 0,
+      delivered: counts.get('DELIVERED') ?? 0,
+      failed: counts.get('FAILED') ?? 0,
+      avgOrderTotal: major(Math.round(avgMinor)),
     };
   }
 
@@ -1093,6 +1019,21 @@ export class QrMenuService {
       ]
     );
     this.idempotentStore(idemKey, ref, ref);
+    const actor = AuthService.requireAuth();
+    writeAuditLog({
+      userId: actor.id,
+      userName: actor.fullName,
+      action: 'إنشاء طلب أونلاين من المنيو',
+      module: 'RESTAURANT',
+      recordId: ref,
+      newValues: JSON.stringify({
+        branchId,
+        serviceMode: mode,
+        zone: zone?.name ?? null,
+        total: (subtotalMinor + deliveryFeeMinor) / 100,
+      }),
+      source: 'RESTAURANT',
+    });
     return {
       ref,
       status: 'PENDING',

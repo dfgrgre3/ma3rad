@@ -6,6 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantRecipeService, type RestaurantRecipeItem } from './RestaurantRecipeService';
 import { round2 } from './restaurantMoney';
+import { writeAuditLog } from '../security/auditWriter';
 
 export interface Item360Daily { day: string; quantity: number; revenue: number }
 export interface Item360Report {
@@ -71,7 +72,18 @@ export class RestaurantItem360Service {
 
   public getReport(productId: string, dateFrom?: string, dateTo?: string): Item360Report {
     const actor = this.requirePermission('restaurant.reports.view');
-    const scope = this.branchAccess.sqlScope('o.branch_id', undefined, actor, true);
+    writeAuditLog({
+      userId: actor.id,
+      userName: actor.fullName,
+      action: 'عرض تقرير تحليلي للصنف 360',
+      module: 'RESTAURANT',
+      recordId: productId,
+      newValues: JSON.stringify({ dateFrom: dateFrom ?? null, dateTo: dateTo ?? null }),
+      source: 'RESTAURANT',
+    });
+    const chainWide = this.branchAccess.getAccessibleBranchIds(actor) === null;
+    const scoped = (expr: string, fallback?: string) => chainWide ? { clause: '1 = 1', params: [] as string[] } : this.branchAccess.sqlScope(expr, fallback, actor);
+    const scope = scoped('o.branch_id');
     const from = safeDate(dateFrom);
     const to = safeDate(dateTo);
     const range = `${from ? ' AND date(o.created_at) >= date(?)' : ''}${to ? ' AND date(o.created_at) <= date(?)' : ''}`;
@@ -117,21 +129,28 @@ export class RestaurantItem360Service {
       .map((r: any) => ({ channel: r.channel, quantity: round2(Number(r.quantity) || 0), revenue: round2(major(r.revenueMinor)) }));
     const byHour = q(`SELECT CAST(strftime('%H', o.created_at) AS INTEGER) AS hour, SUM(i.quantity) AS quantity, SUM(i.quantity * i.unit_price_minor) AS revenueMinor ${base} AND i.kitchen_status != 'VOID' GROUP BY hour ORDER BY hour`, params)
       .map((r: any) => ({ hour: Number(r.hour) || 0, quantity: round2(Number(r.quantity) || 0), revenue: round2(major(r.revenueMinor)) }));
-    const stockRow = one(`SELECT COALESCE(SUM(quantity_m2),0) AS qty, COALESCE(SUM(reserved_m2),0) AS reserved, COUNT(*) AS warehouses FROM warehouse_stock WHERE product_id = ?`, [productId]);
+    // Stock is branch-scoped through the warehouse's branch AND any branch_warehouses link
+    // (a warehouse linked to several branches counts for each current branch, never for others).
+    const currentBranchId = chainWide ? null : this.branchAccess.getCurrentBranchId(actor);
+    const stockClause = chainWide ? '1 = 1' : `(w.branch_id = ? OR EXISTS (SELECT 1 FROM branch_warehouses bw WHERE bw.warehouse_id = ws.warehouse_id AND bw.branch_id = ?))`;
+    const stockParams = chainWide ? [] : [currentBranchId, currentBranchId];
+    const stockRow = one(`SELECT COALESCE(SUM(ws.quantity_m2),0) AS qty, COALESCE(SUM(ws.reserved_m2),0) AS reserved, COUNT(*) AS warehouses FROM warehouse_stock ws JOIN warehouses w ON w.id = ws.warehouse_id WHERE ws.product_id = ? AND ${stockClause}`, [productId, ...stockParams]);
     const onHand = Number(stockRow.qty) || 0; const reserved = Number(stockRow.reserved) || 0;
     const periodDays = from && to ? Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1) : dailyRows.length;
     const zeroSaleDays = Math.max(0, periodDays - dailyRows.length);
-    const wasteRow = one(`SELECT COALESCE(SUM(quantity),0) AS qty, COALESCE(SUM(total_value),0) AS valueMinor FROM restaurant_waste_records WHERE product_id = ? AND status = 'APPROVED' ${from ? 'AND date(date) >= date(?)' : ''} ${to ? 'AND date(date) <= date(?)' : ''}`, [productId, ...rangeParams]);
+    const wasteClause = chainWide ? '1 = 1' : `(branch_id = ? OR (branch_id IS NULL AND (EXISTS (SELECT 1 FROM warehouses w WHERE w.id = restaurant_waste_records.warehouse_id AND w.branch_id = ?) OR EXISTS (SELECT 1 FROM branch_warehouses bw WHERE bw.warehouse_id = restaurant_waste_records.warehouse_id AND bw.branch_id = ?))))`;
+    const wasteParams = chainWide ? [] : [currentBranchId, currentBranchId, currentBranchId];
+    const wasteRow = one(`SELECT COALESCE(SUM(quantity),0) AS qty, COALESCE(SUM(total_value),0) AS valueMinor FROM restaurant_waste_records WHERE product_id = ? AND status = 'APPROVED' AND ${wasteClause} ${from ? 'AND date(date) >= date(?)' : ''} ${to ? 'AND date(date) <= date(?)' : ''}`, [productId, ...wasteParams, ...rangeParams]);
     const wasteQty = Number(wasteRow.qty) || 0;
     const wastePct = quantity + wasteQty > 0 ? round2((wasteQty / (quantity + wasteQty)) * 100) : null;
-    const prepRow = one(`SELECT AVG((julianday(i.ready_at) - julianday(o.created_at)) * 24 * 60) AS avgMinutes FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND o.status = 'BILLED'${range.replaceAll('o.created_at', 'o.created_at')}`, [productId, ...rangeParams]);
+    const prepRow = one(`SELECT AVG((julianday(i.ready_at) - julianday(o.created_at)) * 24 * 60) AS avgMinutes FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND o.status = 'BILLED' AND ${scope.clause}${range}`, [productId, ...scope.params, ...rangeParams]);
     const plannedPrep = menu.prepMinutes != null ? Number(menu.prepMinutes) : null;
     const actualPrep = prepRow.avgMinutes != null ? round2(Number(prepRow.avgMinutes)) : null;
     const stationPerformance = q(`SELECT COALESCE(mi.prep_station, '—') AS station, COUNT(*) AS orders, AVG((julianday(i.ready_at) - julianday(o.created_at)) * 24 * 60) AS avgMinutes
       FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id LEFT JOIN restaurant_menu_items mi ON mi.product_id = i.product_id
-      WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND o.status = 'BILLED'${range} GROUP BY station ORDER BY orders DESC LIMIT 10`, params)
+      WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND o.status = 'BILLED' AND ${scope.clause}${range} GROUP BY station ORDER BY orders DESC LIMIT 10`, params)
       .map((r: any) => ({ station: r.station ?? '—', orders: Number(r.orders) || 0, avgMinutes: round2(Number(r.avgMinutes) || 0) }));
-    const fb = one(`SELECT COUNT(*) AS n, AVG(f.rating) AS avgRating, SUM(CASE WHEN f.is_complaint = 1 THEN 1 ELSE 0 END) AS complaints FROM restaurant_feedback f WHERE f.order_id IN (SELECT o.id FROM restaurant_orders o JOIN restaurant_order_items i ON i.order_id = o.id WHERE i.product_id = ? AND o.status = 'BILLED') ${from ? "AND date(f.created_at) >= date(?)" : ''} ${to ? "AND date(f.created_at) <= date(?)" : ''}`, [productId, ...rangeParams]);
+    const fb = one(`SELECT COUNT(*) AS n, AVG(f.rating) AS avgRating, SUM(CASE WHEN f.is_complaint = 1 THEN 1 ELSE 0 END) AS complaints FROM restaurant_feedback f WHERE f.order_id IN (SELECT o.id FROM restaurant_orders o JOIN restaurant_order_items i ON i.order_id = o.id WHERE i.product_id = ? AND o.status = 'BILLED' AND ${scope.clause}) ${from ? "AND date(f.created_at) >= date(?)" : ''} ${to ? "AND date(f.created_at) <= date(?)" : ''}`, [productId, ...scope.params, ...rangeParams]);
     const nutr = one(`SELECT serving_size AS servingSize, calories, protein_g AS proteinG, carbs_g AS carbsG, fat_g AS fatG, sugar_g AS sugarG, sodium_mg AS sodiumMg, fiber_g AS fiberG FROM restaurant_menu_item_nutrition WHERE menu_item_id IN (SELECT id FROM restaurant_menu_items WHERE product_id = ? UNION SELECT ? LIMIT 1)`, [productId, productId]);
     const hasNutr = nutr && (nutr.calories != null || nutr.servingSize != null);
     const recipeHistory = q(`SELECT id AS bomId, name, version, status, created_at AS createdAt, updated_at AS updatedAt FROM bills_of_materials WHERE product_id = ? ORDER BY created_at DESC LIMIT 20`, [productId])
@@ -141,7 +160,7 @@ export class RestaurantItem360Service {
       const span = Math.max(1, Date.parse(to) - Date.parse(from));
       const pFrom = new Date(Date.parse(from) - span - 86400000).toISOString().slice(0, 10);
       const pTo = new Date(Date.parse(from) - 86400000).toISOString().slice(0, 10);
-      const prev = one(`SELECT COALESCE(SUM(i.quantity),0) AS qty, COALESCE(SUM(i.quantity * i.unit_price_minor),0) AS revenueMinor FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id WHERE o.status = 'BILLED' AND i.product_id = ? AND i.kitchen_status != 'VOID' AND date(o.created_at) >= date(?) AND date(o.created_at) <= date(?)`, [productId, pFrom, pTo]);
+      const prev = one(`SELECT COALESCE(SUM(i.quantity),0) AS qty, COALESCE(SUM(i.quantity * i.unit_price_minor),0) AS revenueMinor FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id WHERE o.status = 'BILLED' AND i.product_id = ? AND i.kitchen_status != 'VOID' AND date(o.created_at) >= date(?) AND date(o.created_at) <= date(?) AND ${scope.clause}`, [productId, pFrom, pTo, ...scope.params]);
       const pq = Number(prev.qty) || 0; const pr = major(prev.revenueMinor);
       previousPeriod = { quantity: round2(pq), revenue: round2(pr), qtyChangePct: pq > 0 ? round2(((quantity - pq) / pq) * 100) : null, revenueChangePct: pr > 0 ? round2(((revenue - pr) / pr) * 100) : null };
     }

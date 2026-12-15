@@ -25,7 +25,7 @@ export function recordDeposit(
 ): Order {
   const actor = AuthService.requireAuth();
   PermissionService.require(actor, 'orders.update');
-  if (!['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE'].includes(paymentType)) throw new Error('طريقة الدفع غير مدعومة لعربون الطلب.');
+  if (!['CASH', 'CHEQUE'].includes(paymentType)) throw new Error('طريقة الدفع غير مدعومة لعربون الطلب.');
   const order = getOrder(db, access, id);
   if (!order) throw new Error('الطلب غير موجود.');
   if (order.status === 'ON_HOLD') throw new Error('الطلب معلّق مؤقتًا؛ استأنفه قبل تسجيل عربون.');
@@ -139,7 +139,7 @@ export function refundDeposit(db: DatabaseManager, access: BranchAccessService, 
       [depositId]
     )[0];
     if (!deposit) throw new Error('عربون الطلب غير موجود.');
-    if (!['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE'].includes(deposit.paymentMethod)) {
+    if (!['CASH', 'CHEQUE'].includes(deposit.paymentMethod)) {
       throw new Error('طريقة الدفع المسجلة لهذا العربون لا تدعم الرد من هذا المسار.');
     }
     const scopedOrder = getOrder(db, access, deposit.orderId);

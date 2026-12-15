@@ -427,8 +427,6 @@ export const RestaurantReservationsPage: React.FC = () => {
                   disabled={!!resForm.id && (meta[resForm.id]?.depositPostedMinor ?? 0) > 0}
                   onChange={(e) => setResForm({ ...resForm, depositMethod: e.target.value as ResForm['depositMethod'] })}>
                   <option value="CASH">نقدًا (الصندوق)</option>
-                  <option value="CARD">بطاقة (البنك)</option>
-                  <option value="BANK_TRANSFER">تحويل بنكي</option>
                 </select>
               </FormField>
             )}

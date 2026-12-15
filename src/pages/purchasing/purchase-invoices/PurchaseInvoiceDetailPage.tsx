@@ -386,8 +386,6 @@ export const PurchaseInvoiceDetailPage: React.FC = () => {
                 <label className="block text-xs font-bold text-ink mb-1">{p.pidPayType}</label>
                 <select value={payType} onChange={(e) => setPayType(e.target.value as PaymentType)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-bold">
                   <option value="CASH">{p.pidPayCash}</option>
-                  <option value="BANK_TRANSFER">{p.pidPayBank}</option>
-                  <option value="CARD">{p.pidPayCard}</option>
                 </select>
               </div>
             </div>

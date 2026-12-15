@@ -77,7 +77,10 @@ test('dispatch: capacity-capped auto-assign, pickup code confirmation, route sug
   // Manual assign also blocked by capacity
   assert.throws(() => delivery.assignDriverById(o2.id, driver.id), /حمولته القصوى/);
 
-  // Pickup confirmation: wrong code rejected, right code stamps verification
+  // Pickup confirmation only in READY: wrong state/code rejected, right code in READY stamps verification
+  assert.throws(() => delivery.confirmPickup(o1.id, o1.pickupCode!), /READY/);
+  await delivery.updateDeliveryStatus(o1.id, 'PREPARING');
+  await delivery.updateDeliveryStatus(o1.id, 'READY');
   assert.throws(() => delivery.confirmPickup(o1.id, 'WRONG1'), /غير صحيح/);
   delivery.confirmPickup(o1.id, o1.pickupCode!);
   const after = delivery.getDeliveryOrders('ALL').find((o) => o.id === o1.id)!;

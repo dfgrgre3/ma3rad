@@ -544,8 +544,6 @@ export const InvoiceDetailPage: React.FC = () => {
                 <label htmlFor="inv-pay-type" className="block text-xs font-bold text-ink mb-1">طريقة الدفع</label>
                 <select id="inv-pay-type" value={payType} onChange={(e) => setPayType(e.target.value as PaymentType)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-bold">
                   <option value="CASH">نقدي</option>
-                  <option value="CARD">بطاقة</option>
-                  <option value="BANK_TRANSFER">تحويل بنكي</option>
                   <option value="CHEQUE">شيك</option>
                 </select>
               </div>

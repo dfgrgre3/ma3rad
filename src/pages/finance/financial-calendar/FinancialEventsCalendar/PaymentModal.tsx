@@ -33,7 +33,6 @@ export const PaymentModal: React.FC<Props> = ({
           <label className="block text-sm font-semibold">طريقة الدفع
             <select value={form.paymentType} onChange={(event) => onChange({ ...form, paymentType: event.target.value as typeof form.paymentType })} className="mt-1 w-full rounded-lg border border-line-strong px-3 py-2.5">
               <option value="CASH">نقدًا</option>
-              {target.sourceType !== 'INSTALLMENT' && <><option value="CARD">بطاقة</option><option value="BANK_TRANSFER">تحويل بنكي</option><option value="CHEQUE">شيك</option></>}
             </select>
           </label>
           <label className="block text-sm font-semibold">الخزينة

@@ -56,11 +56,12 @@ test('cross-cutting: export permission enforced at export time, settings/stock-p
 
   // 4) Secret masking in integrations (scoped settings service).
   const scoped = new RestaurantScopedSettingsService();
-  const gw = scoped.saveIntegration({ kind: 'PAYMENT_GATEWAY', name: `بوابة امتثال ${s}`, config: { merchantId: 'M-X', secret: 'sk_secret_9876', publishableKey: 'pk_x' } });
+  const gw = await scoped.saveIntegration({ kind: 'WEBHOOK', name: `Webhook امتثال ${s}`, config: { url: 'https://example.com/hooks/restaurant', secret: 'sk_secret_9876' } });
   assert.ok(String(gw.config.secret).startsWith('•••'));
   assert.ok(!JSON.stringify(gw.config).includes('sk_secret_9876'));
+  await assert.rejects(() => scoped.saveIntegration({ kind: 'PAYMENT_GATEWAY', name: 'بوابة ممنوعة', config: {} }), /غير مدعومة/);
 
-  // 5) Payment idempotency: repeated payment requests for the same order/amount/provider reuse one transaction.
+  // 5) Electronic payment requests are removed.
   const sold = `prod_cc_dish_${s}`;
   run(`INSERT OR REPLACE INTO products (id, product_type, custom_unit, sku, barcode, name, category_id, brand_id, grade, size, base_unit, sell_unit, pieces_per_box, meters_per_box, cost_price, selling_price_m2, min_selling_price_m2, is_active)
       VALUES (?, 'SERVICE', 'حصة', ?, ?, 'طبق امتثال', 'cat_floor', 'br_cleo', '', '', 'PIECE', 'PIECE', 1, 1, 0, 10000, 0, 1)`, [sold, `SKU-CC-${s}`, `BAR-CC-${s}`]);
@@ -70,9 +71,5 @@ test('cross-cutting: export permission enforced at export time, settings/stock-p
   run(`INSERT OR REPLACE INTO restaurant_tables (id, branch_id, table_number, label, qr_token, is_active) VALUES ('tbl_cc', ?, 3, 'طاولة امتثال', 'abcdef0123456788', 1)`, [branchId]);
   const qr = new QrMenuService();
   const created = qr.createQrOrder('abcdef0123456788', { items: [{ menuItemId: item.id, quantity: 1 }], clientRequestId: `cc-${s}` });
-  const p1 = qr.requestTablePayment('abcdef0123456788', created.orderNumber, 'CARD');
-  const p2 = qr.requestTablePayment('abcdef0123456788', created.orderNumber, 'CARD');
-  assert.equal(p2.transactionId, p1.transactionId, 'duplicate payment requests must reuse the pending transaction');
-  const txCount = Number(q<any>(`SELECT COUNT(*) AS n FROM restaurant_payment_transactions WHERE order_number=? AND status='PENDING'`, [created.orderNumber])[0]?.n ?? 0);
-  assert.equal(txCount, 1);
+  assert.equal(typeof (qr as unknown as { requestTablePayment?: unknown }).requestTablePayment, 'undefined');
 });

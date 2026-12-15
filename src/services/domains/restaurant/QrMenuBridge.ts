@@ -86,20 +86,6 @@ export function initQrMenuBridge(): void {
         case 'paymentStatus':
           data = service.getPaymentStatus(String(payload.token ?? ''), String(payload.orderNumber ?? ''));
           break;
-        case 'requestPayment':
-          data = service.requestTablePayment(
-            String(payload.token ?? ''),
-            String(payload.orderNumber ?? ''),
-            String(payload.provider ?? 'CARD')
-          );
-          break;
-        case 'confirmPayment':
-          data = await service.confirmTablePayment(
-            String(payload.orderNumber ?? ''),
-            String(payload.transactionId ?? ''),
-            String(payload.gatewayReference ?? '')
-          );
-          break;
         case 'waiterContext':
           data = service.getWaiterContext();
           break;

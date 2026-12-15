@@ -22,6 +22,7 @@ export interface PaymentAnomaly {
 
 export interface PaymentReconciliationReport {
   range: { from: string | null; to: string | null };
+  scope: { level: 'BRANCH' | 'COMPANY'; branchId: string | null };
   /** POS in-store electronic tenders (CARD/WALLET/BANK_TRANSFER) on restaurant invoices (major units). */
   electronicByMethod: ElectronicTenderRow[];
   electronicTotal: number;
@@ -46,11 +47,24 @@ export class RestaurantPaymentReconciliationService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
 
-  public getReport(dateFrom?: string, dateTo?: string): PaymentReconciliationReport {
+  public getReport(
+    dateFrom?: string,
+    dateTo?: string,
+    scopeLevel: 'BRANCH' | 'COMPANY' = 'BRANCH',
+    branchId?: string,
+  ): PaymentReconciliationReport {
     ModuleRegistryService.assertModuleEnabled('restaurant');
     const actor = AuthService.requireAuth();
     PermissionService.require(actor, 'restaurant.reports.view');
-    const scope = this.branchAccess.sqlScope('si.branch_id', undefined, actor);
+    let scopeBranchId: string | null = null;
+    let scope;
+    if (scopeLevel === 'COMPANY') {
+      scope = this.branchAccess.sqlScope('si.branch_id', undefined, actor, true);
+    } else {
+      scopeBranchId = branchId || this.branchAccess.getCurrentBranchId(actor);
+      this.branchAccess.requireBranchAuthorization(scopeBranchId, actor);
+      scope = { clause: 'si.branch_id = ?', params: [scopeBranchId] };
+    }
     const params: unknown[] = [...scope.params];
     const clauses = [`si.restaurant_order_id IS NOT NULL`, `si.invoice_status != 'VOID'`, scope.clause];
     if (dateFrom) { clauses.push('date(si.date) >= date(?)'); params.push(dateFrom); }
@@ -86,14 +100,24 @@ export class RestaurantPaymentReconciliationService {
 
     // The same provider reference charged on more than one invoice (legacy rows;
     // billing now refuses duplicates, so any hit here is historic or imported).
+    const duplicateClauses = [
+      `si.restaurant_order_id IS NOT NULL`,
+      `si.invoice_status != 'VOID'`,
+      scope.clause,
+      `p.method IN ('CARD','WALLET','BANK_TRANSFER')`,
+      `p.reference IS NOT NULL`,
+      `TRIM(p.reference) != ''`,
+    ];
+    const duplicateParams = [...scope.params];
+    if (dateFrom) { duplicateClauses.push('date(si.date) >= date(?)'); duplicateParams.push(dateFrom); }
+    if (dateTo) { duplicateClauses.push('date(si.date) <= date(?)'); duplicateParams.push(dateTo); }
     for (const r of this.db.query<any>(
       `SELECT p.reference AS reference, COUNT(*) AS n, COALESCE(SUM(p.amount), 0) AS total
        FROM sales_invoice_payments p
        JOIN sales_invoices si ON si.id = p.invoice_id
-       WHERE si.restaurant_order_id IS NOT NULL AND si.invoice_status != 'VOID'
-         AND p.method IN ('CARD','WALLET','BANK_TRANSFER') AND p.reference IS NOT NULL AND TRIM(p.reference) != ''
+       WHERE ${duplicateClauses.join(' AND ')}
        GROUP BY p.reference HAVING n > 1 ORDER BY total DESC LIMIT 10`,
-      [],
+      duplicateParams,
     )) {
       anomalies.push({
         kind: 'DUPLICATE_REFERENCE', label: 'مرجع دفع مكرر على أكثر من فاتورة',
@@ -102,7 +126,9 @@ export class RestaurantPaymentReconciliationService {
     }
 
     // QR gateway outcomes in the period (branch-scoped via their order).
-    const gscope = this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const gscope = scopeLevel === 'COMPANY'
+      ? this.branchAccess.sqlScope('o.branch_id', undefined, actor, true)
+      : { clause: 'o.branch_id = ?', params: [scopeBranchId!] };
     const gclauses = [gscope.clause];
     const gparams: unknown[] = [...gscope.params];
     if (dateFrom) { gclauses.push('date(t.created_at) >= date(?)'); gparams.push(dateFrom); }
@@ -145,18 +171,21 @@ export class RestaurantPaymentReconciliationService {
       });
     }
 
-    // Bank settlement batches (company-wide; table has no branch dimension).
+    // The settlements table has no branch dimension. Branch reports therefore
+    // report no bank settlement comparison; company reports may include tenant-wide batches.
     const sclauses: string[] = [];
     const sparams: unknown[] = [];
-    if (dateFrom) { sclauses.push('date(settlement_date) >= date(?)'); sparams.push(dateFrom); }
-    if (dateTo) { sclauses.push('date(settlement_date) <= date(?)'); sparams.push(dateTo); }
-    const srow = this.db.query<any>(
+    if (scopeLevel === 'COMPANY') {
+      if (dateFrom) { sclauses.push('date(settlement_date) >= date(?)'); sparams.push(dateFrom); }
+      if (dateTo) { sclauses.push('date(settlement_date) <= date(?)'); sparams.push(dateTo); }
+    }
+    const srow = scopeLevel === 'COMPANY' ? this.db.query<any>(
       `SELECT COUNT(*) AS batches, COALESCE(SUM(gross_amount), 0) AS gross,
               COALESCE(SUM(commission_amount), 0) AS commission, COALESCE(SUM(tax_deduction), 0) AS tax,
               COALESCE(SUM(net_amount), 0) AS net
        FROM payment_gateway_settlements ${sclauses.length ? `WHERE ${sclauses.join(' AND ')}` : ''}`,
       sparams,
-    )[0] ?? {};
+    )[0] ?? {} : {};
     const settlements = {
       batches: srow.batches ?? 0,
       gross: round2(Number(srow.gross) || 0),
@@ -167,6 +196,7 @@ export class RestaurantPaymentReconciliationService {
 
     return {
       range: { from: dateFrom ?? null, to: dateTo ?? null },
+      scope: { level: scopeLevel, branchId: scopeBranchId },
       electronicByMethod: byMethod,
       electronicTotal,
       electronicCount,

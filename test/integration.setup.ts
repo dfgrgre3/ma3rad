@@ -17,6 +17,15 @@ const initSqlJsWithDiskWasm = (opts: any = {}) => initSqlJs({ ...opts, locateFil
   location: { origin: 'http://localhost' },
   // Emscripten's browser build fetches the wasm via fetch(locateFile(...)); we serve it from disk.
   initSqlJs: initSqlJsWithDiskWasm,
+  ceramisys: {
+    security: {
+      encryptDatabaseSecret: async (value: string) => `test-secure:${Buffer.from(value).toString('base64')}`,
+      decryptDatabaseSecret: async (value: string) => {
+        if (!value.startsWith('test-secure:')) throw new Error('invalid test encrypted secret');
+        return Buffer.from(value.slice('test-secure:'.length), 'base64').toString('utf8');
+      },
+    },
+  },
 };
 
 const store: Record<string, string> = {};

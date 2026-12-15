@@ -132,8 +132,6 @@ export const PartnerFormModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }) => {
                     onChange={(event) => setPartnerDraft({
                       ...partnerDraft, initialPaymentType: event.target.value as PartnerPaymentType,
                     })}>
-                    <option value="CASH">نقدي</option><option value="BANK_TRANSFER">تحويل بنكي</option>
-                    <option value="CARD">بطاقة</option><option value="CHEQUE">شيك</option>
                   </select>
                 </Field>
                 {partnerDraft.initialPaymentType === 'CASH' ? (

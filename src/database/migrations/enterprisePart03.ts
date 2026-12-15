@@ -5,11 +5,11 @@ export function runEnterprisePart9(db: Database): void {
   const enterpriseAccounts: [string, string, string, string, string, number][] = [
     ['acc_1102', '1102', 'حسابات البنوك الجارية', 'ASSET', '11', 0],
     ['acc_1105', '1105', 'شيكات برسم التحصيل (واردة)', 'ASSET', '11', 0],
-    ['acc_1106', '1106', 'مدفوعات وبوابات دفع إلكتروني قيد التسوية', 'ASSET', '11', 0],
+    ['acc_1106', '1106', 'مدفوعات مختلطة قيد التسوية', 'ASSET', '11', 0],
     ['acc_2105', '2105', 'أوراق دفع وشيكات صادرة', 'LIABILITY', '21', 0],
     ['acc_3102', '3102', 'أرباح وخسائر مرحلة (مدورة)', 'EQUITY', '31', 0],
     ['acc_5206', '5206', 'عمولات بنكية ومصروفات تحصيل شيكات', 'EXPENSE', '52', 0],
-    ['acc_5207', '5207', 'عمولات ورسوم بوابات الدفع الإلكتروني', 'EXPENSE', '52', 0],
+    ['acc_5207', '5207', 'عمولات ورسوم بنكية متنوعة', 'EXPENSE', '52', 0],
   ];
   for (const [id, code, name, type, parent, bal] of enterpriseAccounts) {
     db.run('INSERT OR IGNORE INTO chart_of_accounts (id, code, name, type, parent_code, balance, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)',

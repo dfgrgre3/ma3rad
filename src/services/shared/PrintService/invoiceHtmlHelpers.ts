@@ -92,7 +92,6 @@ export function paymentTypeLabel(paymentType: string): string {
     case 'MIXED': return 'دفع مختلط';
     case 'CREDIT': return 'آجل';
     case 'WALLET': return 'محفظة إلكترونية';
-    case 'ONLINE': return 'دفع إلكتروني أونلاين';
     default: return 'آجل / تقسيط';
   }
 }

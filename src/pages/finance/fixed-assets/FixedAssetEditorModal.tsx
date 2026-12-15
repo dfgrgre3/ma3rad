@@ -31,7 +31,6 @@ export const FixedAssetEditorModal: React.FC<FixedAssetEditorModalProps> = ({ fo
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div><label className="font-bold text-ink block mb-1">تكلفة الشراء *</label><input required type="number" min={0.01} step="0.01" value={form.purchaseCost} onChange={(e) => setForm({ ...form, purchaseCost: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" /></div>
-                {!editing && <div><label className="font-bold text-ink block mb-1">طريقة تمويل الاقتناء *</label><select value={form.paymentType} onChange={(e) => setForm({ ...form, paymentType: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line"><option value="CASH">الخزينة نقدًا</option><option value="BANK_TRANSFER">البنك</option><option value="CREDIT">التزام اقتناء أصل</option></select></div>}
                 <div><label className="font-bold text-ink block mb-1">قيمة الإنقاذ</label><input type="number" min={0} step="0.01" value={form.salvageValue} onChange={(e) => setForm({ ...form, salvageValue: e.target.value })} className="w-full px-3 py-2 bg-surface-muted rounded-xl border border-line font-mono" /></div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

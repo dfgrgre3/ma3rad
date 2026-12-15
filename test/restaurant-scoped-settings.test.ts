@@ -77,12 +77,13 @@ test('scoped settings: branch/device precedence without affecting other branches
   assert.equal(svc.resolveSettings(b1).values.serviceChargePct, 10);
 
   // Integrations: secrets masked on read, preserved on masked re-save, config test.
-  const gw = svc.saveIntegration({ branchId: b1, kind: 'PAYMENT_GATEWAY', name: 'بوابة اختبار', config: { merchantId: 'M-1', secret: 'sk_live_123456', publishableKey: 'pk_1' } });
+  const gw = await svc.saveIntegration({ branchId: b1, kind: 'WEBHOOK', name: 'Webhook اختبار', config: { url: 'https://example.com/hooks/restaurant', secret: 'sk_live_123456' } });
   assert.ok(String(gw.config.secret).startsWith('•••'));
   assert.ok(!String(JSON.stringify(gw.config)).includes('sk_live_123456'));
+  await assert.rejects(() => svc.saveIntegration({ branchId: b1, kind: 'PAYMENT_GATEWAY', name: 'بوابة ممنوعة', config: {} }), /غير مدعومة/);
   const gwTest = svc.testIntegration(gw.id);
   assert.equal(gwTest.ok, true);
-  const wh = svc.saveIntegration({ branchId: b1, kind: 'WEBHOOK', name: 'خطاف ناقص', config: { url: 'http://insecure.example.com/hook' } });
+  const wh = await svc.saveIntegration({ branchId: b1, kind: 'WEBHOOK', name: 'خطاف ناقص', config: { url: 'http://insecure.example.com/hook' } });
   const whTest = svc.testIntegration(wh.id);
   assert.equal(whTest.ok, false, 'http webhook + missing secret must fail the pre-publish test');
 

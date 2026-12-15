@@ -173,7 +173,6 @@ export const RestaurantGiftCardsPage: React.FC = () => {
             <FormField label="القيمة" required><input type="number" min={1} className="w-full rounded-lg border px-2 py-1.5" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></FormField>
             <FormField label="طريقة الدفع" required>
               <select className="w-full rounded-lg border px-2 py-1.5" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as 'CASH' | 'CARD' })}>
-                <option value="CASH">نقدي (يُسجَّل على وردية الكاشير)</option><option value="CARD">بطاقة</option>
               </select>
             </FormField>
             <FormField label="تاريخ الانتهاء (اختياري)"><input type="date" className="w-full rounded-lg border px-2 py-1.5" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></FormField>
@@ -231,7 +230,6 @@ export const RestaurantGiftCardsPage: React.FC = () => {
                 <div className="text-xs font-bold">شحن رصيد البطاقة</div>
                 <div className="flex flex-wrap items-end gap-2">
                   <FormField label="المبلغ" required><input type="number" min={0.01} step="0.01" className="w-28 rounded-lg border px-2 py-1.5" value={reloadForm?.amount ?? ''} onChange={(e) => setReloadForm({ amount: e.target.value, method: reloadForm?.method ?? 'CASH' })} /></FormField>
-                  <FormField label="الدفع"><select className="rounded-lg border px-2 py-1.5" value={reloadForm?.method ?? 'CASH'} onChange={(e) => setReloadForm({ amount: reloadForm?.amount ?? '', method: e.target.value as 'CASH' | 'CARD' })}><option value="CASH">نقدي</option><option value="CARD">بطاقة</option></select></FormField>
                   <Button variant="secondary" loading={busy} disabled={!(Number(reloadForm?.amount) > 0)} onClick={async () => { if (!reloadForm) return; try { const updated = await routeRestaurant(service, 'reloadGiftCard', detail.id, Number(reloadForm.amount), reloadForm.method); toast.success('تم شحن البطاقة'); setDetail(updated); setTxns(service.getGiftCardTransactions(updated.id)); load(); } catch (e: any) { toast.error(e?.message); } }}>شحن وتحصيل</Button>
                 </div>
                 <div className="text-xs font-bold pt-1">تحويل البطاقة لشخص آخر</div>

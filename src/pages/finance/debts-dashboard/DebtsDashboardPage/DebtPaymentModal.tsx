@@ -135,8 +135,6 @@ export const DebtPaymentModal: React.FC<Props> = ({
                 className="mt-1 w-full p-2 border rounded-lg"
               >
                 <option value="CASH">نقدي</option>
-                <option value="CARD">بطاقة</option>
-                <option value="BANK_TRANSFER">تحويل بنكي</option>
               </select>
             </label>
             {target.type === "CUSTOMER_RECEIVABLE" && (

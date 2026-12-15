@@ -43,8 +43,6 @@ export const ConvertInvoiceModal: React.FC<ConvertInvoiceModalProps> = ({
           <select value={convertPaymentType} onChange={(e) => setConvertPaymentType(e.target.value as PaymentType)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-bold">
             <option value="CREDIT">{ord.payCreditFull}</option>
             <option value="CASH">{ord.payCashFull}</option>
-            <option value="CARD">{ord.payCard}</option>
-            <option value="BANK_TRANSFER">{ord.payBank}</option>
           </select>
         </div>
         <div>

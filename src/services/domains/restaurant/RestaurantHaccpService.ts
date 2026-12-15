@@ -275,6 +275,29 @@ export class RestaurantHaccpService {
     };
   }
 
+  /** Live analytics snapshot for operational dashboards and the HACCP review page. */
+  public getAnalyticsSnapshot(): {
+    score: number;
+    totalChecks: number;
+    failedChecks: number;
+    openViolations: number;
+    overdueCheckpoints: number;
+    devicesDueCalibration: number;
+  } {
+    const report = this.getComplianceReport();
+    const score = report.totalChecks === 0
+      ? 100
+      : Math.round((report.passed / report.totalChecks) * 1000) / 10;
+    return {
+      score,
+      totalChecks: report.totalChecks,
+      failedChecks: report.failed,
+      openViolations: report.openViolations,
+      overdueCheckpoints: report.overdueCheckpoints,
+      devicesDueCalibration: report.devicesDueCalibration,
+    };
+  }
+
   // ── Devices & calibration ──
   public getDevices(): HaccpDevice[] {
     this.requirePermission('restaurant.view');

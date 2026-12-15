@@ -96,8 +96,6 @@ export const PaymentModal: React.FC<{ target: PaymentTarget; onClose: () => void
             <label htmlFor="payment-type" className={label}>طريقة الدفع</label>
             <select id="payment-type" value={paymentType} onChange={(e) => setPaymentType(e.target.value as PaymentType)} className={input}>
               <option value="CASH">نقدي</option>
-              <option value="BANK_TRANSFER">بنكي</option>
-              <option value="CARD">بطاقة</option>
             </select>
           </div>
         </div>

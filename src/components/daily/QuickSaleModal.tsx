@@ -294,8 +294,6 @@ export const QuickSaleModal: React.FC<{ onClose: () => void; onSaved: () => void
             <select id="sale-payment-type" value={paymentType} onChange={(e) => setPaymentType(e.target.value as PaymentType)} className={input}>
               <option value="CASH">نقدي</option>
               <option value="CREDIT">آجل</option>
-              <option value="BANK_TRANSFER">تحويل بنكي</option>
-              <option value="CARD">بطاقة</option>
             </select>
           </div>
         </div>

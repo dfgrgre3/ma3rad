@@ -588,8 +588,6 @@ export const QuotationModals: React.FC<QuotationModalsProps> = ({
           <select value={convertPaymentType} onChange={(e) => setConvertPaymentType(e.target.value as PaymentType)} className="w-full px-3 py-2 bg-surface-muted border border-line rounded-xl text-xs font-bold">
             <option value="CREDIT">{L('pay-credit-full', 'آجل بالكامل')}</option>
             <option value="CASH">{L('pay-cash-full', 'نقدي بالكامل')}</option>
-            <option value="CARD">{L('pay-card', 'بطاقة')}</option>
-            <option value="BANK_TRANSFER">{L('pay-bank', 'تحويل بنكي')}</option>
           </select>
         </div>
         <div>

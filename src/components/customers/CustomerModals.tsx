@@ -245,21 +245,8 @@ export const CustomerModals: React.FC<CustomerModalsProps> = ({
             className="ui-input w-full font-bold"
           >
             <option value="CASH">نقدي كاش (الخزينة)</option>
-            <option value="CARD">بطاقة بنكية / فيزا</option>
-            <option value="BANK_TRANSFER">تحويل بنكي / محفظة</option>
           </select>
         </div>
-
-        {paymentData.paymentType === 'BANK_TRANSFER' && (
-          <div>
-            <label htmlFor="customer-payment-bank" className="font-bold block mb-1">الحساب البنكي المستلم *</label>
-            <select id="customer-payment-bank" required value={paymentData.bankAccountId} onChange={(event) => setPaymentData({ ...paymentData, bankAccountId: event.target.value })} className="ui-input w-full font-bold">
-              <option value="">اختر الحساب البنكي</option>
-              {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.accountName} — {account.bankName}</option>)}
-            </select>
-            {bankAccounts.length === 0 && <p className="mt-1 text-[var(--cerami-danger)]">لا توجد حسابات بنكية متاحة بصلاحياتك.</p>}
-          </div>
-        )}
 
         <div>
           <label htmlFor="customer-payment-notes" className="font-bold block mb-1">البيان / الملاحظات</label>

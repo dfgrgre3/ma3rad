@@ -569,22 +569,7 @@ test('qr menu: token, public menu, and self-order channel', async () => {
     1
   );
 
-  const payment = qr.requestTablePayment(token, placed.orderNumber, 'CARD');
-  assert.equal(payment.status, 'PENDING');
-  assert.ok(payment.transactionId);
-  assert.equal(qr.requestTablePayment(token, placed.orderNumber, 'CARD').transactionId, payment.transactionId);
-  DatabaseManager.getInstance().run(
-    `UPDATE restaurant_order_items SET kitchen_status = 'SERVED' WHERE order_id = ?`,
-    [order.id]
-  );
-
-  const confirmed = await qr.confirmTablePayment(
-    placed.orderNumber,
-    payment.transactionId,
-    `gateway-confirm-${payment.transactionId}`
-  );
-  assert.equal(confirmed.status, 'PAID');
-  assert.equal(qr.getPaymentStatus(token, placed.orderNumber).status, 'PAID');
+  assert.equal(qr.getPaymentStatus(token, placed.orderNumber).status, 'PENDING');
 
   assert.throws(() => qr.createQrOrder(token, { items: [{ menuItemId: 'nope', quantity: 1 }] }));
 });
@@ -887,10 +872,8 @@ test('independent waiter kiosk and pay-at-table experiences are wired', () => {
   assert.match(server, /\/api\/w\/orders/);
   assert.match(server, /\/api\/k\/orders/);
   assert.match(server, /paymentStatus/);
-  assert.match(server, /requestPayment/);
   assert.match(bridge, /waiterCreateOrder/);
   assert.match(bridge, /kioskCreateOrder/);
-  assert.match(bridge, /requestTablePayment/);
   assert.match(experience, /PublicRestaurantExperience/);
   assert.match(app, /PublicRestaurantExperience/);
   assert.ok(!existsSync(new URL('../electron/waiterAppPage.html', import.meta.url)));

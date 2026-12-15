@@ -348,8 +348,6 @@ export const PublicRestaurantExperience: React.FC<Props> = ({ mode, token }) => 
             value={paymentProvider}
             onChange={(event) => setPaymentProvider(event.target.value as 'CARD' | 'WALLET' | 'CASH')}
           >
-            <option value="CARD">بطاقة</option>
-            <option value="WALLET">محفظة إلكترونية</option>
             <option value="CASH">نقداً عند الطاولة</option>
           </select>
           {error && <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}

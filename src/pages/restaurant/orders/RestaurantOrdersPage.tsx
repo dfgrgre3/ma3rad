@@ -528,9 +528,6 @@ export const RestaurantOrdersPage: React.FC = () => {
             <FormField label="وسيلة الدفع" required>
               <select className="w-full rounded-lg border px-2 py-1.5" value={paymentType} onChange={(e) => setPaymentType(e.target.value as PaymentType)}>
                 <option value="CASH">نقدي</option>
-                <option value="CARD">بطاقة</option>
-                <option value="WALLET">محفظة إلكترونية</option>
-                <option value="BANK_TRANSFER">تحويل بنكي</option>
               </select>
             </FormField>
           </Modal>

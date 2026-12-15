@@ -447,8 +447,6 @@ export const usePosCheckout = ({
         bankAccountId,
         payments: paymentType === 'MIXED' ? ([
           { method: 'CASH', amount: splitCash },
-          { method: 'CARD', amount: splitCard },
-          { method: 'BANK_TRANSFER', amount: splitBank, bankAccountId },
           { method: 'CHEQUE', amount: splitCheque },
         ].filter((payment) => payment.amount > 0) as { method: PaymentType; amount: number }[]) : undefined,
         notes,

@@ -30,7 +30,6 @@ export const PartnerTransactionModal: React.FC<{ vm: PartnersPageVm }> = ({ vm }
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="طريقة الدفع" required>
               <select value={transactionDraft.paymentType} onChange={(event) => setTransactionDraft({ ...transactionDraft, paymentType: event.target.value as PartnerPaymentType })}>
-                <option value="CASH">نقدي</option><option value="BANK_TRANSFER">تحويل بنكي</option><option value="CARD">بطاقة</option><option value="CHEQUE">شيك</option>
               </select>
             </Field>
             {transactionDraft.paymentType === 'CASH' && (

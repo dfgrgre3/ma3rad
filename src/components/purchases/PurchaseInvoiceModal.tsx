@@ -389,7 +389,6 @@ export const PurchaseInvoiceModal: React.FC<PurchaseInvoiceModalProps> = ({
               >
                 <option value="CREDIT">آجل بالكامل (على الحساب)</option>
                 <option value="CASH">نقدي كاش (من الخزينة)</option>
-                <option value="BANK_TRANSFER">تحويل بنكي / شيك</option>
               </select>
             </div>
           </div>

@@ -30,7 +30,16 @@ export const ScopedSettingsSection: React.FC = () => {
   const [audit, setAudit] = useState<ReturnType<RestaurantScopedSettingsService['getSettingsAudit']>>([]);
   const [backups, setBackups] = useState<ReturnType<RestaurantScopedSettingsService['listBackups']>>([]);
   const [integrations, setIntegrations] = useState<ReturnType<RestaurantScopedSettingsService['getIntegrations']>>([]);
-  const [intForm, setIntForm] = useState({ kind: 'PAYMENT_GATEWAY', name: '', merchantId: '', secret: '', url: '', apiKey: '' });
+  const [intForm, setIntForm] = useState({
+    kind: 'WEBHOOK',
+    name: '',
+    merchantId: '',
+    secret: '',
+    url: '',
+    baseUrl: '',
+    apiKey: '',
+    provider: '',
+  });
   const [templates, setTemplates] = useState<ReturnType<RestaurantScopedSettingsService['getDocumentTemplates']>>([]);
   const [tplForm, setTplForm] = useState({ kind: 'RECEIPT', name: '', body: '' });
 
@@ -90,15 +99,17 @@ export const ScopedSettingsSection: React.FC = () => {
         <ul className="mt-1 space-y-0.5 text-xs">{audit.map((a) => <li key={a.id}>{a.createdAt} — {a.scopeType}/{a.scopeId || '—'} · {a.key}: {JSON.stringify(a.oldValue)} ← {JSON.stringify(a.newValue)}</li>)}{!audit.length && <li className="text-muted">لا تعديلات مسجلة بعد.</li>}</ul></details>
 
       <div className="space-y-2 border-t pt-3">
-        <div className="font-bold text-sm">تكاملات: بوابات دفع / Webhooks / API / إشعارات (الأسرار مقنّعة ولا تظهر كاملة)</div>
+        <div className="font-bold text-sm">تكاملات: Webhooks / API / إشعارات (الأسرار مقنّعة ولا تظهر كاملة)</div>
         <div className="flex flex-wrap items-end gap-2">
-          <FormField label="النوع"><select className={inputCls} value={intForm.kind} onChange={(e) => setIntForm({ ...intForm, kind: e.target.value })}><option value="PAYMENT_GATEWAY">بوابة دفع</option><option value="WEBHOOK">Webhook</option><option value="API">API</option><option value="NOTIFICATION">إشعارات</option></select></FormField>
+          <FormField label="النوع"><select className={inputCls} value={intForm.kind} onChange={(e) => setIntForm({ ...intForm, kind: e.target.value })}><option value="WEBHOOK">Webhook</option><option value="API">API</option><option value="NOTIFICATION">إشعارات</option></select></FormField>
           <FormField label="الاسم"><input className={inputCls} value={intForm.name} onChange={(e) => setIntForm({ ...intForm, name: e.target.value })} /></FormField>
           <FormField label="معرّف التاجر/المزود"><input className={inputCls} value={intForm.merchantId} onChange={(e) => setIntForm({ ...intForm, merchantId: e.target.value })} /></FormField>
           <FormField label="المفتاح السري"><input type="password" className={inputCls} value={intForm.secret} onChange={(e) => setIntForm({ ...intForm, secret: e.target.value })} /></FormField>
-          <FormField label="رابط Webhook / قاعدة API"><input className={inputCls} value={intForm.url} onChange={(e) => setIntForm({ ...intForm, url: e.target.value })} /></FormField>
+          {(intForm.kind === 'NOTIFICATION') && <FormField label="مزود الإشعارات"><input className={inputCls} value={intForm.provider} onChange={(e) => setIntForm({ ...intForm, provider: e.target.value })} /></FormField>}
+          {(intForm.kind === 'API') && <FormField label="عنوان أساس API"><input className={inputCls} value={intForm.baseUrl} onChange={(e) => setIntForm({ ...intForm, baseUrl: e.target.value })} /></FormField>}
+          {(intForm.kind === 'WEBHOOK') && <FormField label="رابط Webhook"><input className={inputCls} value={intForm.url} onChange={(e) => setIntForm({ ...intForm, url: e.target.value })} /></FormField>}
           <FormField label="مفتاح API"><input type="password" className={inputCls} value={intForm.apiKey} onChange={(e) => setIntForm({ ...intForm, apiKey: e.target.value })} /></FormField>
-          {canManage && <Button size="sm" variant="primary" disabled={!intForm.name.trim()} onClick={() => act(() => routed.saveIntegration({ kind: intForm.kind as any, name: intForm.name, config: { merchantId: intForm.merchantId, secret: intForm.secret, url: intForm.url, apiKey: intForm.apiKey } }), 'حُفظ التكامل')}>حفظ التكامل</Button>}
+          {canManage && <Button size="sm" variant="primary" disabled={!intForm.name.trim()} onClick={() => act(() => routed.saveIntegration({ kind: intForm.kind as any, name: intForm.name, config: { merchantId: intForm.merchantId, secret: intForm.secret, url: intForm.url, baseUrl: intForm.baseUrl, apiKey: intForm.apiKey, provider: intForm.provider } }), 'حُفظ التكامل')}>حفظ التكامل</Button>}
         </div>
         <ul className="space-y-1 text-sm">{integrations.map((i) => (
           <li key={i.id} className="flex flex-wrap items-center gap-2 rounded border bg-surface-muted/40 px-3 py-1.5">

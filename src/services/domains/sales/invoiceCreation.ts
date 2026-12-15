@@ -77,7 +77,7 @@ export function createSalesInvoice(ctx: SalesContext, dto: CreateSaleDTO): Sales
   if (dto.paymentType === 'MIXED' && (!dto.payments || dto.payments.length === 0)) {
     throw new Error('يجب تحديد مكوّنات وسائل الدفع عند اختيار الدفع المختلط.');
   }
-  if (tenderPayments.some((payment) => !['CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'WALLET', 'ONLINE'].includes(payment.method))) {
+  if (tenderPayments.some((payment) => !['CASH', 'CHEQUE'].includes(payment.method))) {
     throw new Error('تحتوي الفاتورة على وسيلة دفع لا تمثل تحصيلاً فعلياً مدعوماً.');
   }
   if (Math.abs(tenderSum - round2(dto.paidAmount || 0)) > 0.01) {

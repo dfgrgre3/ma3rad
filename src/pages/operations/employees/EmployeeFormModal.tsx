@@ -442,8 +442,6 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
                       className={fieldClass}
                     >
                       <option value="CASH">نقدي</option>
-                      <option value="BANK_TRANSFER">تحويل بنكي</option>
-                      <option value="WALLET">محفظة إلكترونية</option>
                     </select>
                   </div>
                   <div>

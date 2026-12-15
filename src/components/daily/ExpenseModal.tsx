@@ -105,7 +105,6 @@ export const ExpenseModal: React.FC<{ initial?: any; onClose: () => void; onSave
             <label htmlFor="expense-payment-type" className={label}>{L('em-paytype', 'طريقة الدفع')}</label>
             <select id="expense-payment-type" value={form.paymentType} onChange={(e) => setForm({ ...form, paymentType: e.target.value as PaymentType })} className={input}>
               <option value="CASH">نقدي</option>
-              <option value="BANK_TRANSFER">بنكي</option>
             </select>
           </div>
           <div>

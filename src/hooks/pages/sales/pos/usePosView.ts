@@ -743,9 +743,7 @@ export function usePosView() {
   const visiblePaymentTypes = useMemo<PaymentType[]>(() => {
     const types: PaymentType[] = [];
     if (settings?.posShowCashButton !== false) types.push('CASH');
-    if (settings?.posShowCardButton !== false) types.push('CARD');
-    if (settings?.posShowBankTransferButton !== false) types.push('BANK_TRANSFER');
-    if (settings?.posShowChequeButton !== false) types.push('CHEQUE');
+            if (settings?.posShowChequeButton !== false) types.push('CHEQUE');
     if (settings?.posShowCreditButton !== false) types.push('CREDIT');
     if (settings?.posShowMixedPaymentButton !== false) types.push('MIXED');
     return types.length > 0 ? types : ['CASH'];

@@ -772,9 +772,7 @@ export const SuppliersView: React.FC = React.memo(() => {
               className="ui-input w-full font-bold"
             >
               <option value="CASH">نقدي كاش (من الخزينة)</option>
-              <option value="BANK_TRANSFER">تحويل بنكي / شيك</option>
               <option value="CHEQUE">شيك</option>
-              <option value="CARD">بطاقة</option>
             </select>
           </div>
 

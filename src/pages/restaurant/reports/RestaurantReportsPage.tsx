@@ -77,6 +77,7 @@ export const RestaurantReportsPage: React.FC = () => {
   const [deliveryRep, setDeliveryRep] = useState<DeliveryReport | null>(null);
   const payReconSvc = useMemo(() => new RestaurantPaymentReconciliationService(), []);
   const [payRecon, setPayRecon] = useState<PaymentReconciliationReport | null>(null);
+  const [paymentScope, setPaymentScope] = useState<'BRANCH' | 'COMPANY'>('BRANCH');
   const [recipeCostByProduct, setRecipeCostByProduct] = useState<Map<string, number>>(new Map());
   const unified = useMemo(() => new RestaurantUnifiedReportsService(), []);
   const unifiedRouted = useMemo(() => createRoutedRestaurantUnifiedReportsService(), []);
@@ -121,7 +122,7 @@ export const RestaurantReportsPage: React.FC = () => {
       try { setLowStockRows((reports.getDashboard(from, to).lowStock ?? []).map((r) => ({ productName: r.name, quantity: r.available, minStock: r.minStock }))); } catch { setLowStockRows([]); }
       try { setAttendance(extra.attendanceSummary(from, to)); } catch { setAttendance(null); }
       try { setDeliveryRep(extra.deliveryReport(from, to)); } catch { setDeliveryRep(null); }
-      try { setPayRecon(payReconSvc.getReport(from, to)); } catch { setPayRecon(null); }
+      try { setPayRecon(payReconSvc.getReport(from, to, paymentScope)); } catch { setPayRecon(null); }
       setLoyaltyAccounts(engagement.getLoyaltyAccounts());
       setSettlements(delivery.getDriverSettlements());
       const costMap = new Map<string, number>();
@@ -135,7 +136,7 @@ export const RestaurantReportsPage: React.FC = () => {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); }, [dateFrom, dateTo]);
+  useEffect(() => { load(); }, [dateFrom, dateTo, paymentScope]);
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(() => load(true), 30000, false);
 
   const maxHour = Math.max(1, ...byHour.map((h) => h.total));
@@ -461,6 +462,18 @@ export const RestaurantReportsPage: React.FC = () => {
 
           {tab === 'payments' && (
             <div className="space-y-3">
+              <Card className="flex flex-wrap items-center gap-2 p-3">
+                <span className="text-sm font-bold">مستوى التقرير</span>
+                <select
+                  className="rounded-lg border border-[var(--cerami-border)] bg-[var(--cerami-surface)] px-3 py-2 text-sm"
+                  value={paymentScope}
+                  onChange={(e) => setPaymentScope(e.target.value as 'BRANCH' | 'COMPANY')}
+                >
+                  <option value="BRANCH">فرع نشط فقط</option>
+                  <option value="COMPANY">الشركة / جميع الفروع المصرح بها</option>
+                </select>
+                {paymentScope === 'BRANCH' && <span className="text-xs text-[var(--cerami-muted)]">تُستبعد التسويات البنكية من الفرع لعدم وجود فرع في جدول التسويات.</span>}
+              </Card>
               {!payRecon ? (
                 <Card className="p-4 text-center text-xs text-[var(--cerami-muted)]">تقرير مطابقة المدفوعات غير متاح لهذا المستخدم.</Card>
               ) : (

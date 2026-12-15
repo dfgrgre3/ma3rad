@@ -895,7 +895,7 @@ export const POS_DEFAULT_COPY: PosActivityCopy = {
   clearFiltersLabel: 'مسح الفلاتر',
   resultsCountTemplate: 'النتائج: {count} {noun}',
   noBrandLabel: 'بدون ماركة',
-  paymentTypeLabels: { CASH: 'نقدي', CARD: 'بطاقة', BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك', CREDIT: 'آجل', MIXED: 'دفع مختلط', WALLET: 'محفظة', ONLINE: 'أونلاين' },
+  paymentTypeLabels: { CASH: 'نقدي', CARD: 'بطاقة', BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك', CREDIT: 'آجل', MIXED: 'دفع مختلط', WALLET: 'محفظة' },
   noDiscountPermissionNote: 'لا تملك صلاحية منح خصم — الحقل للعرض فقط.',
   discountTypeAriaLabel: 'نوع الخصم',
   percentDiscountTitle: 'خصم بنسبة مئوية',

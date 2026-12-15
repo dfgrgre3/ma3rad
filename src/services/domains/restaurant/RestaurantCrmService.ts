@@ -5,6 +5,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { CustomerService } from '../customers/CustomerService';
+import { writeAuditLog } from '../security/auditWriter';
 import type { Customer } from '../../../types';
 
 const major = (v: number | null | undefined) => Number(v || 0) / 100;
@@ -80,8 +81,30 @@ export class RestaurantCrmService {
     return actor;
   }
 
+  private audit(actor: { id: string; fullName?: string }, action: string, recordId: string, values: object = {}) {
+    writeAuditLog({
+      userId: actor.id,
+      userName: actor.fullName,
+      action,
+      module: 'RESTAURANT',
+      recordId,
+      newValues: JSON.stringify(values),
+      source: 'RESTAURANT',
+    });
+  }
+
+  /** Chain-wide CRM access only for ADMIN / branches.access_all (BranchAccessService returns null); otherwise current branch only. */
+  private crmBranchScope(actor: ReturnType<typeof AuthService.requireAuth>, branchExpression: string, fallbackBranchExpression?: string) {
+    if (this.branchAccess.getAccessibleBranchIds(actor) === null) return { clause: '1 = 1', params: [] as string[] };
+    return this.branchAccess.sqlScope(branchExpression, fallbackBranchExpression, actor);
+  }
+
   public getCustomers(search?: string, includeInactive = false): CrmCustomerRow[] {
-    this.require('restaurant.view');
+    const actor = this.require('restaurant.view');
+    const orderScope = this.crmBranchScope(actor, 'o.branch_id');
+    const orderScope2 = this.crmBranchScope(actor, 'o2.branch_id');
+    const loyaltyScope = this.crmBranchScope(actor, 'a2.branch_id');
+    const pointsScope = this.crmBranchScope(actor, 'a.branch_id');
     const term = search?.trim();
     const params: unknown[] = [];
     let where = includeInactive ? '1=1' : 'COALESCE(c.is_active, 1) = 1';
@@ -91,19 +114,20 @@ export class RestaurantCrmService {
               COUNT(o.id) AS ordersCount,
               COALESCE(SUM(${ORDER_TOTAL_SQL}), 0) AS totalMinor,
               MAX(o.created_at) AS lastOrderAt, MIN(o.created_at) AS firstOrderAt,
-              COALESCE((SELECT a.points_balance FROM restaurant_loyalty_accounts a WHERE a.customer_id = c.id LIMIT 1), 0) AS points
+              COALESCE((SELECT a.points_balance FROM restaurant_loyalty_accounts a WHERE a.customer_id = c.id AND ${pointsScope.clause} LIMIT 1), 0) AS points
        FROM customers c
-       LEFT JOIN restaurant_orders o ON o.customer_id = c.id AND o.status = 'BILLED'
+       LEFT JOIN restaurant_orders o ON o.customer_id = c.id AND o.status = 'BILLED' AND ${orderScope.clause}
        WHERE ${where}
          AND (o.id IS NOT NULL
-              OR EXISTS (SELECT 1 FROM restaurant_loyalty_accounts a2 WHERE a2.customer_id = c.id)
-              OR EXISTS (SELECT 1 FROM restaurant_orders o2 WHERE o2.customer_id = c.id))
+              OR EXISTS (SELECT 1 FROM restaurant_loyalty_accounts a2 WHERE a2.customer_id = c.id AND ${loyaltyScope.clause})
+              OR EXISTS (SELECT 1 FROM restaurant_orders o2 WHERE o2.customer_id = c.id AND ${orderScope2.clause}))
        GROUP BY c.id ORDER BY totalMinor DESC, c.name LIMIT 500`,
-      params
+      [...pointsScope.params, ...orderScope.params, ...params, ...loyaltyScope.params, ...orderScope2.params]
     );
     const datesBy = new Map<string, number[]>();
     try {
-      for (const d of this.db.query<{ customerId: string; createdAt: string }>(`SELECT customer_id AS customerId, created_at AS createdAt FROM restaurant_orders WHERE status = 'BILLED' AND customer_id IS NOT NULL ORDER BY customer_id, created_at`)) {
+      const dateScope = this.crmBranchScope(actor, 'branch_id');
+      for (const d of this.db.query<{ customerId: string; createdAt: string }>(`SELECT customer_id AS customerId, created_at AS createdAt FROM restaurant_orders WHERE status = 'BILLED' AND customer_id IS NOT NULL AND ${dateScope.clause} ORDER BY customer_id, created_at`, dateScope.params)) {
         const a = datesBy.get(d.customerId) ?? []; a.push(Date.parse(d.createdAt)); datesBy.set(d.customerId, a);
       }
     } catch { /* optional */ }
@@ -132,47 +156,62 @@ export class RestaurantCrmService {
   }
 
   public getCustomerDetail(customerId: string): CrmCustomerDetail {
-    this.require('restaurant.view');
+    const actor = this.require('restaurant.view');
     const customer = this.customers.getCustomerById(customerId);
     if (!customer) throw new Error('العميل غير موجود.');
+    const chainWide = this.branchAccess.getAccessibleBranchIds(actor) === null;
+    const orderScope = this.crmBranchScope(actor, 'o.branch_id');
+    if (!chainWide) {
+      const loyaltyScope = this.crmBranchScope(actor, 'branch_id');
+      const hasScopedActivity = this.db.query<{ id: string }>(
+        `SELECT id FROM restaurant_orders WHERE customer_id = ? AND ${this.crmBranchScope(actor, 'branch_id').clause} LIMIT 1`,
+        [customerId, ...this.crmBranchScope(actor, 'branch_id').params])[0]
+        || this.db.query<{ id: string }>(`SELECT id FROM restaurant_loyalty_accounts WHERE customer_id = ? AND ${loyaltyScope.clause} LIMIT 1`, [customerId, ...loyaltyScope.params])[0];
+      if (!hasScopedActivity) throw new Error('العميل غير موجود في الفرع الحالي.');
+    }
     const orders = this.db.query<any>(
       `SELECT o.id, o.order_number AS orderNumber, o.service_mode AS serviceMode, o.status, o.created_at AS createdAt,
               ${ORDER_TOTAL_SQL} AS totalMinor
-       FROM restaurant_orders o WHERE o.customer_id = ? ORDER BY o.created_at DESC LIMIT 100`, [customerId]
+       FROM restaurant_orders o WHERE o.customer_id = ? AND ${orderScope.clause} ORDER BY o.created_at DESC LIMIT 100`, [customerId, ...orderScope.params]
     ).map((r: any): CrmOrderRow => ({ id: r.id, orderNumber: r.orderNumber, serviceMode: r.serviceMode, status: r.status, createdAt: r.createdAt, total: major(r.totalMinor) }));
+    const invoiceScope = this.crmBranchScope(actor, 's.branch_id', `(SELECT ro.branch_id FROM restaurant_orders ro WHERE ro.id = s.restaurant_order_id)`);
     const invoices = this.db.query<any>(
       `SELECT s.id, s.invoice_number AS invoiceNumber, s.date, s.total_amount AS totalMinor, s.payment_status AS paymentStatus
-       FROM sales_invoices s WHERE s.customer_id = ? AND s.restaurant_order_id IS NOT NULL
-       ORDER BY s.date DESC LIMIT 100`, [customerId]
+       FROM sales_invoices s WHERE s.customer_id = ? AND s.restaurant_order_id IS NOT NULL AND ${invoiceScope.clause}
+       ORDER BY s.date DESC LIMIT 100`, [customerId, ...invoiceScope.params]
     ).map((r: any): CrmInvoiceRow => ({ id: r.id, invoiceNumber: r.invoiceNumber, date: r.date, paymentStatus: r.paymentStatus, total: major(r.totalMinor) }));
     const favorites = this.db.query<CrmFavoriteRow>(
       `SELECT p.name AS name, SUM(i.quantity) AS quantity
        FROM restaurant_order_items i
        JOIN restaurant_orders o ON o.id = i.order_id
        JOIN products p ON p.id = i.product_id
-       WHERE o.customer_id = ? AND o.status = 'BILLED' AND i.kitchen_status <> 'VOID'
-       GROUP BY p.id ORDER BY quantity DESC LIMIT 8`, [customerId]
+       WHERE o.customer_id = ? AND o.status = 'BILLED' AND i.kitchen_status <> 'VOID' AND ${orderScope.clause}
+       GROUP BY p.id ORDER BY quantity DESC LIMIT 8`, [customerId, ...orderScope.params]
     );
     const contacts = this.db.query<CrmContactRow>(
       `SELECT id, channel, subject, message, created_at AS createdAt
        FROM restaurant_customer_contacts WHERE customer_id = ? ORDER BY created_at DESC LIMIT 100`, [customerId]
     );
+    const loyaltyScope = this.crmBranchScope(actor, 'branch_id');
     const acc = this.db.query<{ id: string; points: number }>(
-      `SELECT id, points_balance AS points FROM restaurant_loyalty_accounts WHERE customer_id = ? LIMIT 1`, [customerId]
+      `SELECT id, points_balance AS points FROM restaurant_loyalty_accounts WHERE customer_id = ? AND ${loyaltyScope.clause} LIMIT 1`, [customerId, ...loyaltyScope.params]
     )[0];
     const profileRow = this.db.query<{ allergies: string | null; foodPreferences: string | null }>(
       `SELECT allergies, food_preferences AS foodPreferences FROM restaurant_customer_profiles WHERE customer_id = ?`, [customerId]
     )[0];
+    const couponOrderScope = this.crmBranchScope(actor, 'ro.branch_id');
     const couponUses = this.db.query<any>(
       `SELECT cp.code AS code, r.discount_minor AS discountMinor, r.order_id AS orderId, r.created_at AS createdAt
        FROM restaurant_coupon_redemptions r JOIN restaurant_coupons cp ON cp.id = r.coupon_id
-       WHERE r.customer_id = ? ORDER BY r.created_at DESC LIMIT 100`, [customerId]
+       LEFT JOIN restaurant_orders ro ON ro.id = r.order_id
+       WHERE r.customer_id = ? AND ${chainWide ? '1 = 1' : `ro.id IS NOT NULL AND ${couponOrderScope.clause}`} ORDER BY r.created_at DESC LIMIT 100`, [customerId, ...couponOrderScope.params]
     ).map((r: any): CrmCouponUseRow => ({ code: r.code, discount: major(r.discountMinor), orderId: r.orderId ?? null, createdAt: r.createdAt }));
+    const feedbackScope = this.crmBranchScope(actor, 'branch_id', `(SELECT ro2.branch_id FROM restaurant_orders ro2 WHERE ro2.id = restaurant_feedback.order_id)`);
     const feedback = this.db.query<any>(
       `SELECT id, rating, comment, is_complaint AS isComplaint, COALESCE(status, 'OPEN') AS status, response,
               food_rating AS foodRating, service_rating AS serviceRating, speed_rating AS speedRating,
               cleanliness_rating AS cleanlinessRating, created_at AS createdAt
-       FROM restaurant_feedback WHERE customer_id = ? ORDER BY created_at DESC LIMIT 100`, [customerId]
+       FROM restaurant_feedback WHERE customer_id = ? AND ${feedbackScope.clause} ORDER BY created_at DESC LIMIT 100`, [customerId, ...feedbackScope.params]
     ).map((r: any): CrmFeedbackRow => ({ ...r, isComplaint: r.isComplaint === 1 }));
     const billed = orders.filter((o) => o.status === 'BILLED');
     const totalSpent = billed.reduce((s, o) => s + o.total, 0);
@@ -184,7 +223,7 @@ export class RestaurantCrmService {
   }
 
   public async createCustomer(input: { name: string; phone: string; email?: string; address?: string; city?: string; notes?: string }): Promise<Customer> {
-    this.require('restaurant.manage');
+    const actor = this.require('restaurant.manage');
     const created = await this.customers.createCustomer({
       name: input.name, phone: input.phone, email: input.email?.trim() || undefined,
       address: input.address?.trim() || undefined, city: input.city?.trim() || undefined,
@@ -195,17 +234,20 @@ export class RestaurantCrmService {
       `INSERT INTO restaurant_loyalty_accounts (id, customer_id, branch_id) VALUES (?, ?, ?)`,
       [id('rla'), created.id, this.branchAccess.getDefaultAccessibleBranchId(AuthService.requireAuth())]
     );
+    this.audit(actor, 'إنشاء عميل في CRM المطعم', created.id, { name: created.name, phone: created.phone });
     return created;
   }
 
   public async updateCustomer(customerId: string, input: { name: string; phone: string; email?: string; address?: string; city?: string; notes?: string }): Promise<Customer> {
-    this.require('restaurant.manage');
+    const actor = this.require('restaurant.manage');
     if (!input.name.trim()) throw new Error('اسم العميل مطلوب.');
     if (!input.phone.trim()) throw new Error('رقم الهاتف مطلوب.');
-    return await this.customers.updateCustomer(customerId, {
+    const updated = await this.customers.updateCustomer(customerId, {
       name: input.name.trim(), phone: input.phone.trim(), email: input.email?.trim() || undefined,
       address: input.address?.trim() || undefined, city: input.city?.trim() || undefined, notes: input.notes?.trim() || undefined,
     });
+    this.audit(actor, 'تعديل بيانات عميل CRM', customerId, { name: input.name.trim(), phone: input.phone.trim() });
+    return updated;
   }
 
   /** Hides a customer (soft delete) so history and invoices stay intact. */
@@ -225,6 +267,10 @@ export class RestaurantCrmService {
          updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
       [customerId, input.allergies?.trim() || null, input.foodPreferences?.trim() || null, actor.id]
     );
+    this.audit(actor, 'تحديث ملف حساسية وتفضيلات عميل', customerId, {
+      hasAllergies: !!input.allergies?.trim(),
+      hasFoodPreferences: !!input.foodPreferences?.trim(),
+    });
   }
 
   public logContact(customerId: string, channel: ContactChannel, subject: string, message: string): void {
@@ -234,6 +280,7 @@ export class RestaurantCrmService {
       `INSERT INTO restaurant_customer_contacts (id, customer_id, channel, subject, message, created_by) VALUES (?, ?, ?, ?, ?, ?)`,
       [id('rcc'), customerId, channel, subject.trim() || null, message.trim() || null, actor.id]
     );
+    this.audit(actor, 'تسجيل نشاط تواصل عميل', customerId, { channel, subject: subject.trim() });
   }
 
   /** Duplicate detection by normalized phone or email across all customers. */
@@ -249,6 +296,7 @@ export class RestaurantCrmService {
     const stats = new Map(this.getCustomers().map((c) => [c.id, c]));
     for (const c of all) {
       const s = stats.get(c.id);
+      if (!s) continue; // no scoped-branch activity for this actor: not in their CRM scope
       add(normalizePhone(c.phone), 'phone', { id: c.id, name: c.name, ordersCount: s?.ordersCount ?? 0, totalSpent: s?.totalSpent ?? 0 });
       const em = (c.email ?? '').trim().toLowerCase();
       if (em) add(em, 'email', { id: c.id, name: c.name, ordersCount: s?.ordersCount ?? 0, totalSpent: s?.totalSpent ?? 0 });
@@ -288,6 +336,7 @@ export class RestaurantCrmService {
       db.run(`UPDATE customers SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [duplicateId]);
       db.run(`INSERT INTO restaurant_customer_merges (id, primary_customer_id, duplicate_customer_id, merged_by, notes) VALUES (?, ?, ?, ?, ?)`, [id('rcm'), primaryId, duplicateId, actor.id, `دُمج ${dup.name} في ${primary.name}`]);
     });
+    this.audit(actor, 'دمج عميلين مكررّين في CRM', primaryId, { duplicateId, duplicateName: dup.name });
   }
 
   /** Marketing consent (opt-in/opt-out) with timestamp — campaigns only reach explicit opt-ins. */

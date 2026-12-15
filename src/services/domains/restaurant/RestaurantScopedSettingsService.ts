@@ -6,6 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { RestaurantSettingsService } from './RestaurantSettingsService';
+import { encryptSecret, decryptSecret, isEncryptedSecret } from './secretBox';
 
 export type SettingsScopeType = 'GLOBAL' | 'BRANCH' | 'DEVICE';
 export interface ScopedSettingDef { key: string; label: string; type: 'number' | 'string' | 'boolean'; min?: number; max?: number; scopes: SettingsScopeType[] }
@@ -215,16 +216,23 @@ export class RestaurantScopedSettingsService {
   private maskConfig(config: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(config)) {
-      out[k] = SECRET_KEYS.includes(k) && v ? `•••${String(v).slice(-4)}` : v;
+      if (!SECRET_KEYS.includes(k) || !v) {
+        out[k] = v;
+      } else if (isEncryptedSecret(String(v))) {
+        out[k] = '••••••••';
+      } else {
+        out[k] = `•••${String(v).slice(-4)}`;
+      }
     }
     return out;
   }
-  public saveIntegration(input: { id?: string; branchId?: string; kind: IntegrationRow['kind']; name: string; config: Record<string, unknown>; isActive?: boolean }): IntegrationRow {
+  public async saveIntegration(input: { id?: string; branchId?: string; kind: IntegrationRow['kind']; name: string; config: Record<string, unknown>; isActive?: boolean }): Promise<IntegrationRow> {
     const actor = this.requireManage();
+    if (input.kind === 'PAYMENT_GATEWAY') throw new Error('الدفع الإلكتروني وبوابات الدفع غير مدعومة في هذا النظام.');
     if (!input.name?.trim()) throw new Error('اسم التكامل مطلوب.');
     const branchId = input.branchId ?? (this.branchAccess.getCurrentBranchId(actor) ?? '');
     if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
-    // Preserve stored secrets when the masked placeholder is submitted back.
+    // Preserve old encrypted secrets when a masked placeholder is submitted back.
     let config = { ...input.config };
     if (input.id) {
       const existing = this.db.query<any>(`SELECT config_json AS c FROM restaurant_integrations WHERE id=?`, [input.id])[0];
@@ -234,6 +242,12 @@ export class RestaurantScopedSettingsService {
           if (SECRET_KEYS.includes(k) && String(config[k] ?? '').startsWith('•••')) config[k] = old[k];
         }
       }
+    }
+    for (const k of SECRET_KEYS) {
+      const value = config[k];
+      if (value == null || value === '') continue;
+      const plain = isEncryptedSecret(String(value)) ? await decryptSecret(String(value)) : String(value);
+      if (plain) config[k] = await encryptSecret(plain);
     }
     const id = input.id ?? `rint_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     if (input.id) {
@@ -252,6 +266,7 @@ export class RestaurantScopedSettingsService {
     const branches = new Set(this.branchAccess.getSelectableBranches(actor).map((b) => b.id));
     return this.db.query<any>(`SELECT id, branch_id AS branchId, kind, name, config_json AS configJson, is_active AS isActive, updated_at AS updatedAt FROM restaurant_integrations ORDER BY kind, name`)
       .filter((r: any) => !r.branchId || branches.has(r.branchId))
+      .filter((r: any) => r.kind !== 'PAYMENT_GATEWAY')
       .map((r: any) => ({ id: r.id, branchId: r.branchId ?? '', kind: r.kind, name: r.name, config: this.maskConfig(JSON.parse(r.configJson || '{}')), isActive: Number(r.isActive) === 1, updatedAt: r.updatedAt }));
   }
   /** Pre-publish connectivity/config test (no external call is faked). */
@@ -262,7 +277,7 @@ export class RestaurantScopedSettingsService {
     const cfg = JSON.parse(row.c || '{}') as Record<string, unknown>;
     const checks: { name: string; ok: boolean; detail: string }[] = [];
     const need = (k: string, label: string) => checks.push({ name: label, ok: !!cfg[k], detail: cfg[k] ? 'مُهيأ' : 'مفقود' });
-    if (row.kind === 'PAYMENT_GATEWAY') { need('merchantId', 'معرّف التاجر'); need('secret', 'المفتاح السري'); need('publishableKey', 'المفتاح العام'); }
+    if (row.kind === 'PAYMENT_GATEWAY') throw new Error('الدفع الإلكتروني وبوابات الدفع غير مدعومة في هذا النظام.');
     else if (row.kind === 'WEBHOOK') { checks.push({ name: 'رابط Webhook', ok: /^https:\/\//.test(String(cfg.url ?? '')), detail: String(cfg.url ?? '') ? 'رابط HTTPS' : 'أدخل رابط https' }); need('secret', 'سر التوقيع'); }
     else if (row.kind === 'API') { need('apiKey', 'مفتاح API'); checks.push({ name: 'النطاق', ok: !!cfg.baseUrl, detail: String(cfg.baseUrl ?? 'مفقود') }); }
     else { need('provider', 'مزود الإشعارات'); need('apiKey', 'مفتاح المزود'); }

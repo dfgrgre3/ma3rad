@@ -4,6 +4,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
+import { writeAuditLog } from '../security/auditWriter';
 // RestaurantService imports this module at module scope; this side only uses it inside
 // method bodies, so the cycle is safe at evaluation time.
 import { RestaurantService } from './RestaurantService';
@@ -48,6 +49,18 @@ const DELIVERY_TRANSITIONS: Record<RestaurantDeliveryStatus, RestaurantDeliveryS
 export class RestaurantDeliveryService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
+
+  private audit(actor: { id: string; fullName?: string }, action: string, recordId: string, values: object = {}) {
+    writeAuditLog({
+      userId: actor.id,
+      userName: actor.fullName,
+      action,
+      module: 'RESTAURANT',
+      recordId,
+      newValues: JSON.stringify(values),
+      source: 'RESTAURANT',
+    });
+  }
 
   private requirePermission(permission: string) {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -271,6 +284,7 @@ export class RestaurantDeliveryService {
        WHERE id = ?`,
       [driver.id, driver.name, driverPhone?.trim() || null, deliveryId]
     );
+    this.audit(actor, 'تعيين مندوب لطلب توصيل', deliveryId, { driverId: driver.id, driverName: driver.name });
   }
 
   public async updateDeliveryStatus(deliveryId: string, status: RestaurantDeliveryStatus, proofNote?: string, proof?: { type?: string; ref?: string }): Promise<void> {
@@ -314,23 +328,52 @@ export class RestaurantDeliveryService {
       throw new Error('إثبات التسليم مطلوب (اسم المستلم/توقيع/صورة/رمز تحقق).');
     }
     const returning = row.status === 'FAILED' && status === 'NEW'; // إعادة الطلب للمطعم
-    await this.db.runAsync(
-      `UPDATE restaurant_delivery_orders SET status = ?,
-         proof_note = CASE WHEN ? IN ('FAILED','CANCELLED') THEN proof_note ELSE COALESCE(?, proof_note) END,
-         failure_reason = CASE WHEN ? IN ('FAILED','CANCELLED') THEN ? WHEN ? THEN NULL ELSE failure_reason END,
-         driver_id = CASE WHEN ? THEN NULL ELSE driver_id END,
-         driver_name = CASE WHEN ? THEN NULL ELSE driver_name END,
-         driver_phone = CASE WHEN ? THEN NULL ELSE driver_phone END,
-         delivered_at = CASE WHEN ? = 'DELIVERED' THEN CURRENT_TIMESTAMP ELSE delivered_at END,
-         proof_type = CASE WHEN ? = 'DELIVERED' THEN COALESCE(?, proof_type) ELSE proof_type END,
-         proof_ref = CASE WHEN ? = 'DELIVERED' THEN COALESCE(?, proof_note) ELSE proof_ref END,
-         accepted_at = CASE WHEN ? = 'ACCEPTED' THEN CURRENT_TIMESTAMP ELSE accepted_at END,
-         out_at = CASE WHEN ? = 'OUT_FOR_DELIVERY' THEN CURRENT_TIMESTAMP ELSE out_at END,
-         updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [status, status, proofNote?.trim() || null, status, proofNote?.trim() || null, returning ? 1 : 0,
-        returning ? 1 : 0, returning ? 1 : 0, returning ? 1 : 0, status, status, proof?.type?.trim() || null, status, proof?.ref?.trim() || null, status, status, deliveryId]
-    );
+    const fromStatus = row.status;
+    // Atomic CAS: re-read, transition-check and write (status + immutable event) in ONE transaction.
+    // WHERE id=? AND status=<previous> makes a concurrent dispatcher/driver update lose safely.
+    await this.db.executeDurableTransaction((tx) => {
+      const curRow = tx.query<{ status: string; driverName: string | null }>(
+        `SELECT status, driver_name AS driverName FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+      if (!curRow) throw new Error('طلب التوصيل غير موجود.');
+      if (curRow.status !== fromStatus) {
+        throw new Error(`تعارض في تحديث حالة التوصيل: تغيّرت الحالة من ${fromStatus} إلى ${curRow.status} أثناء التنفيذ. أعد المحاولة.`);
+      }
+      if (!(DELIVERY_TRANSITIONS[curRow.status as RestaurantDeliveryStatus] ?? []).includes(status)) {
+        throw new Error(`لا يمكن نقل حالة التوصيل من ${curRow.status} إلى ${status}.`);
+      }
+      if (status === 'OUT_FOR_DELIVERY' && !curRow.driverName) throw new Error('عيّن مندوبًا قبل تسليم الطلب للمندوب.');
+      tx.run(
+        `UPDATE restaurant_delivery_orders SET status = ?,
+           proof_note = CASE WHEN ? IN ('FAILED','CANCELLED') THEN proof_note ELSE COALESCE(?, proof_note) END,
+           failure_reason = CASE WHEN ? IN ('FAILED','CANCELLED') THEN ? WHEN ? THEN NULL ELSE failure_reason END,
+           driver_id = CASE WHEN ? THEN NULL ELSE driver_id END,
+           driver_name = CASE WHEN ? THEN NULL ELSE driver_name END,
+           driver_phone = CASE WHEN ? THEN NULL ELSE driver_phone END,
+           delivered_at = CASE WHEN ? = 'DELIVERED' THEN CURRENT_TIMESTAMP ELSE delivered_at END,
+           proof_type = CASE WHEN ? = 'DELIVERED' THEN COALESCE(?, proof_type) ELSE proof_type END,
+           proof_ref = CASE WHEN ? = 'DELIVERED' THEN COALESCE(?, proof_note) ELSE proof_ref END,
+           accepted_at = CASE WHEN ? = 'ACCEPTED' THEN CURRENT_TIMESTAMP ELSE accepted_at END,
+           preparing_at = CASE WHEN ? = 'PREPARING' THEN CURRENT_TIMESTAMP ELSE preparing_at END,
+           ready_at = CASE WHEN ? = 'READY' THEN CURRENT_TIMESTAMP ELSE ready_at END,
+           out_at = CASE WHEN ? = 'OUT_FOR_DELIVERY' THEN CURRENT_TIMESTAMP ELSE out_at END,
+           failed_at = CASE WHEN ? = 'FAILED' THEN CURRENT_TIMESTAMP ELSE failed_at END,
+           cancelled_at = CASE WHEN ? = 'CANCELLED' THEN CURRENT_TIMESTAMP ELSE cancelled_at END,
+           updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND status = ?`,
+        [status, status, proofNote?.trim() || null, status, proofNote?.trim() || null, returning ? 1 : 0,
+          returning ? 1 : 0, returning ? 1 : 0, returning ? 1 : 0, status, status, proof?.type?.trim() || null, status, proof?.ref?.trim() || null, status, status, status, status, status, status, deliveryId, fromStatus]
+      );
+      const after = tx.query<{ status: string }>(`SELECT status FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+      if (!after || after.status !== status) {
+        throw new Error('تعارض في تحديث حالة التوصيل (CAS لم يطابق الحالة السابقة). أعد المحاولة.');
+      }
+      tx.run(
+        `INSERT INTO restaurant_delivery_status_events (id, delivery_id, from_status, to_status, actor_id, actor_name, reason, proof_type, proof_ref)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [`rde_${uuidv4().replace(/-/g, '').slice(0, 12)}`, deliveryId, fromStatus, status, actor.id, (actor as any).fullName ?? null,
+          proofNote?.trim() || null, proof?.type?.trim() || null, proof?.ref?.trim() || proofNote?.trim() || null]
+      );
+    });
     if (cur?.driverId) this.refreshDriverStatus(cur.driverId);
     // Keep the parent order's kitchen flow in sync for DELIVERY-mode orders: the
     // transition, its history and the recipe/production link run inside
@@ -343,6 +386,12 @@ export class RestaurantDeliveryService {
         await new RestaurantService().startDeliveryOrderPreparation(orderId);
       }
     }
+    this.audit(actor, 'تغيير حالة طلب توصيل', deliveryId, {
+      from: row.status,
+      to: status,
+      proofType: proof?.type ?? null,
+      proofNote: proofNote?.trim() || null,
+    });
   }
 
   /** Create the delivery row when a DELIVERY-mode order is placed. */
@@ -364,11 +413,19 @@ export class RestaurantDeliveryService {
       ? this.db.query<{ m: number }>(`SELECT eta_minutes AS m FROM restaurant_delivery_zones WHERE id = ?`, [zone.id])[0]?.m
       : undefined;
     const etaAt = new Date(Date.now() + (eta ?? 45) * 60000).toISOString();
-    this.db.run(
-      `INSERT OR IGNORE INTO restaurant_delivery_orders (id, order_id, zone_id, eta_at, tracking_token, pickup_code)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [`rdo_${uuidv4().replace(/-/g, '').slice(0, 12)}`, orderId, zone?.id ?? null, etaAt, uuidv4().replace(/-/g, '').slice(0, 10), uuidv4().replace(/-/g, '').slice(0, 6).toUpperCase()]
-    );
+    const deliveryId = `rdo_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+    this.db.executeTransaction((tx) => {
+      tx.run(
+        `INSERT OR IGNORE INTO restaurant_delivery_orders (id, order_id, zone_id, eta_at, tracking_token, pickup_code)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [deliveryId, orderId, zone?.id ?? null, etaAt, uuidv4().replace(/-/g, '').slice(0, 10), uuidv4().replace(/-/g, '').slice(0, 6).toUpperCase()]
+      );
+      const exists = tx.query<{ id: string }>(`SELECT id FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+      if (exists) {
+        tx.run(`INSERT OR IGNORE INTO restaurant_delivery_status_events (id, delivery_id, from_status, to_status) VALUES (?, ?, NULL, 'NEW')`,
+          [`rde_${uuidv4().replace(/-/g, '').slice(0, 12)}`, deliveryId]);
+      }
+    });
     // Record branch→customer distance when coordinates exist (for fee audit & tracking).
     try {
       const coords = this.db.query<{ blat: number | null; blng: number | null; clat: number | null; clng: number | null }>(
@@ -425,9 +482,19 @@ export class RestaurantDeliveryService {
     this.requirePermission('restaurant.view');
     const row = this.db.query<any>(`SELECT d.*, o.order_number AS orderNumber, o.delivery_lat AS custLat, o.delivery_lng AS custLng FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.tracking_token = ? OR d.id = ? OR o.order_number = ?`, [tokenOrId, tokenOrId, tokenOrId])[0];
     if (!row) return null;
+    const events = this.getStatusEventsInternal(row.id);
+    const firstAt = (s: string) => events.find((e) => e.toStatus === s)?.at ?? null;
+    const fallbackAt: Record<string, string | null> = {
+      NEW: row.created_at ?? null, ACCEPTED: row.accepted_at ?? null, PREPARING: row.preparing_at ?? null,
+      READY: row.ready_at ?? null, OUT_FOR_DELIVERY: row.out_at ?? null, DELIVERED: row.delivered_at ?? null,
+      FAILED: row.failed_at ?? null, CANCELLED: row.cancelled_at ?? null,
+    };
     const order: RestaurantDeliveryStatus[] = ['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED'];
-    const idx = order.indexOf(row.status as RestaurantDeliveryStatus);
-    const journey = order.map((s, i) => ({ status: s, at: i === 0 ? row.created_at : i <= idx && idx >= 0 ? row.updated_at : null }));
+    const journey: Array<{ status: string; at: string | null }> = order.map((s) => ({ status: s as string, at: firstAt(s) ?? fallbackAt[s] ?? null }));
+    for (const e of events) {
+      if (!journey.some((j) => j.status === e.toStatus)) journey.push({ status: e.toStatus, at: e.at });
+    }
+    if (!journey.some((j) => j.status === row.status)) journey.push({ status: row.status, at: row.updated_at ?? null });
     return {
       orderNumber: row.orderNumber, status: row.status, etaAt: row.eta_at ?? null, driverName: row.driver_name ?? null,
       distanceKm: row.distance_km == null ? null : Number(row.distance_km),
@@ -439,8 +506,11 @@ export class RestaurantDeliveryService {
 
   /** Delivery cost/profitability: fees collected vs external platform name breakdown + failure rate. */
   public getDeliveryProfitability(): { orders: number; delivered: number; failed: number; failureRatePct: number; feesCollected: number; byPlatform: Array<{ platform: string; orders: number; fees: number }> } {
-    this.requirePermission('restaurant.view');
-    const rows = this.db.query<any>(`SELECT status, COALESCE(platform_name, 'داخلي') AS platform, COUNT(*) AS n, COALESCE(SUM((SELECT delivery_fee_minor FROM restaurant_orders o WHERE o.id = d.order_id)), 0) AS feeMinor FROM restaurant_delivery_orders d GROUP BY status, platform`);
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.getAccessibleBranchIds(actor) === null
+      ? { clause: '1 = 1', params: [] as string[] }
+      : this.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const rows = this.db.query<any>(`SELECT d.status, COALESCE(d.platform_name, 'داخلي') AS platform, COUNT(*) AS n, COALESCE(SUM(o.delivery_fee_minor), 0) AS feeMinor FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE ${scope.clause} GROUP BY d.status, platform`, [...scope.params]);
     let orders = 0, delivered = 0, failed = 0, feesCollected = 0;
     const byPlatform = new Map<string, { platform: string; orders: number; fees: number }>();
     for (const r of rows) {
@@ -452,6 +522,29 @@ export class RestaurantDeliveryService {
       cur.orders += n; cur.fees = Math.round((cur.fees + fees) * 100) / 100; byPlatform.set(r.platform, cur);
     }
     return { orders, delivered, failed, failureRatePct: orders ? Math.round((failed / orders) * 10000) / 100 : 0, feesCollected: Math.round(feesCollected * 100) / 100, byPlatform: [...byPlatform.values()] };
+  }
+
+  /** Live operational analytics snapshot for delivery and dispatch dashboards. */
+  public getDeliveryOperationsSnapshot(): {
+    score: number;
+    total: number;
+    delivered: number;
+    failed: number;
+    failureRatePct: number;
+    feesCollected: number;
+  } {
+    const report = this.getDeliveryProfitability();
+    const score = report.orders
+      ? Math.round((report.delivered / report.orders) * 1000) / 10
+      : 100;
+    return {
+      score,
+      total: report.orders,
+      delivered: report.delivered,
+      failed: report.failed,
+      failureRatePct: report.failureRatePct,
+      feesCollected: report.feesCollected,
+    };
   }
 
   /** Best available driver for an order: on shift, under capacity, least loaded (nearest last-known location breaks ties). */
@@ -499,7 +592,30 @@ export class RestaurantDeliveryService {
     return out;
   }
 
-  /** Driver confirms order pickup by code (entered or scanned QR payload = pickup code). */
+  private getStatusEventsInternal(deliveryId: string): Array<{ fromStatus: string | null; toStatus: string; actorId: string | null; actorName: string | null; reason: string | null; at: string }> {
+    try {
+      return this.db.query<any>(
+        `SELECT from_status AS fromStatus, to_status AS toStatus, actor_id AS actorId, actor_name AS actorName, reason, created_at AS at
+         FROM restaurant_delivery_status_events WHERE delivery_id = ? ORDER BY rowid ASC`, [deliveryId]
+      );
+    } catch { return []; }
+  }
+
+  /** Immutable transition ledger for one delivery (who moved it, from→to, when, why). */
+  public getStatusEvents(deliveryId: string): Array<{ fromStatus: string | null; toStatus: string; actorId: string | null; actorName: string | null; reason: string | null; at: string }> {
+    const actor = this.requireAny(['restaurant.view', 'restaurant.delivery.manage', 'restaurant.driver.own_orders.view']);
+    const row = this.db.query<{ branchId: string; driverId: string | null }>(
+      `SELECT o.branch_id AS branchId, d.driver_id AS driverId FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.id = ?`, [deliveryId])[0];
+    if (!row) throw new Error('طلب التوصيل غير موجود.');
+    this.branchAccess.requireBranchAccess(row.branchId, actor);
+    if (!PermissionService.can(actor, 'restaurant.delivery.manage') && PermissionService.can(actor, 'restaurant.driver.own_orders.view')) {
+      const driver = this.driverForActor(actor);
+      if (!driver || row.driverId !== driver.id) throw new Error('يمكن للسائق عرض أحداث طلباته المسندة إليه فقط.');
+    }
+    return this.getStatusEventsInternal(deliveryId);
+  }
+
+  /** Driver confirms order pickup by code (entered or scanned QR payload = pickup code). Only READY orders can be picked up. */
   public confirmPickup(deliveryId: string, code: string): void {
     const actor = AuthService.requireAuth();
     const row = this.db.query<{ pickupCode: string | null; driverId: string | null; branchId: string; status: string }>(
@@ -511,8 +627,15 @@ export class RestaurantDeliveryService {
       if (!driver || row.driverId !== driver.id) throw new Error('يمكن تأكيد الاستلام لسائق الطلب فقط.');
     }
     if (!row.pickupCode || row.pickupCode.toUpperCase() !== code.trim().toUpperCase()) throw new Error('رمز الاستلام غير صحيح.');
-    if (!['READY', 'OUT_FOR_DELIVERY', 'ACCEPTED', 'PREPARING'].includes(row.status)) throw new Error('لا يمكن تأكيد الاستلام في هذه الحالة.');
-    this.db.run(`UPDATE restaurant_delivery_orders SET pickup_verified_at = CURRENT_TIMESTAMP, pickup_verified_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [actor.id, deliveryId]);
+    if (row.status !== 'READY') throw new Error('لا يمكن تأكيد الاستلام إلا عندما يكون الطلب جاهزًا (READY).');
+    this.db.executeTransaction((tx) => {
+      const cur = tx.query<{ status: string }>(`SELECT status FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+      if (!cur || cur.status !== 'READY') throw new Error('لا يمكن تأكيد الاستلام إلا عندما يكون الطلب جاهزًا (READY).');
+      tx.run(`UPDATE restaurant_delivery_orders SET pickup_verified_at = CURRENT_TIMESTAMP, pickup_verified_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'READY'`, [actor.id, deliveryId]);
+      const after = tx.query<{ status: string }>(`SELECT status FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+      if (!after || after.status !== 'READY') throw new Error('تعارض في تأكيد الاستلام. أعد المحاولة.');
+    });
+    this.audit(actor, 'تأكيد استلام طلب التوصيل بالرمز', deliveryId, { status: row.status });
   }
 
   /** Driver performance: deliveries, failures, on-time rate, avg cycle minutes, fees & commission due. */
@@ -691,12 +814,25 @@ export class RestaurantDeliveryService {
     if (cap && cap.maxOrdersPerShift > 0 && cap.currentOrders >= cap.maxOrdersPerShift) {
       throw new Error(`المندوب ${cap.name} بلغ حمولته القصوى (${cap.maxOrdersPerShift} طلبات/وردية).`);
     }
-    this.db.run(
-      `UPDATE restaurant_delivery_orders SET driver_id = ?, driver_name = ?, driver_phone = ?,
-         status = CASE WHEN status = 'NEW' THEN 'ACCEPTED' ELSE status END,
-         assigned_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [driver.id, driver.name, driver.phone, deliveryId]
-    );
+    this.db.executeTransaction((tx) => {
+      const cur = tx.query<{ status: string }>(`SELECT status FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+      if (!cur) throw new Error('طلب التوصيل غير موجود.');
+      if (cur.status !== row.status) throw new Error('تعارض في تعيين مندوب التوصيل. أعد المحاولة.');
+      tx.run(
+        `UPDATE restaurant_delivery_orders SET driver_id = ?, driver_name = ?, driver_phone = ?,
+           status = CASE WHEN status = 'NEW' THEN 'ACCEPTED' ELSE status END,
+           assigned_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = ?`,
+        [driver.id, driver.name, driver.phone, deliveryId, row.status]
+      );
+      const after = tx.query<{ status: string }>(`SELECT status FROM restaurant_delivery_orders WHERE id = ?`, [deliveryId])[0];
+      if (!after || (row.status === 'NEW' && after.status !== 'ACCEPTED') || (row.status !== 'NEW' && after.status !== row.status)) {
+        throw new Error('تعارض في تعيين مندوب التوصيل (CAS). أعد المحاولة.');
+      }
+      if (row.status === 'NEW') {
+        tx.run(`INSERT INTO restaurant_delivery_status_events (id, delivery_id, from_status, to_status, actor_id, actor_name, reason) VALUES (?, ?, 'NEW', 'ACCEPTED', ?, ?, ?)`,
+          [`rde_${uuidv4().replace(/-/g, '').slice(0, 12)}`, deliveryId, actor.id, (actor as any).fullName ?? null, `تعيين مندوب: ${driver.name}`]);
+      }
+    });
     this.refreshDriverStatus(driver.id);
     if (row.prevDriverId && row.prevDriverId !== driver.id) this.refreshDriverStatus(row.prevDriverId);
   }

@@ -12,7 +12,7 @@ import { usePosActivityCopy } from '../../../../hooks/pages/sales/pos/usePosActi
 import { posTpl } from '../../../../config/posActivityCopy';
 import { ActivityGate } from '../../../../components/ui/ActivityGate';
 
-const paymentLabel = (type: PaymentType) => ({ CASH: 'نقدي', CARD: 'بطاقة', BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك', CREDIT: 'آجل', MIXED: 'دفع مختلط', WALLET: 'محفظة', ONLINE: 'أونلاين' }[type]);
+const paymentLabel = (type: PaymentType) => ({ CASH: 'نقدي', CARD: 'بطاقة', BANK_TRANSFER: 'تحويل بنكي', CHEQUE: 'شيك', CREDIT: 'آجل', MIXED: 'دفع مختلط', WALLET: 'محفظة' }[type]);
 
 const numberInputCls = 'mt-1 min-h-10 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm font-bold tabular-nums text-ink transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 ';
 

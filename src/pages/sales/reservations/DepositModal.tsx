@@ -117,9 +117,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               className="w-full px-3 py-2 text-sm bg-surface border border-line-strong rounded-xl focus:outline-none focus:ring-2 focus:ring-success"
             >
               <option value="CASH">نقدي (خزينة المعرض)</option>
-              <option value="CARD">بطاقة بنكية / فيزا</option>
               <option value="CHEQUE">شيك</option>
-              <option value="BANK_TRANSFER">تحويل بنكي / إنستاباي</option>
             </select>
           </div>
 

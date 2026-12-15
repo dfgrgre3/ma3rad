@@ -239,7 +239,7 @@ export class ProjectExecutionService {
     this.audit(decision === 'APPROVED' ? 'اعتماد مستخلص مشروع' : 'إعادة مستخلص للمراجعة', id, { projectId: row.project_id, notes: notes.trim() || null });
   }
 
-  public async recordCertificatePayment(id: string, amount: number, reference = '', paymentType: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'WALLET' | 'ONLINE' = 'BANK_TRANSFER') {
+  public async recordCertificatePayment(id: string, amount: number, reference = '', paymentType: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'WALLET' = 'BANK_TRANSFER') {
     const actor = this.requireWriteForRecord('project_payment_certificates', id);
     const row = unscaleMoneyRow(this.db.query<any>('SELECT * FROM project_payment_certificates WHERE id = ?', [id])[0], CERTIFICATE_MONEY_FIELDS);
     if (!row || !['APPROVED', 'PAID'].includes(row.status)) throw new Error('لا يمكن تسجيل دفعة لمستخلص غير معتمد.');
