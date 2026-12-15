@@ -1208,14 +1208,14 @@ test('stock control: expired lot is disposed only through approved waste; count 
   assert.ok(q(`PRAGMA table_info(purchase_request_items)`).some((c: any) => c.name === 'suggested_supplier_id'));
 });
 
-test('legacy delivery platform orders cannot be accepted as local QR orders', async () => {
+test('legacy external platform orders cannot be accepted as local QR orders', async () => {
   await boot();
   ModuleRegistryService.setEnabledModules([...MODULE_IDS], AuthService.getCurrentUser(), 'legacy delivery guard test');
   const restaurant = new RestaurantService();
   const legacyId = `legacy_delivery_${Date.now()}`;
   q(
     `INSERT INTO restaurant_external_delivery_orders (id, platform, external_ref, branch_id, items_json)
-     VALUES (?, 'TALABAT', ?, 'br_main', '[]')`,
+     VALUES (?, 'LEGACY_EXTERNAL', ?, 'br_main', '[]')`,
     [legacyId, legacyId],
   );
   assert.throws(() => restaurant.acceptOnlineOrder(legacyId), /طلب QR غير موجود/);

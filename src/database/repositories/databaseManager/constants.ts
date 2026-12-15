@@ -132,7 +132,7 @@ const REPLICA_PROTECTED_TABLES = [
   'restaurant_coupon_categories', 'restaurant_coupon_items', 'restaurant_coupon_redemptions', 'restaurant_feedback',
   // Restaurant delivery, drivers and external platforms: routed to the Host (see restaurantDeliveryLanOps.ts).
   'restaurant_delivery_orders', 'restaurant_delivery_zones', 'restaurant_drivers', 'restaurant_driver_ledger',
-  'restaurant_driver_settlements', 'restaurant_external_delivery_orders', 'restaurant_external_menu_map', 'restaurant_external_sync_log',
+  'restaurant_driver_settlements', 'restaurant_external_delivery_orders',
   // Restaurant supplier contracts, tasks and profit-leak detection: routed to the Host (see restaurantOpsLanOps.ts).
   'restaurant_supplier_contracts', 'restaurant_supplier_contract_prices', 'restaurant_tasks', 'restaurant_task_evidence',
   'restaurant_profit_leak_alerts', 'restaurant_profit_leak_settings',
@@ -196,7 +196,7 @@ const REPLICA_PROTECTED_TABLES = [
   'fiscal_years', 'fixed_asset_attachments', 'fixed_asset_count_audit', 'fixed_asset_count_campaigns',
   'fixed_asset_count_observations', 'fixed_asset_count_snapshots', 'fixed_asset_depreciation_periods', 'fixed_asset_depreciation_requests',
   'fixed_asset_disposals', 'fixed_asset_maintenance', 'fixed_asset_transfers', 'fixed_assets',
-  'installment_plans', 'installments', 'payment_gateway_settlements', 'payment_gateways',
+  'installment_plans', 'installments',
   'period_adjustments', 'period_close_reports', 'period_close_runs', 'period_close_tasks',
   'period_reconciliations', 'reconciliation_runs', 'treasury_operations',
   // contracts: not yet routed to the Host (see docs/lan-write-routing-audit.md) — fail loudly instead of losing the write on sync.

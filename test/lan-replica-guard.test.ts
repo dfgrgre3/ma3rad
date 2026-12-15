@@ -363,7 +363,7 @@ test('restaurant delivery, driver and external-platform writes are served by the
   const previous = state.replicaGuard;
   state.replicaGuard = true;
   try {
-    for (const sql of ['INSERT INTO restaurant_delivery_orders (id) VALUES (1)', 'UPDATE restaurant_drivers SET is_active = 0', 'DELETE FROM restaurant_delivery_zones', 'INSERT INTO restaurant_external_sync_log (id) VALUES (1)']) {
+    for (const sql of ['INSERT INTO restaurant_delivery_orders (id) VALUES (1)', 'UPDATE restaurant_drivers SET is_active = 0', 'DELETE FROM restaurant_delivery_zones']) {
       assert.throws(() => assertReplicaWriteAllowed(sql), sql);
     }
   } finally { state.replicaGuard = previous; }

@@ -9,9 +9,7 @@ import type { Migration } from './support';
  *   buy-X-get-Y offer definition.
  * - restaurant_coupon_items / restaurant_coupon_categories: scoped coupons.
  * - restaurant_coupon_redemptions: channel and customer for usage reporting.
- * - restaurant_external_delivery_orders: monetary breakdown and sync state.
- * - restaurant_external_menu_map: map platform item names to internal menu items.
- * - restaurant_external_sync_log: inbound/outbound integration log with retry state.
+ * - restaurant_external_delivery_orders: local online-order fields.
  * - cash_shifts: difference reason and approval reference on close.
  */
 export const MIGRATION_342_RESTAURANT_POS_COMPLETION: Migration = {
@@ -65,34 +63,6 @@ export const MIGRATION_342_RESTAURANT_POS_COMPLETION: Migration = {
       );
       CREATE INDEX IF NOT EXISTS idx_rest_coupon_categories_coupon
         ON restaurant_coupon_categories(coupon_id);
-
-      CREATE TABLE IF NOT EXISTS restaurant_external_menu_map (
-        id TEXT PRIMARY KEY,
-        platform TEXT NOT NULL,
-        branch_id TEXT,
-        external_name TEXT NOT NULL,
-        menu_item_id TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(platform, branch_id, external_name)
-      );
-      CREATE INDEX IF NOT EXISTS idx_rest_external_menu_map_lookup
-        ON restaurant_external_menu_map(platform, branch_id, external_name);
-
-      CREATE TABLE IF NOT EXISTS restaurant_external_sync_log (
-        id TEXT PRIMARY KEY,
-        platform TEXT NOT NULL,
-        external_ref TEXT,
-        direction TEXT NOT NULL CHECK(direction IN ('IN','OUT')),
-        action TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','SENT','FAILED')),
-        attempts INTEGER NOT NULL DEFAULT 0,
-        payload TEXT,
-        error TEXT,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-      );
-      CREATE INDEX IF NOT EXISTS idx_rest_external_sync_pending
-        ON restaurant_external_sync_log(status, platform, created_at);
     `);
   },
 };

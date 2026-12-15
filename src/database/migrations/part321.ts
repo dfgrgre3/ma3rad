@@ -309,7 +309,7 @@ export const MIGRATION_321_RESTAURANT_SYSTEM: Migration = {
       );
       CREATE INDEX IF NOT EXISTS idx_rest_settlements_branch ON restaurant_driver_settlements(branch_id, status);
 
-      -- ── External delivery platforms (Talabat / HungerStation / …) ───────
+      -- ── Online QR and legacy external-order storage ─────────────────
       CREATE TABLE IF NOT EXISTS restaurant_external_delivery_orders (
         id TEXT PRIMARY KEY,
         platform TEXT NOT NULL,

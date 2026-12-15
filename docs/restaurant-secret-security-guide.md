@@ -49,7 +49,7 @@ sqlite3 your_database.db < scripts/migration-add-secret-manager.sql
 
 ```typescript
 await secretManager.storeSecret({
-  id: 'integration_talabat_apikey',
+  id: 'integration_api_key',
   type: 'DELIVERY_API_KEY',
   value: 'sk_live_xxxxxxxxxxxxxx',
   rotate: false, // تعيين true للتدوير
@@ -59,14 +59,14 @@ await secretManager.storeSecret({
 ### 3. استرجاع مفتاح (للاستخدام فقط)
 
 ```typescript
-const apiKey = await secretManager.retrieveSecret('integration_talabat_apikey');
+const apiKey = await secretManager.retrieveSecret('integration_api_key');
 // ملاحظة: يتم تسجيل هذا الوصول في سجل التدقيق
 ```
 
 ### 4. عرض مفتاح مقنعة (للواجهة)
 
 ```typescript
-const masked = secretManager.getMaskedSecret('integration_talabat_apikey');
+const masked = secretManager.getMaskedSecret('integration_api_key');
 // النتيجة: "sk_l•••••••••••• (مشفر)"
 ```
 
@@ -74,7 +74,7 @@ const masked = secretManager.getMaskedSecret('integration_talabat_apikey');
 
 ```typescript
 await secretManager.storeSecret({
-  id: 'integration_talabat_apikey',
+  id: 'integration_api_key',
   type: 'DELIVERY_API_KEY',
   value: 'sk_live_yyyyyyyyyyyyyyyy',
   rotate: true, // المفتاح القديم يُؤرشف
@@ -84,13 +84,13 @@ await secretManager.storeSecret({
 ### 6. حذف مفتاح
 
 ```typescript
-secretManager.deleteSecret('integration_talabat_apikey');
+secretManager.deleteSecret('integration_api_key');
 ```
 
 ### 7. عرض سجل التدقيق
 
 ```typescript
-const auditLog = secretManager.getAuditLog('integration_talabat_apikey');
+const auditLog = secretManager.getAuditLog('integration_api_key');
 // يعيد قائمة بجميع العمليات على هذا المفتاح
 ```
 
@@ -197,7 +197,7 @@ try {
 ```typescript
 // استرجاع المفتاح للاستخدام في API
 const config = await restaurantSettingsService.getDecryptedIntegrations();
-const apiKey = config.find(c => c.id === 'talabat')?.apiKey;
+const apiKey = config.find(c => c.id === 'integration_api_key')?.apiKey;
 // المفتاح مشفر ويفك عند الاستخدام فقط
 ```
 
