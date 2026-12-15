@@ -157,16 +157,22 @@ export class RestaurantPrepService {
       `SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE product_id = ? AND status IN ('PLANNED','IN_PROGRESS','PAUSED')`, [input.productId],
     ))[0];
     if (num(running?.n) > 0) throw new Error('توجد دفعات تحضير مفتوحة لهذا الصنف — أكملها أو ألغها قبل تعديل الوصفة.');
-    if (existing) this.mfg.archiveBom(existing.id);
-    const bom = await this.mfg.createBom({
-      productId: input.productId,
-      name: input.name?.trim() || `وصفة تحضير ${product.name}`,
-      version: existing ? String((Number(existing.version) || 1) + 1) : '1',
-      items: items.map((i) => ({ componentProductId: i.componentProductId, quantity: num(i.quantity), unit: i.unit || undefined, wastePercent: num(i.wastePercent) })),
+    let bomId = '';
+    await this.db.executeDurableTransaction(async () => {
+      await this.mfg.runKitchenLinkAsync(async () => {
+        if (existing) this.mfg.archiveBom(existing.id);
+        const bom = await this.mfg.createBom({
+          productId: input.productId,
+          name: input.name?.trim() || `وصفة تحضير ${product.name}`,
+          version: existing ? String((Number(existing.version) || 1) + 1) : '1',
+          items: items.map((i) => ({ componentProductId: i.componentProductId, quantity: num(i.quantity), unit: i.unit || undefined, wastePercent: num(i.wastePercent) })),
+        });
+        this.mfg.activateBom(bom.id);
+        bomId = bom.id;
+      });
     });
-    this.mfg.activateBom(bom.id);
-    this.audit(actor, 'حفظ وصفة تحضير', input.productId, { bomId: bom.id, components: items.length });
-    return { bomId: bom.id };
+    this.audit(actor, 'حفظ وصفة تحضير', input.productId, { bomId, components: items.length });
+    return { bomId };
   }
 
   // ── Batches ───────────────────────────────────────────────────────────────
@@ -239,26 +245,31 @@ export class RestaurantPrepService {
     if (!bom || !bom.items.length) throw new Error('لا توجد وصفة تحضير مفعّلة لهذا الصنف — أنشئها أولًا.');
     const branchId = this.branchAccess.getDefaultAccessibleBranchId(actor);
     const planDate = input.planDate || localDateString();
-    const order = await this.mfg.createProductionOrder({
-      productId: input.productId, bomId: bom.id, quantity: qty, branchId,
-      startDate: planDate, notes: input.notes ? `تحضير مطعم: ${input.notes}` : 'تحضير مطعم',
-    });
-    let released = order;
-    try { released = await this.mfg.releaseOrder(order.id); }
-    catch (e) {
-      try { await this.mfg.cancelOrder(order.id, 'تعذر إصدار أمر التحضير'); } catch { /* keep the original error */ }
-      throw e;
-    }
     const id = `pb_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    const seq = num((await this.db.queryAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE plan_date = ? AND branch_id = ?`, [planDate, branchId]))[0]?.n) + 1;
-    const batchNo = `PRP-${planDate.replace(/-/g, '')}-${String(seq).padStart(3, '0')}`;
-    await this.db.runAsync(
-      `INSERT INTO restaurant_prep_batches (id, branch_id, production_order_id, product_id, batch_no, planned_qty, prepared_by, plan_date,
-                                            shelf_life_hours, storage_location, status, notes, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PLANNED', ?, ?)`,
-      [id, branchId, released.id, input.productId, batchNo, qty, input.preparedBy?.trim() || null, planDate, shelf,
-       input.storageLocation?.trim() || null, input.notes?.trim() || null, actor.id],
-    );
+    let batchNo = '';
+    await this.db.executeDurableTransaction(async (db) => {
+      const released = await this.mfg.runKitchenLinkAsync(async () => {
+        const order = await this.mfg.createProductionOrder({
+          productId: input.productId, bomId: bom.id, quantity: qty, branchId,
+          startDate: planDate, notes: input.notes ? `تحضير مطعم: ${input.notes}` : 'تحضير مطعم',
+        });
+        try {
+          return await this.mfg.releaseOrder(order.id);
+        } catch (error) {
+          try { await this.mfg.cancelOrder(order.id, 'تعذر إصدار أمر التحضير'); } catch { /* preserve release error */ }
+          throw error;
+        }
+      });
+      const seq = num(db.query<{ n: number }>(`SELECT COUNT(*) AS n FROM restaurant_prep_batches WHERE plan_date = ? AND branch_id = ?`, [planDate, branchId])[0]?.n) + 1;
+      batchNo = `PRP-${planDate.replace(/-/g, '')}-${String(seq).padStart(3, '0')}`;
+      db.run(
+        `INSERT INTO restaurant_prep_batches (id, branch_id, production_order_id, product_id, batch_no, planned_qty, prepared_by, plan_date,
+                                              shelf_life_hours, storage_location, status, notes, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PLANNED', ?, ?)`,
+        [id, branchId, released.id, input.productId, batchNo, qty, input.preparedBy?.trim() || null, planDate, shelf,
+         input.storageLocation?.trim() || null, input.notes?.trim() || null, actor.id],
+      );
+    });
     this.audit(actor, 'أمر تحضير', id, { batchNo, productId: input.productId, quantity: qty });
     return this.getBatches().find((b) => b.id === id)!;
   }
@@ -266,8 +277,10 @@ export class RestaurantPrepService {
   public start(id: string): PrepBatch {
     const { row, actor } = this.getRow(id);
     if (row.status !== 'PLANNED' && row.status !== 'PAUSED') throw new Error('يمكن بدء الدفعات المخططة أو استئناف الموقوفة فقط.');
-    if (row.status === 'PLANNED') this.mfg.startOrder(row.production_order_id);
-    this.db.run(`UPDATE restaurant_prep_batches SET status = 'IN_PROGRESS', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
+    this.db.executeTransaction((db) => {
+      if (row.status === 'PLANNED') this.mfg.runKitchenLink(() => this.mfg.startOrder(row.production_order_id));
+      db.run(`UPDATE restaurant_prep_batches SET status = 'IN_PROGRESS', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
+    });
     this.audit(actor, 'بدء تحضير', id, { batchNo: row.batch_no });
     return this.getBatches().find((b) => b.id === id)!;
   }
@@ -301,29 +314,35 @@ export class RestaurantPrepService {
   }
 
   /** إكمال: consumes the raw materials and receives the good output into stock (with a lot record). */
-  public complete(id: string, producedQty?: number, storageLocation?: string): PrepBatch {
+  public async complete(id: string, producedQty?: number, storageLocation?: string): Promise<PrepBatch> {
     const { row, actor } = this.getRow(id);
     if (row.status !== 'IN_PROGRESS') throw new Error('يمكن إكمال الدفعات الجارية فقط.');
     const waste = num(row.waste_qty);
     const good = producedQty == null ? num(row.planned_qty) - waste : num(producedQty);
     if (!(good > 0)) throw new Error('الكمية المنتجة السليمة يجب أن تكون أكبر من صفر.');
-    this.mfg.completeOrder(row.production_order_id, good, waste > 0 ? { rejectedQuantity: waste, notes: row.waste_reason ?? undefined } : undefined);
-    const now = new Date();
-    const expires = row.shelf_life_hours ? new Date(now.getTime() + num(row.shelf_life_hours) * 3600 * 1000).toISOString() : null;
-    this.db.run(
-      `UPDATE restaurant_prep_batches SET status = 'COMPLETED', produced_qty = ?, produced_at = ?, expires_at = ?,
-              storage_location = COALESCE(?, storage_location), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      [good, now.toISOString(), expires, storageLocation?.trim() || null, id],
-    );
+    await this.db.executeDurableTransaction(async (db) => {
+      await this.mfg.runKitchenLinkAsync(() => this.mfg.completeOrder(
+        row.production_order_id, good, waste > 0 ? { rejectedQuantity: waste, notes: row.waste_reason ?? undefined } : undefined,
+      ));
+      const now = new Date();
+      const expires = row.shelf_life_hours ? new Date(now.getTime() + num(row.shelf_life_hours) * 3600 * 1000).toISOString() : null;
+      db.run(
+        `UPDATE restaurant_prep_batches SET status = 'COMPLETED', produced_qty = ?, produced_at = ?, expires_at = ?,
+                storage_location = COALESCE(?, storage_location), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [good, now.toISOString(), expires, storageLocation?.trim() || null, id],
+      );
+    });
     this.audit(actor, 'إكمال تحضير', id, { batchNo: row.batch_no, produced: good, waste });
     return this.getBatches().find((b) => b.id === id)!;
   }
 
-  public cancel(id: string, reason?: string): PrepBatch {
+  public async cancel(id: string, reason?: string): Promise<PrepBatch> {
     const { row, actor } = this.getRow(id);
     if (row.status === 'COMPLETED' || row.status === 'CANCELLED') throw new Error('لا يمكن إلغاء دفعة مكتملة أو ملغاة.');
-    this.mfg.cancelOrder(row.production_order_id, reason || 'إلغاء دفعة تحضير');
-    this.db.run(`UPDATE restaurant_prep_batches SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
+    await this.db.executeDurableTransaction(async (db) => {
+      await this.mfg.runKitchenLinkAsync(() => this.mfg.cancelOrder(row.production_order_id, reason || 'إلغاء دفعة تحضير'));
+      db.run(`UPDATE restaurant_prep_batches SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id]);
+    });
     this.audit(actor, 'إلغاء تحضير', id, { batchNo: row.batch_no, reason: reason ?? null });
     return this.getBatches().find((b) => b.id === id)!;
   }

@@ -65,10 +65,65 @@ export const COST_ALLOCATION_RULES: CostAllocationRule[] = [
 ];
 
 const COGS_PREFIX = '51';
+const RESTAURANT_FINANCE_ACCOUNT_DEFAULTS = {
+  cogsPrefix: '51',
+  labor: '5202',
+  rent: '5203',
+  utilities: ['5209', '5210', '5211'],
+  fees: ['5206', '5207', '5216'],
+  marketingDeliveryMaintenance: ['5212', '5213', '5214', '5215', '5204'],
+  cashVariance: '5292',
+};
+
+interface RestaurantFinanceAccountMapping {
+  cogsPrefix: string;
+  labor: string;
+  rent: string;
+  utilities: string[];
+  fees: string[];
+  marketingDeliveryMaintenance: string[];
+  cashVariance: string;
+}
 
 export class RestaurantFinanceService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
+
+  private accountMapping(): RestaurantFinanceAccountMapping {
+    const row = this.db.query<{ value: string }>(
+      `SELECT value FROM system_settings WHERE key = 'restaurant.finance_account_mapping'`, []
+    )[0];
+    if (!row?.value) return RESTAURANT_FINANCE_ACCOUNT_DEFAULTS;
+    try {
+      const configured = JSON.parse(row.value) as Partial<RestaurantFinanceAccountMapping>;
+      return {
+        cogsPrefix: configured.cogsPrefix?.trim() || RESTAURANT_FINANCE_ACCOUNT_DEFAULTS.cogsPrefix,
+        labor: configured.labor?.trim() || RESTAURANT_FINANCE_ACCOUNT_DEFAULTS.labor,
+        rent: configured.rent?.trim() || RESTAURANT_FINANCE_ACCOUNT_DEFAULTS.rent,
+        utilities: configured.utilities?.length ? configured.utilities : RESTAURANT_FINANCE_ACCOUNT_DEFAULTS.utilities,
+        fees: configured.fees?.length ? configured.fees : RESTAURANT_FINANCE_ACCOUNT_DEFAULTS.fees,
+        marketingDeliveryMaintenance: configured.marketingDeliveryMaintenance?.length
+          ? configured.marketingDeliveryMaintenance
+          : RESTAURANT_FINANCE_ACCOUNT_DEFAULTS.marketingDeliveryMaintenance,
+        cashVariance: configured.cashVariance?.trim() || RESTAURANT_FINANCE_ACCOUNT_DEFAULTS.cashVariance,
+      };
+    } catch {
+      return RESTAURANT_FINANCE_ACCOUNT_DEFAULTS;
+    }
+  }
+
+  public getCostAllocationRules(): CostAllocationRule[] {
+    const mapping = this.accountMapping();
+    return [
+      { cost: 'تكلفة المواد (COGS)', accounts: `${mapping.cogsPrefix}…`, basis: 'تُرحَّل مع كل فاتورة بيع من تكلفة المخزون الفعلية وتُخفَّض بإرجاع المكونات والمرتجعات.' },
+      { cost: 'العمالة', accounts: mapping.labor, basis: 'من قيود الرواتب والاستحقاق والمصروفات المبوبة كأجور، وتُوزَّع على الفروع بنسبة مبيعات كل فرع.' },
+      { cost: 'الإيجار', accounts: mapping.rent, basis: 'مصروف الإيجار يُوزَّع على الفروع بنسبة مبيعات كل فرع.' },
+      { cost: 'الكهرباء والمياه والغاز', accounts: mapping.utilities.join(' / '), basis: 'مصروفات مباشرة بتصنيفاتها على الفرع أو مركز التكلفة.' },
+      { cost: 'عمولات ورسوم بنكية', accounts: mapping.fees.join(' / '), basis: 'رسوم البنوك والبطاقات والمساحات المسجلة على حسابات العمولات.' },
+      { cost: 'تسويق وتوصيل وصيانة', accounts: mapping.marketingDeliveryMaintenance.join(' / '), basis: 'مصروفات تشغيلية مباشرة حسب ربطها داخل دليل الحسابات.' },
+      { cost: 'فروق الصندوق', accounts: mapping.cashVariance, basis: 'عجز/زيادة الوردية المرحّل عند اعتماد تسوية الإغلاق.' },
+    ];
+  }
 
   private requireFinance() {
     ModuleRegistryService.assertModuleEnabled('restaurant');
@@ -93,6 +148,7 @@ export class RestaurantFinanceService {
   public getLedgerPnl(from?: string, to?: string): RestaurantLedgerPnl {
     const actor = this.requireFinance();
     const f = this.entryFilter(actor, from, to);
+    const mapping = this.accountMapping();
     const rows = this.db.query<{ code: string; name: string; type: string; debit: number; credit: number }>(
       `SELECT a.code, a.name, a.type, COALESCE(SUM(l.debit),0) AS debit, COALESCE(SUM(l.credit),0) AS credit
        FROM journal_entry_lines l
@@ -111,14 +167,14 @@ export class RestaurantFinanceService {
 
     const sum = (pred: (l: LedgerPnlLine) => boolean) => round2(lines.filter(pred).reduce((s, l) => s + l.amount, 0));
     const revenue = sum((l) => l.type === 'REVENUE');
-    const cogs = sum((l) => l.type === 'EXPENSE' && l.code.startsWith(COGS_PREFIX));
-    const labor = sum((l) => l.code === '5202');
-    const rent = sum((l) => l.code === '5203');
-    const utilities = sum((l) => ['5209', '5210', '5211'].includes(l.code));
-    const fees = sum((l) => ['5206', '5207', '5216'].includes(l.code));
-    const mdm = sum((l) => ['5212', '5213', '5214', '5215', '5204'].includes(l.code));
-    const cashVariance = sum((l) => l.code === '5292');
-    const operatingAll = sum((l) => l.type === 'EXPENSE' && !l.code.startsWith(COGS_PREFIX));
+    const cogs = sum((l) => l.type === 'EXPENSE' && l.code.startsWith(mapping.cogsPrefix));
+    const labor = sum((l) => l.code === mapping.labor);
+    const rent = sum((l) => l.code === mapping.rent);
+    const utilities = sum((l) => mapping.utilities.includes(l.code));
+    const fees = sum((l) => mapping.fees.includes(l.code));
+    const mdm = sum((l) => mapping.marketingDeliveryMaintenance.includes(l.code));
+    const cashVariance = sum((l) => l.code === mapping.cashVariance);
+    const operatingAll = sum((l) => l.type === 'EXPENSE' && !l.code.startsWith(mapping.cogsPrefix));
     const otherOperating = round2(operatingAll - labor - rent - utilities - fees - mdm - cashVariance);
     const grossProfit = round2(revenue - cogs);
     const netProfit = round2(grossProfit - operatingAll);
@@ -138,6 +194,7 @@ export class RestaurantFinanceService {
    */
   public getBranchAllocatedPnl(from?: string, to?: string): BranchAllocationReport {
     const actor = this.requireFinance();
+    const mapping = this.accountMapping();
     const clauses = ['je.is_posted = 1', `COALESCE(je.reference_type,'') != 'YEAR_END_CLOSE'`];
     const params: unknown[] = [];
     if (from) { clauses.push('je.date >= ?'); params.push(from); }
@@ -155,9 +212,9 @@ export class RestaurantFinanceService {
       if (r.type === 'REVENUE') { const v = (r.credit - r.debit) / 100; b.revenue += v; totalRevenue += v; }
       else {
         const v = (r.debit - r.credit) / 100;
-        if (r.code === '5202') laborPool += v;
-        else if (r.code === '5203') rentPool += v;
-        else if (r.code.startsWith(COGS_PREFIX)) b.cogs += v;
+        if (r.code === mapping.labor) laborPool += v;
+        else if (r.code === mapping.rent) rentPool += v;
+        else if (r.code.startsWith(mapping.cogsPrefix)) b.cogs += v;
         else b.direct += v;
       }
       perBranch.set(r.branchId, b);
@@ -188,6 +245,7 @@ export class RestaurantFinanceService {
   /** Cross-module integrity checks proving the profit figure rests on complete ledger data. */
   public getIntegrityChecks(from?: string, to?: string): FinanceIntegrityCheck[] {
     const actor = this.requireFinance();
+    const mapping = this.accountMapping();
     const out: FinanceIntegrityCheck[] = [];
     const add = (key: string, label: string, count: number, failIf: 'any' | 'warn', detailOk: string, detailBad: string) => {
       if (count < 0) { out.push({ key, label, status: 'WARN', count: 0, detail: 'تعذر الفحص (جدول غير متاح).' }); return; }
@@ -241,9 +299,11 @@ export class RestaurantFinanceService {
       status: payroll > 0 || laborExp > 0 ? 'OK' : 'WARN', count: payroll + Math.max(laborExp, 0),
       detail: payroll > 0 || laborExp > 0 ? 'توجد قيود رواتب/أجور في الفترة.' : 'لا قيود رواتب أو أجور في الفترة — صافي الربح مبالَغ فيه حتى تُرحَّل الرواتب.',
     });
+    const rentUtilityCodes = [mapping.rent, ...mapping.utilities];
+    const rentUtilityMarks = rentUtilityCodes.map(() => '?').join(',');
     const rentUtil = this.count(
       `SELECT COUNT(*) AS c FROM journal_entry_lines l JOIN journal_entries je ON je.id = l.entry_id JOIN chart_of_accounts a ON a.id = l.account_id
-       WHERE ${jeScope.clause} AND a.code IN ('5203','5209','5210','5211')${dateJe()}`, jeScope.params);
+       WHERE ${jeScope.clause} AND a.code IN (${rentUtilityMarks})${dateJe()}`, [...jeScope.params, ...rentUtilityCodes]);
     out.push({
       key: 'rent_energy_loaded', label: 'تحميل الإيجار والطاقة',
       status: rentUtil > 0 ? 'OK' : 'WARN', count: Math.max(rentUtil, 0),

@@ -200,6 +200,26 @@ export const RESTAURANT_TIPS_POOLING_DEFAULTS: RestaurantTipsPoolingConfig = {
   tipsTotal: 0, waitersPct: 70, waitersCount: 2, kitchenCount: 2,
 };
 
+export interface RestaurantFinanceAccountMapping {
+  cogsPrefix: string;
+  labor: string;
+  rent: string;
+  utilities: string[];
+  fees: string[];
+  marketingDeliveryMaintenance: string[];
+  cashVariance: string;
+}
+
+export const RESTAURANT_FINANCE_ACCOUNT_MAPPING_DEFAULTS: RestaurantFinanceAccountMapping = {
+  cogsPrefix: '51',
+  labor: '5202',
+  rent: '5203',
+  utilities: ['5209', '5210', '5211'],
+  fees: ['5206', '5207', '5216'],
+  marketingDeliveryMaintenance: ['5212', '5213', '5214', '5215', '5204'],
+  cashVariance: '5292',
+};
+
 /** One recorded tips distribution (kept as a capped JSON list). */
 export interface RestaurantTipsDistributionEntry {
   id: string;
@@ -500,6 +520,7 @@ export class RestaurantSettingsService {
     printRouting: 'restaurant.print_routing',
     discountPolicy: 'restaurant.discount_policy',
     taxRules: 'restaurant.tax_rules',
+    financeAccountMapping: 'restaurant.finance_account_mapping',
   } as const;
 
   /** Legacy localStorage keys migrated into the documents above. */
@@ -640,6 +661,23 @@ export class RestaurantSettingsService {
 
   public saveTipsPoolingConfig(config: RestaurantTipsPoolingConfig): void {
     this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.tipsPooling, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.tips);
+  }
+
+  public getFinanceAccountMapping(): RestaurantFinanceAccountMapping {
+    const doc = this.getJsonDoc<Partial<RestaurantFinanceAccountMapping>>(RestaurantSettingsService.DOC_KEYS.financeAccountMapping);
+    return {
+      ...RESTAURANT_FINANCE_ACCOUNT_MAPPING_DEFAULTS,
+      ...(doc ?? {}),
+      utilities: Array.isArray(doc?.utilities) ? doc.utilities : RESTAURANT_FINANCE_ACCOUNT_MAPPING_DEFAULTS.utilities,
+      fees: Array.isArray(doc?.fees) ? doc.fees : RESTAURANT_FINANCE_ACCOUNT_MAPPING_DEFAULTS.fees,
+      marketingDeliveryMaintenance: Array.isArray(doc?.marketingDeliveryMaintenance)
+        ? doc.marketingDeliveryMaintenance
+        : RESTAURANT_FINANCE_ACCOUNT_MAPPING_DEFAULTS.marketingDeliveryMaintenance,
+    };
+  }
+
+  public saveFinanceAccountMapping(config: RestaurantFinanceAccountMapping): void {
+    this.saveJsonDoc(RestaurantSettingsService.DOC_KEYS.financeAccountMapping, config, RestaurantSettingsService.DOC_WRITE_PERMISSIONS.settings);
   }
 
   public getTipsHistory(): RestaurantTipsDistributionEntry[] {

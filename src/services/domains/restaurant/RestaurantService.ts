@@ -2768,6 +2768,11 @@ export class RestaurantService {
         discountMinor, couponCode: couponCode || null, couponDiscountMinor, loyaltyDiscountMinor,
         discountApprovalId: discountApprovalId ?? null,
       });
+      this.waiterPay.accrueOnBill({
+        orderId, orderNumber: order.orderNumber, branchId: order.branchId, waiterUserId: order.waiterId,
+        shiftId: options.shiftId ?? null, invoiceId: created.id, netBase: round2(itemsTotal - discount), tip,
+        commissionPct: policy.waiterCommissionPct, actorId: actor.id,
+      });
       });
       return created;
     });
@@ -2775,12 +2780,6 @@ export class RestaurantService {
       await this.giftCards.linkInvoice(state.giftTxnId, invoice.id);
       this.audit(actor.id, actor.fullName, 'استبدال بطاقة هدية', orderId, { code: giftCard.code, amount: giftCard.amount, invoiceNumber: invoice.invoiceNumber });
     }
-    // عمولة النادل + تسجيل الإكرامية (best-effort: لا تُفشل الفاتورة بعد صدورها).
-    this.waiterPay.accrueOnBill({
-      orderId, orderNumber: order.orderNumber, branchId: order.branchId, waiterUserId: order.waiterId,
-      shiftId: options.shiftId ?? null, invoiceId: invoice.id, netBase: round2(itemsTotal - discount), tip,
-      commissionPct: policy.waiterCommissionPct, actorId: actor.id,
-    });
     // The coupon is consumed once the bill is committed; a redemption failure must
     // never surface as a failed payment after the invoice was already issued.
     if (couponId) {

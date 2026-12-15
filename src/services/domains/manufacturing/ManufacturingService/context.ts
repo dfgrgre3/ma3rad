@@ -87,7 +87,9 @@ export class ManufacturingContext {
   }
 
   public guardWrites(): void {
-    ModuleRegistryService.assertModuleEnabled('manufacturing');
+    if (!this.inKitchenLink) {
+      ModuleRegistryService.assertModuleEnabled('manufacturing');
+    }
   }
 
   public audit(action: string, recordId: string, values?: unknown): void {

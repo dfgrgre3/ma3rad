@@ -48,7 +48,10 @@ export class RestaurantKitchenMetricsService {
               COUNT(m.id) AS totalItems,
               SUM(CASE WHEN m.kitchenStatus IN ('READY','SERVED') THEN 1 ELSE 0 END) AS completedItems,
               SUM(CASE WHEN m.kitchenStatus IN ('NEW','PREPARING')
-                        AND (julianday('now') - julianday(m.orderCreatedAt)) * 1440 >= 20
+                        AND (julianday('now') - julianday(
+                              CASE WHEN m.kitchenStatus = 'PREPARING' AND m.prepStartedAt IS NOT NULL
+                                   THEN m.prepStartedAt ELSE m.orderCreatedAt END
+                            )) * 1440 >= 20
                        THEN 1 ELSE 0 END) AS lateItems,
               SUM(CASE WHEN m.kitchenStatus = 'VOID' THEN 1 ELSE 0 END) AS voidItems,
               SUM(CASE WHEN m.kitchenStatus = 'VOID'

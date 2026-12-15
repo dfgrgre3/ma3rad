@@ -44,53 +44,50 @@ export interface TipsDistributionInput {
 /**
  * عمولة النادل وتوزيع الإكراميات. تُسجَّل في جدول عمولات الموارد البشرية
  * (commissions، source_type = MANUAL، حالة PENDING) فتظهر في شاشة العمولات
- * وتُصرف مع الرواتب. التسجيل عند الفوترة best-effort ولا يُفشل الفاتورة.
+ * وتُصرف مع الرواتب. التسجيل عند الفوترة مترابط مع معاملة إصدار الفاتورة؛
+ * فشل تسجيل المستحق يُرجع الفاتورة كلها ولا يسمح بظهور فاتورة بلا عمولة أو إكرامية.
  */
 export class RestaurantWaiterPayService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
   private audit = new RestaurantAuditIntegrityService();
 
-  /** Called after a bill is committed. Never throws. */
+  /** Called inside the bill transaction. Throws on write failure so the whole bill rolls back. */
   public accrueOnBill(input: {
     orderId: string; orderNumber: string; branchId: string; waiterUserId: string | null;
     shiftId?: string | null; invoiceId: string; netBase: number; tip: number; commissionPct: number; actorId: string;
   }): { commissionCreated: boolean; tipRecorded: boolean } {
     const result = { commissionCreated: false, tipRecorded: false };
-    try {
-      if (input.tip > 0) {
-        this.db.run(
-          `INSERT OR IGNORE INTO restaurant_order_tips (id, order_id, invoice_id, branch_id, waiter_id, shift_id, tip_minor)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [`tip_${uuidv4().replace(/-/g, '').slice(0, 12)}`, input.orderId, input.invoiceId, input.branchId,
-            input.waiterUserId, input.shiftId ?? null, minor(input.tip)]
-        );
-        result.tipRecorded = true;
-      }
-      if (input.commissionPct > 0 && input.waiterUserId && input.netBase > 0) {
-        const employee = this.db.query<{ id: string }>(
-          `SELECT id FROM employees WHERE user_id = ? AND is_active = 1 LIMIT 1`, [input.waiterUserId]
-        )[0];
-        if (!employee) return result;
-        const sourceId = `restaurant_invoice:${input.invoiceId}`;
-        const exists = this.db.query<{ id: string }>(
-          `SELECT id FROM commissions WHERE source_type = 'MANUAL' AND source_id = ? LIMIT 1`, [sourceId]
-        )[0];
-        if (exists) return result;
-        const base = minor(input.netBase);
-        const amount = Math.round((base * input.commissionPct) / 100);
-        if (amount <= 0) return result;
-        this.db.run(
-          `INSERT INTO commissions (id, employee_id, source_type, source_id, period_month, branch_id,
-             base_amount, percentage, commission_amount, status, notes, created_by)
-           VALUES (?, ?, 'MANUAL', ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
-          [`com_${uuidv4().substring(0, 8)}`, employee.id, sourceId, month(), input.branchId, base,
-            input.commissionPct, amount, `عمولة نادل — طلب ${input.orderNumber}`, input.actorId]
-        );
-        result.commissionCreated = true;
-      }
-    } catch (error) {
-      console.error(`Failed to accrue waiter pay for restaurant order ${input.orderId}`, error);
+    if (input.tip > 0) {
+      this.db.run(
+        `INSERT OR IGNORE INTO restaurant_order_tips (id, order_id, invoice_id, branch_id, waiter_id, shift_id, tip_minor)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [`tip_${uuidv4().replace(/-/g, '').slice(0, 12)}`, input.orderId, input.invoiceId, input.branchId,
+          input.waiterUserId, input.shiftId ?? null, minor(input.tip)]
+      );
+      result.tipRecorded = true;
+    }
+    if (input.commissionPct > 0 && input.waiterUserId && input.netBase > 0) {
+      const employee = this.db.query<{ id: string }>(
+        `SELECT id FROM employees WHERE user_id = ? AND is_active = 1 LIMIT 1`, [input.waiterUserId]
+      )[0];
+      if (!employee) return result;
+      const sourceId = `restaurant_invoice:${input.invoiceId}`;
+      const exists = this.db.query<{ id: string }>(
+        `SELECT id FROM commissions WHERE source_type = 'MANUAL' AND source_id = ? LIMIT 1`, [sourceId]
+      )[0];
+      if (exists) return result;
+      const base = minor(input.netBase);
+      const amount = Math.round((base * input.commissionPct) / 100);
+      if (amount <= 0) return result;
+      this.db.run(
+        `INSERT INTO commissions (id, employee_id, source_type, source_id, period_month, branch_id,
+           base_amount, percentage, commission_amount, status, notes, created_by)
+         VALUES (?, ?, 'MANUAL', ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+        [`com_${uuidv4().substring(0, 8)}`, employee.id, sourceId, month(), input.branchId, base,
+          input.commissionPct, amount, `عمولة نادل — طلب ${input.orderNumber}`, input.actorId]
+      );
+      result.commissionCreated = true;
     }
     return result;
   }

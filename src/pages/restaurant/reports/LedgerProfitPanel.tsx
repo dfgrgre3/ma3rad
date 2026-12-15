@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Card, StatCard } from '../../../components/ui/Card';
 import {
-  RestaurantFinanceService, COST_ALLOCATION_RULES,
+  RestaurantFinanceService,
   type FinanceIntegrityCheck, type RestaurantLedgerPnl, type BranchAllocationReport,
 } from '../../../services/domains/restaurant/RestaurantFinanceService';
 
@@ -16,16 +16,28 @@ export const LedgerProfitPanel: React.FC<{ from?: string; to?: string }> = ({ fr
   const result = useMemo(() => {
     try {
       const svc = new RestaurantFinanceService();
-      return { pnl: svc.getLedgerPnl(from, to), checks: svc.getIntegrityChecks(from, to), alloc: svc.getBranchAllocatedPnl(from, to), error: null as string | null };
+      return {
+        pnl: svc.getLedgerPnl(from, to),
+        checks: svc.getIntegrityChecks(from, to),
+        alloc: svc.getBranchAllocatedPnl(from, to),
+        rules: svc.getCostAllocationRules(),
+        error: null as string | null,
+      };
     } catch (e: any) {
-      return { pnl: null as RestaurantLedgerPnl | null, checks: [] as FinanceIntegrityCheck[], alloc: null as BranchAllocationReport | null, error: e?.message ?? 'تعذر الحساب' };
+      return {
+        pnl: null as RestaurantLedgerPnl | null,
+        checks: [] as FinanceIntegrityCheck[],
+        alloc: null as BranchAllocationReport | null,
+        rules: [],
+        error: e?.message ?? 'تعذر الحساب',
+      };
     }
   }, [from, to]);
 
   if (result.error || !result.pnl) {
     return <Card className="p-4 text-sm text-danger">{result.error}</Card>;
   }
-  const { pnl, checks, alloc } = result;
+  const { pnl, checks, alloc, rules } = result;
   const bad = checks.filter((c) => c.status !== 'OK');
   const row = (label: string, v: number, strong = false) => (
     <tr className={strong ? 'border-t font-bold' : ''}><td className="py-1.5">{label}</td><td className="py-1.5 text-start">{currency.format(v)}</td></tr>
@@ -111,7 +123,7 @@ export const LedgerProfitPanel: React.FC<{ from?: string; to?: string }> = ({ fr
         <table className="w-full text-sm">
           <thead><tr className="border-b text-[var(--cerami-muted)]"><th className="py-1.5 text-start font-medium">التكلفة</th><th className="py-1.5 text-start font-medium">الحسابات</th><th className="py-1.5 text-start font-medium">الأساس</th></tr></thead>
           <tbody>
-            {COST_ALLOCATION_RULES.map((r) => (
+            {rules.map((r) => (
               <tr key={r.cost} className="border-b last:border-0 align-top"><td className="py-1.5 font-medium">{r.cost}</td><td className="py-1.5 font-mono text-xs">{r.accounts}</td><td className="py-1.5 text-xs">{r.basis}</td></tr>
             ))}
           </tbody>
