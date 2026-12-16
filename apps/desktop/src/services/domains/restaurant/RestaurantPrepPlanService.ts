@@ -7,7 +7,7 @@ import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { PurchaseRequestService } from '../purchases/PurchaseRequestService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export interface PrepItem {
   menuItemId: string;

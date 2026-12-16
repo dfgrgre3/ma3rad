@@ -1,7 +1,7 @@
 /**
  * GENERATED FILE — do not edit by hand.
- * Source: src/services/domains/platform/platformPermissionCatalog.ts
- * Regenerate with: node central-server/scripts/generate-catalog.mjs
+ * Source: packages/contracts/src/platformPermissionCatalog.ts
+ * Regenerate with: node apps/central-api/scripts/generate-catalog.mjs
  */
 "use strict";
 var __defProp = Object.defineProperty;

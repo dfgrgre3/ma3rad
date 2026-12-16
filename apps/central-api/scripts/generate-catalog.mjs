@@ -1,12 +1,12 @@
 /**
- * Regenerates central-server/platformPermissionCatalog.js from the canonical
- * TypeScript catalog in src/services/domains/platform/platformPermissionCatalog.ts.
+ * Regenerates the central server permission catalog from the canonical
+ * TypeScript catalog in packages/contracts/src/platformPermissionCatalog.ts.
  *
  * The central server is plain CommonJS and cannot import the TS module directly,
  * so the catalog is bundled once and committed. Re-run this whenever the ERP
  * catalog changes:
  *
- *   node central-server/scripts/generate-catalog.mjs
+ *   node apps/central-api/scripts/generate-catalog.mjs
  */
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
@@ -15,9 +15,9 @@ import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, '..', '..');
-const entry = path.join(repoRoot, 'src', 'services', 'domains', 'platform', 'platformPermissionCatalog.ts');
-const outfile = path.join(repoRoot, 'central-server', 'platformPermissionCatalog.js');
+const repoRoot = path.resolve(here, '..', '..', '..');
+const entry = path.join(repoRoot, 'packages', 'contracts', 'src', 'platformPermissionCatalog.ts');
+const outfile = path.join(repoRoot, 'apps', 'central-api', 'platformPermissionCatalog.js');
 
 const result = await build({
   entryPoints: [entry],
@@ -30,8 +30,8 @@ const result = await build({
 
 const banner = `/**
  * GENERATED FILE — do not edit by hand.
- * Source: src/services/domains/platform/platformPermissionCatalog.ts
- * Regenerate with: node central-server/scripts/generate-catalog.mjs
+ * Source: packages/contracts/src/platformPermissionCatalog.ts
+ * Regenerate with: node apps/central-api/scripts/generate-catalog.mjs
  */
 `;
 writeFileSync(outfile, banner + result.outputFiles[0].text, 'utf8');

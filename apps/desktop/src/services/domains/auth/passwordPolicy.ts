@@ -1,16 +1,14 @@
-export interface PasswordPolicy {
-  minLength: number;
-  requireUppercase: boolean;
-  requireNumbers: boolean;
-  requireSpecialChars: boolean;
-}
+// Desktop adapter: the pure rules live in @ceramisys/domain; this file only
+// owns the localStorage read (infrastructure) and re-exports the domain API
+// so existing imports keep working unchanged.
+import {
+  DEFAULT_PASSWORD_POLICY,
+  parsePasswordPolicyFromSecurityConfig,
+  type PasswordPolicy,
+} from '@ceramisys/domain';
 
-export const DEFAULT_PASSWORD_POLICY: PasswordPolicy = {
-  minLength: 8,
-  requireUppercase: true,
-  requireNumbers: true,
-  requireSpecialChars: true,
-};
+export { DEFAULT_PASSWORD_POLICY };
+export type { PasswordPolicy };
 
 export function getConfiguredPasswordPolicy(): PasswordPolicy {
   if (typeof localStorage === 'undefined') return { ...DEFAULT_PASSWORD_POLICY };
@@ -23,35 +21,5 @@ export function getConfiguredPasswordPolicy(): PasswordPolicy {
   }
   if (!serialized) return { ...DEFAULT_PASSWORD_POLICY };
 
-  let value: unknown;
-  try {
-    value = JSON.parse(serialized);
-  } catch (error) {
-    throw new Error(`إعدادات الأمان غير صالحة: ${error instanceof Error ? error.message : String(error)}`);
-  }
-
-  const policy = value && typeof value === 'object'
-    ? (value as Record<string, unknown>).passwordPolicy
-    : null;
-  if (!policy || typeof policy !== 'object') {
-    throw new Error('إعداد سياسة كلمة المرور غير موجود أو غير صالح.');
-  }
-  const candidate = policy as Record<string, unknown>;
-  if (
-    !Number.isInteger(candidate.minLength) ||
-    Number(candidate.minLength) < 8 ||
-    Number(candidate.minLength) > 128 ||
-    typeof candidate.requireUppercase !== 'boolean' ||
-    typeof candidate.requireNumbers !== 'boolean' ||
-    typeof candidate.requireSpecialChars !== 'boolean'
-  ) {
-    throw new Error('إعداد سياسة كلمة المرور غير صالح.');
-  }
-
-  return {
-    minLength: Number(candidate.minLength),
-    requireUppercase: candidate.requireUppercase,
-    requireNumbers: candidate.requireNumbers,
-    requireSpecialChars: candidate.requireSpecialChars,
-  };
+  return parsePasswordPolicyFromSecurityConfig(serialized);
 }

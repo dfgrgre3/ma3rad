@@ -75,4 +75,20 @@ function loadMainEntry() {
   }
 }
 
-loadMainEntry();
+// Fail-fast env validation at the composition root (server-only schema for the
+// Electron main process). Renderer code must use parseDesktopClientEnv() and
+// never receives this snapshot.
+function validateEnvironment() {
+  const { parseDesktopServerEnv } = require('@ceramisys/config');
+  parseDesktopServerEnv(process.env);
+}
+
+let envValid = true;
+try {
+  validateEnvironment();
+} catch (error) {
+  envValid = false;
+  console.error('[electron-entry] environment validation failed; the application will not start:', error);
+  app.quit();
+}
+if (envValid) loadMainEntry();

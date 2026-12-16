@@ -5,6 +5,7 @@ const { getDb } = require('../lib/db');
 const { recordAuditEvent } = require('../lib/audit');
 const { authenticatePlatformUser, requirePlatformPermission } = require('../middleware/auth');
 const { createDefaultAdapterRegistry } = require('../lib/integrationAdapters');
+const { getEnv } = require('../lib/env');
 
 const adapterRegistry = createDefaultAdapterRegistry();
 
@@ -16,7 +17,7 @@ const router = express.Router();
  */
 function verifyWebhookSecret(req, res, envName, { allowQuery = false } = {}) {
   const crypto = require('node:crypto');
-  const expected = process.env[envName];
+  const expected = getEnv()[envName];
   const fail = (status, code, error, message) => {
     res.status(status).json({ success: false, data: null, error, message, code, requestId: req.requestId, meta: {} });
     return false;

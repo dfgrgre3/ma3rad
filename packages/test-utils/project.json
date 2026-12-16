@@ -1,0 +1,24 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "test-utils",
+  "projectType": "library",
+  "sourceRoot": "packages/test-utils/src",
+  "tags": ["scope:shared", "type:test-utils"],
+  "targets": {
+    "test": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "options": { "command": "npm test", "cwd": "packages/test-utils" }
+    },
+    "check": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "options": { "command": "npm test", "cwd": "packages/test-utils" }
+    },
+    "lint": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "options": { "command": "node ../../node_modules/eslint/bin/eslint.js --config ../../eslint.config.mjs src test", "cwd": "packages/test-utils" }
+    }
+  }
+}

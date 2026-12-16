@@ -5,7 +5,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import { RestaurantRecipeService, type RestaurantRecipe } from './RestaurantRecipeService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export interface FoodCostSettings {
   minMarginPct: number;

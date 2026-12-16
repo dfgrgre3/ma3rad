@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { getDb } = require('./db');
+const { getEnv } = require('./env');
 const { nowIso } = require('./time');
 const { compactSupersededEvents } = require('./tenantSyncStore');
 
@@ -82,15 +83,17 @@ const RESTORE_TABLES = [
 ];
 
 function backupDir() {
-  if (process.env.CENTRAL_BACKUP_DIR) return process.env.CENTRAL_BACKUP_DIR;
-  const dbFile = process.env.CENTRAL_DB_PATH || './central.db';
+  const env = getEnv();
+  if (env.CENTRAL_BACKUP_DIR) return env.CENTRAL_BACKUP_DIR;
+  const dbFile = env.CENTRAL_DB_PATH || './central.db';
   return path.join(path.dirname(path.resolve(dbFile)), 'backups');
 }
 
 // Tenant application (ERP) snapshots live under their own directory: they are
 // opaque encrypted blobs uploaded by devices, never platform metadata exports.
 function appBackupDir() {
-  if (process.env.CENTRAL_APP_BACKUP_DIR) return process.env.CENTRAL_APP_BACKUP_DIR;
+  const dir = getEnv().CENTRAL_APP_BACKUP_DIR;
+  if (dir) return dir;
   return path.join(backupDir(), 'app');
 }
 
@@ -404,7 +407,7 @@ const APP_BACKUP_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
  * and orphaned .enc files past the cutoff are removed as well.
  */
 async function cleanupAppBackups({ retentionDays } = {}) {
-  const days = retentionDays ?? Number(process.env.CENTRAL_APP_BACKUP_RETENTION_DAYS ?? 90);
+  const days = retentionDays ?? getEnv().CENTRAL_APP_BACKUP_RETENTION_DAYS;
   if (!Number.isFinite(days) || days <= 0) return { deleted: 0 };
 
   const db = getDb();
@@ -451,7 +454,7 @@ async function cleanupAppBackups({ retentionDays } = {}) {
  * (the newest state of every entity, including deletions, is always kept).
  */
 async function compactSyncEvents({ olderThanDays } = {}) {
-  const days = olderThanDays ?? Number(process.env.CENTRAL_SYNC_COMPACT_DAYS ?? 0);
+  const days = olderThanDays ?? getEnv().CENTRAL_SYNC_COMPACT_DAYS;
   if (!Number.isFinite(days) || days <= 0) return { deleted: 0 };
   const result = await compactSupersededEvents(getDb(), { olderThanDays: days });
   if (result.deleted) console.log(`[ops-worker] sync log compaction removed ${result.deleted} superseded event(s) (>${days}d)`);

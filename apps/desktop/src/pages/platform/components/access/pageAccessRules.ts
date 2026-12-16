@@ -49,7 +49,7 @@ export const expandPermissionCodes = (code: string): string[] => {
   return [...new Set([def.code, def.legacy, ...(def.legacyAliases ?? [])].filter((c): c is string => Boolean(c)))];
 };
 
-// ─── Feature-owned hidden paths (mirrors central-server/routes/config.js) ──────
+// ─── Feature-owned hidden paths (mirrors apps/central-api/routes/config.js) ──────
 
 /**
  * Page paths hidden because the tenant's plan does NOT include the feature
@@ -61,7 +61,7 @@ export const featureHiddenPathsForPlan = (
   features: PageOwnerFeature[],
   includedFeatureCodes: ReadonlySet<string>
 ): string[] => {
-  // Mirror central-server/routes/config.js: the dynamic map is seeded with
+  // Mirror apps/central-api/routes/config.js: the dynamic map is seeded with
   // EVERY static FEATURE_CODE_TO_PAGE_PATHS entry — a plan that does not
   // include the code hides those pages even when no flag row exists.
   const flagByCode = new Map(features.map((feature) => [feature.code, feature]));

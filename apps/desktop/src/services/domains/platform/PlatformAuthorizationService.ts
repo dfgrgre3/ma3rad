@@ -4,7 +4,7 @@ import {
   PLATFORM_ROLE_DEFAULT_PERMISSIONS,
   PLATFORM_ALL_PERMISSION,
   PLATFORM_PERMISSION_SECTIONS,
-} from './platformPermissionCatalog';
+} from '@ceramisys/contracts';
 
 export const PLATFORM_ROLE_DEFINITIONS: Record<PlatformStaffRole, PlatformStaffRoleDefinition> = {
   SUPER_ADMIN: {

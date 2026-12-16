@@ -1,5 +1,5 @@
 import { round2 } from '../finance/financials';
-import { major } from './restaurantMoney';
+import { major } from '@ceramisys/domain-restaurant';
 import type { RestaurantOrder, RestaurantOrderItem, RestaurantServiceMode } from './types';
 
 export interface OrderRow {

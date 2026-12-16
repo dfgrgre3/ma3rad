@@ -3,7 +3,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export interface CustomerSpendRow { customerId: string; name: string; orders: number; total: number; avgOrder: number }
 export interface CustomerSpendReport {

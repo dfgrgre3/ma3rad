@@ -9,7 +9,7 @@ import { paymentAccountCode, postLedgerEntry } from '../../../database/repositor
 import { writeAuditLog } from '../security/auditWriter';
 import { localDateString } from '../../../utils/shared/date';
 import { loadReservationRules, loadReservationMeta, patchReservationMetaLocal, loadTableRules, toMinutes, withinWindow } from './restaurantFloorRules';
-import { major, minor } from './restaurantMoney';
+import { major, minor } from '@ceramisys/domain-restaurant';
 import { round2 } from '../finance/financials';
 import type { RestaurantOrder, RestaurantReservation, RestaurantReservationStatus, RestaurantWaitlistEntry, RestaurantWaitlistStatus } from './types';
 
@@ -168,10 +168,14 @@ export class RestaurantReservationsService {
     if (tableIds.length && !time) throw new Error('حدد وقت الحجز عند اختيار طاولة.');
 
     if (tableIds.length) {
-      const caps = this.db.query<{ id: string; label: string | null; tableNumber: number; capacity: number; isActive: number }>(
-        `SELECT id, label, table_number AS tableNumber, capacity, is_active AS isActive FROM restaurant_tables WHERE id IN (${tableIds.map(() => '?').join(',')})`,
+      const caps = this.db.query<{ id: string; label: string | null; tableNumber: number; capacity: number; isActive: number; branchId: string | null }>(
+        `SELECT id, label, table_number AS tableNumber, capacity, is_active AS isActive, branch_id AS branchId FROM restaurant_tables WHERE id IN (${tableIds.map(() => '?').join(',')})`,
         tableIds
       );
+      if (caps.length !== [...new Set(tableIds)].length) throw new Error('بعض الطاولات المختارة غير موجودة.');
+      for (const t of caps) {
+        if (t.branchId !== branchId) throw new Error('إحدى الطاولات المختارة لا تتبع فرع الحجز.');
+      }
       const nameOf = (id: string) => { const t = caps.find((c) => c.id === id); return t ? (t.label ?? `طاولة ${t.tableNumber}`) : id; };
       for (const t of caps) {
         if (!t.isActive) throw new Error(`${nameOf(t.id)} معطّلة.`);

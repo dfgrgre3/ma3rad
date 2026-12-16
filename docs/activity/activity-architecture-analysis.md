@@ -9,7 +9,7 @@
 ## 1. نظرة عامة على المشروع
 
 - **الاسم:** `ceramisys-erp` (سيراميسيس) — نظام ERP مكتبي، مبني على Electron + React + TypeScript + Vite.
-- **الخلفية المركزية:** `central-server/` (Express) للتراخيص والصلاحيات، وتكامل Electron في `electron/`.
+- **الخلفية المركزية:** `apps/central-api/` (Express) للتراخيص والصلاحيات، وتكامل Electron في `electron/`.
 - **قاعدة البيانات:** طبقة `src/database` مع migrations مقسّمة (`part*.ts`).
 - **الحجم الفعلي (حالي):** ~589 ملفاً في `src/pages`، ~162 مساراً في `src/router/routesList.tsx`، ~144 بنداً في القائمة الجانبية.
 

@@ -157,7 +157,7 @@
 ### `src/config/featurePageMap.ts`
 
 - **الغرض:** يربط رموز أعلام ميزات المنصة بالمسارات التي تملكها.
-- **المحتوى:** يعرّف `FEATURE_CODE_TO_PAGE_PATHS` لرموز مثل `multi_branch` و`advanced_reports` و`restaurant_mode` و`audit_export`، و`hiddenPathsForDisabledFeatures()` لإرجاع المسارات المملوكة للميزات غير المفعّلة. التعليق يطلب مزامنته مع `central-server/lib/featurePageMap.js`.
+- **المحتوى:** يعرّف `FEATURE_CODE_TO_PAGE_PATHS` لرموز مثل `multi_branch` و`advanced_reports` و`restaurant_mode` و`audit_export`، و`hiddenPathsForDisabledFeatures()` لإرجاع المسارات المملوكة للميزات غير المفعّلة. التعليق يطلب مزامنته مع `apps/central-api/lib/featurePageMap.js`.
 
 ### `src/config/featureRegistry.ts`
 
@@ -197,7 +197,7 @@
 ### `src/config/platformModuleMap.ts`
 
 - **الغرض:** يترجم رموز وحدات الكتالوج في المنصة إلى معرّفات `MODULE_REGISTRY` في التطبيق.
-- **المحتوى:** يعرّف `PLATFORM_MODULE_TO_REGISTRY_IDS` لرموز مثل `sales` و`pos` و`inventory` و`purchases` و`customers` و`crm` و`finance` و`cashier` و`reports` و`hr` و`projects` و`manufacturing` و`documents` و`restaurant` و`operations` و`approvals` و`branches` و`warehouses`، و`platformCodesToRegistryIds()` التي تُسقط الرموز المجهولة وتعيد معرّفات فريدة. الوحدات الفرعية الاختيارية للمطعم (`restaurant_reservations` و`restaurant_delivery` و`restaurant_loyalty` وغيرها) ليس لها رمز منصة مستقل: تتبع `restaurant` وتُفعَّل لكل مستأجر على حدة، وهي مسجّلة في `UNMAPPED_REGISTRY_IDS`. يجب مزامنة هذا الملف مع `central-server/lib/platformModuleMap.js`، وأي رمز جديد في كتالوج المنصة يجب أن يُضاف إلى النسختين وإلا أُسقط بصمت.
+- **المحتوى:** يعرّف `PLATFORM_MODULE_TO_REGISTRY_IDS` لرموز مثل `sales` و`pos` و`inventory` و`purchases` و`customers` و`crm` و`finance` و`cashier` و`reports` و`hr` و`projects` و`manufacturing` و`documents` و`restaurant` و`operations` و`approvals` و`branches` و`warehouses`، و`platformCodesToRegistryIds()` التي تُسقط الرموز المجهولة وتعيد معرّفات فريدة. الوحدات الفرعية الاختيارية للمطعم (`restaurant_reservations` و`restaurant_delivery` و`restaurant_loyalty` وغيرها) ليس لها رمز منصة مستقل: تتبع `restaurant` وتُفعَّل لكل مستأجر على حدة، وهي مسجّلة في `UNMAPPED_REGISTRY_IDS`. يجب مزامنة هذا الملف مع `apps/central-api/lib/platformModuleMap.js`، وأي رمز جديد في كتالوج المنصة يجب أن يُضاف إلى النسختين وإلا أُسقط بصمت.
 
 ### `src/config/posActivityCopy.ts`
 

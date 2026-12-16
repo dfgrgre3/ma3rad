@@ -14,6 +14,7 @@ const { createRateLimiter } = require('./middleware/rateLimit');
 const { notFoundHandler, errorHandler } = require('./middleware/errors');
 const { installEnvelope } = require('./lib/envelope');
 const { createApiRouter } = require('./routes');
+const { parseCentralApiEnv } = require('@ceramisys/config');
 
 /**
  * Build the Express application without touching the database so it can be
@@ -24,13 +25,16 @@ function createApp() {
 
   app.use(helmet());
 
-  const isProduction = process.env.NODE_ENV === 'production';
+  // Validated once at the composition root (@ceramisys/config); downstream
+  // layers receive this typed snapshot instead of reading process.env.
+  const env = parseCentralApiEnv(process.env);
+  const isProduction = env.NODE_ENV === 'production';
   // Fail closed in production: without an explicit CORS_ALLOWED_ORIGINS list no
   // browser origin is trusted (origin-less server-to-server calls still pass).
-  const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS
-    ? process.env.CORS_ALLOWED_ORIGINS.split(',').map(origin => origin.trim())
+  const allowedOrigins = env.CORS_ALLOWED_ORIGINS.length
+    ? env.CORS_ALLOWED_ORIGINS
     : isProduction ? [] : ['http://localhost:5173', 'http://localhost:3000'];
-  if (isProduction && !process.env.CORS_ALLOWED_ORIGINS) {
+  if (isProduction && !env.CORS_ALLOWED_ORIGINS.length) {
     console.warn('[central-server] CORS_ALLOWED_ORIGINS is not set — all browser origins will be rejected.');
   }
 
@@ -66,7 +70,7 @@ function createApp() {
   app.use('/api/v1', createRateLimiter({
     windowMs: 60_000,
     // Overridable so the route-coverage test can sweep the whole API surface.
-    max: Number.parseInt(process.env.API_RATE_LIMIT_MAX || '', 10) > 0 ? Number.parseInt(process.env.API_RATE_LIMIT_MAX, 10) : 300,
+    max: env.API_RATE_LIMIT_MAX > 0 ? env.API_RATE_LIMIT_MAX : 300,
     message: 'Too many requests, please try again later.',
     keyGenerator: (req) => `api:${req.ip || req.socket?.remoteAddress || 'unknown'}`,
   }));

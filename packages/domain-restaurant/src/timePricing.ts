@@ -1,4 +1,4 @@
-import { round2 } from './restaurantMoney';
+import { round2 } from './restaurantMoney.ts';
 /**
  * التسعير الزمني للمطعم (Happy hour / Dayparts): قواعد تعدّل سعر الصنف حسب
  * اليوم والوقت والتصنيف. دالة نقية تُستخدم في الـ POS وعند التسعير على الخادم (QR).

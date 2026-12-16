@@ -1,10 +1,9 @@
-import './integration.setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roundingStep, roundingAdjustment, tipAmount } from '../src/services/domains/restaurant/billAdjustments.ts';
+import { roundingStep, roundingAdjustment, tipAmount } from '../src/billAdjustments.ts';
 import {
   normalizeTimePriceRule, isTimePriceRuleActive, findTimePriceRule, applyTimePricing,
-} from '../src/services/domains/restaurant/timePricing.ts';
+} from '../src/timePricing.ts';
 
 test('billAdjustments: rounding is always upward and never negative', () => {
   assert.equal(roundingStep('NONE'), 0);

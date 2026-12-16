@@ -48,7 +48,7 @@ Platform Admin ──POST /api/v1/admin/full-control/commands──▶ central-s
 
 ## الاختبارات
 
-`central-server/test/live-channel.test.cjs` يغطي:
+`apps/central-api/test/live-channel.test.cjs` يغطي:
 - رفض credential خاطئ (401)
 - استلام HELLO و COMMAND فوراً
 - قائمة الأجهزة المتصلة للوحة الإدارة

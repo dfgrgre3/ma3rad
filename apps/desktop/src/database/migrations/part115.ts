@@ -3,7 +3,7 @@ import { tableExists } from './support';
 import {
   PLATFORM_PERMISSION_CATALOG,
   PLATFORM_ROLE_DEFAULT_PERMISSIONS,
-} from '../../services/domains/platform/platformPermissionCatalog';
+} from '@ceramisys/contracts';
 
 /**
  * Platform RBAC v2 (Super Admin hardening):

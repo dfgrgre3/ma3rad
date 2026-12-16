@@ -17,7 +17,7 @@ export type CentralRequest = {
 };
 
 /**
- * Unified Central API response envelope (mirrors `central-server/lib/envelope.js`):
+ * Unified Central API response envelope (mirrors `apps/central-api/lib/envelope.js`):
  * { success, data, error, message, code?, requestId, meta }
  */
 export interface CentralApiEnvelope<T = unknown> {

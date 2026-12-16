@@ -5,7 +5,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { PurchaseRequestService, type PurchaseRequest } from '../purchases/PurchaseRequestService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export interface ReorderSuggestion {
   productId: string; productName: string; sku: string | null; warehouseId: string; warehouseName: string;

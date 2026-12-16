@@ -7,8 +7,9 @@ import fs from 'node:fs';
 const require = createRequire(import.meta.url);
 // Require the CJS Node build directly (bypassing the package "browser" ESM export
 // that tries to `import` the .wasm as a module and breaks under Node's ESM loader).
-const initSqlJs = require(path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.js'));
-const wasmPath = path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm');
+const sqlJsPath = require.resolve('sql.js');
+const initSqlJs = require(sqlJsPath);
+const wasmPath = path.join(path.dirname(sqlJsPath), 'sql-wasm.wasm');
 
 const initSqlJsWithDiskWasm = (opts: any = {}) => initSqlJs({ ...opts, locateFile: () => wasmPath });
 

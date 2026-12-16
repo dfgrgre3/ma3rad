@@ -5,7 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const TARGETS = ['electron', 'src', 'central-server'];
+const TARGETS = [
+  path.join(ROOT, 'electron'),
+  path.join(ROOT, 'src'),
+  path.resolve(ROOT, '..', 'central-api'),
+];
 const exts = new Set(['.js', '.cjs', '.ts', '.tsx']);
 
 const rules = [
@@ -52,7 +56,7 @@ function walk(dir, out) {
 
 const findings = [];
 for (const t of TARGETS) {
-  const base = path.join(ROOT, t);
+  const base = t;
   if (!fs.existsSync(base)) continue;
   const files = [];
   walk(base, files);

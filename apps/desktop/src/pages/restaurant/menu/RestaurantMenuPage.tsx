@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { DAY_LABELS, normalizeTimePriceRule, applyTimePricing, type RestaurantTimePriceRule } from '../../../services/domains/restaurant/timePricing';
+import { DAY_LABELS, normalizeTimePriceRule, applyTimePricing, type RestaurantTimePriceRule } from '@ceramisys/domain-restaurant';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { restaurantSettingsRouted } from '../../../services/domains/restaurant/restaurantSettingsRouted';
 import { Upload, Plus, Pencil, Trash2, EyeOff, Eye, Copy, ArrowUp, ArrowDown, Percent, UtensilsCrossed, History, Layers, ArrowLeftRight, MonitorSmartphone, GripVertical, CheckCircle2 } from 'lucide-react';

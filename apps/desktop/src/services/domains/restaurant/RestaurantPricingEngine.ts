@@ -1,5 +1,5 @@
-import { round2 } from './restaurantMoney';
-import { applyTimePricing, type RestaurantTimePriceRule } from './timePricing';
+import { round2 } from '@ceramisys/domain-restaurant';
+import { applyTimePricing, type RestaurantTimePriceRule } from '@ceramisys/domain-restaurant';
 
 /** Sales channels used by restaurant price lists and POS service modes. */
 export type PricingChannel = 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'CATERING' | 'COUNTER';

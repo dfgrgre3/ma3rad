@@ -7,7 +7,7 @@
  * (license issuance, signed tenant configuration) MUST translate through this
  * map — unknown codes are silently dropped by the tenant app.
  *
- * Keep in sync with central-server/lib/platformModuleMap.js.
+ * Keep in sync with apps/central-api/lib/platformModuleMap.js.
  */
 export const PLATFORM_MODULE_TO_REGISTRY_IDS: Record<string, string[]> = {
   dashboard: [],

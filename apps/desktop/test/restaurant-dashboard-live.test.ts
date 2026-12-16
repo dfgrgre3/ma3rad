@@ -495,7 +495,7 @@ test('menu completion: drafts hidden from POS/QR, publish, auto-hide on stock-ou
   const { RestaurantMenuService } = await import('../src/services/domains/restaurant/RestaurantMenuService.ts');
   const { RestaurantRecipeService } = await import('../src/services/domains/restaurant/RestaurantRecipeService.ts');
   const { QrMenuService } = await import('../src/services/domains/restaurant/QrMenuService.ts');
-  const { isTimePriceRuleActive, normalizeTimePriceRule } = await import('../src/services/domains/restaurant/timePricing.ts');
+  const { isTimePriceRuleActive, normalizeTimePriceRule } = await import('@ceramisys/domain-restaurant');
   const menu = new RestaurantMenuService();
   const restaurant = new RestaurantService();
   const suffix = Date.now();

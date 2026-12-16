@@ -3,6 +3,7 @@ const express = require('express');
 const { authenticateApiKey, requireApiScope } = require('../lib/apiKeyAuth');
 const { getPgPool } = require('../lib/pgPool');
 const { migrate, createInvoice, importStock, readStock, readTreasury, readJournal, readInvoices, readCustomerBalances, InvoiceError } = require('../lib/pgInvoicing');
+const { getEnv } = require('../lib/env');
 
 const router = express.Router();
 router.use(authenticateApiKey);
@@ -10,7 +11,7 @@ router.use(requireApiScope('sales:write'));
 
 let migrated = null;
 function ensureMigrated(pool) {
-  migrated ??= migrate(pool, { enableRls: process.env.PG_ENABLE_RLS !== '0' }).catch((err) => { migrated = null; throw err; });
+  migrated ??= migrate(pool, { enableRls: getEnv().PG_ENABLE_RLS }).catch((err) => { migrated = null; throw err; });
   return migrated;
 }
 

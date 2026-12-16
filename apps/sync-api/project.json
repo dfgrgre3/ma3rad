@@ -1,0 +1,17 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "sync-api",
+  "projectType": "application",
+  "sourceRoot": "apps/sync-api",
+  "tags": ["scope:app", "runtime:node"],
+  "targets": {
+    "check": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node --check vercel.js",
+        "cwd": "apps/sync-api"
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { centralPlatformClient } from '../../../services/domains/platform/CentralPlatformClient';
 import { getCentralDataSourceState } from '../../../hooks/platform/useCentralDataSource';
 import { PlatformStaffService } from '../../../services/domains/platform/PlatformStaffService';
-import { PLATFORM_PERMISSION_SECTIONS } from '../../../services/domains/platform/platformPermissionCatalog';
+import { PLATFORM_PERMISSION_SECTIONS } from '@ceramisys/contracts';
 import type { PlatformStaff } from '../../../services/domains/platform/platformTypes';
 
 interface HubPermissionsPanelProps {

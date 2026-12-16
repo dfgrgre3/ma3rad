@@ -3,7 +3,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export interface ElectronicTenderRow {
   method: string;
@@ -171,21 +171,22 @@ export class RestaurantPaymentReconciliationService {
       });
     }
 
-    // The settlements table has no branch dimension. Branch reports therefore
-    // report no bank settlement comparison; company reports may include tenant-wide batches.
-    const sclauses: string[] = [];
-    const sparams: unknown[] = [];
-    if (scopeLevel === 'COMPANY') {
-      if (dateFrom) { sclauses.push('date(settlement_date) >= date(?)'); sparams.push(dateFrom); }
-      if (dateTo) { sclauses.push('date(settlement_date) <= date(?)'); sparams.push(dateTo); }
-    }
-    const srow = scopeLevel === 'COMPANY' ? this.db.query<any>(
-      `SELECT COUNT(*) AS batches, COALESCE(SUM(gross_amount), 0) AS gross,
-              COALESCE(SUM(commission_amount), 0) AS commission, COALESCE(SUM(tax_deduction), 0) AS tax,
-              COALESCE(SUM(net_amount), 0) AS net
-       FROM payment_gateway_settlements ${sclauses.length ? `WHERE ${sclauses.join(' AND ')}` : ''}`,
+    const sscope = scopeLevel === 'COMPANY'
+      ? this.branchAccess.sqlScope('ba.branch_id', undefined, actor, true)
+      : { clause: 'ba.branch_id = ?', params: [scopeBranchId!] };
+    const sclauses: string[] = [sscope.clause];
+    const sparams: unknown[] = [...sscope.params];
+    if (dateFrom) { sclauses.push('date(s.settlement_date) >= date(?)'); sparams.push(dateFrom); }
+    if (dateTo) { sclauses.push('date(s.settlement_date) <= date(?)'); sparams.push(dateTo); }
+    const srow = this.db.query<any>(
+      `SELECT COUNT(*) AS batches, COALESCE(SUM(s.gross_amount), 0) AS gross,
+              COALESCE(SUM(s.commission_amount), 0) AS commission, COALESCE(SUM(s.tax_deduction), 0) AS tax,
+              COALESCE(SUM(s.net_amount), 0) AS net
+       FROM payment_gateway_settlements s
+       JOIN bank_accounts ba ON ba.id = s.bank_account_id
+       WHERE ${sclauses.join(' AND ')}`,
       sparams,
-    )[0] ?? {} : {};
+    )[0] ?? {};
     const settlements = {
       batches: srow.batches ?? 0,
       gross: round2(Number(srow.gross) || 0),

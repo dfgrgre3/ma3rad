@@ -1,0 +1,63 @@
+{
+  "name": "ceramisys-monorepo",
+  "private": true,
+  "engines": {
+    "node": "24.16.0"
+  },
+  "workspaces": [
+    "apps/desktop",
+    "apps/central-api",
+    "apps/sync-api",
+    "packages/*"
+  ],
+  "scripts": {
+    "check": "npx nx run-many -t check --parallel=1",
+    "check:e2e": "npx nx run desktop:e2e && npx nx run central-api:check && npx nx run sync-api:check",
+    "test:central-server": "npm run test --workspace=ceramisys-central-server",
+    "dev": "npm run dev --workspace=ceramisys-erp",
+    "start": "npm run start --workspace=ceramisys-erp",
+    "build": "npx nx run desktop:build",
+    "build:local": "npm run build:local --workspace=ceramisys-erp",
+    "preview": "npm run preview --workspace=ceramisys-erp",
+    "electron:start": "npm run electron:start --workspace=ceramisys-erp",
+    "electron:dev": "npm run electron:dev --workspace=ceramisys-erp",
+    "typecheck": "npm run typecheck --workspace=ceramisys-erp",
+    "typecheck:electron": "npm run typecheck:electron --workspace=ceramisys-erp",
+    "lint": "npm run lint --workspace=ceramisys-erp",
+    "electron:pack:x64": "npm run electron:pack:x64 --workspace=ceramisys-erp",
+    "electron:pack:all": "npm run electron:pack:all --workspace=ceramisys-erp",
+    "electron:pack": "npm run electron:pack --workspace=ceramisys-erp",
+    "electron:pack:ia32": "npm run electron:pack:ia32 --workspace=ceramisys-erp",
+    "electron:dist:x64": "npm run electron:dist:x64 --workspace=ceramisys-erp",
+    "electron:dist:ia32": "npm run electron:dist:ia32 --workspace=ceramisys-erp",
+    "electron:dist:all": "npm run electron:dist:all --workspace=ceramisys-erp",
+    "electron:dist:x64:unsigned": "npm run electron:dist:x64:unsigned --workspace=ceramisys-erp",
+    "electron:dist:ia32:unsigned": "npm run electron:dist:ia32:unsigned --workspace=ceramisys-erp",
+    "electron:dist:all:unsigned": "npm run electron:dist:all:unsigned --workspace=ceramisys-erp",
+    "electron:dist": "npm run electron:dist --workspace=ceramisys-erp",
+    "build:module-release": "npm run build:module-release --workspace=ceramisys-erp",
+    "electron:dist:modules:x64": "npm run electron:dist:modules:x64 --workspace=ceramisys-erp",
+    "test": "npm run test --workspace=ceramisys-erp",
+    "test:p0": "npm run test:p0 --workspace=ceramisys-erp",
+    "test:security": "npm run test:security --workspace=ceramisys-erp",
+    "test:restaurant-hardening": "npm run test:restaurant-hardening --workspace=ceramisys-erp",
+    "test:ia32": "npm run test:ia32 --workspace=ceramisys-erp",
+    "test:excel-export": "npm run test:excel-export --workspace=ceramisys-erp",
+    "electron:dist:mac": "npm run electron:dist:mac --workspace=ceramisys-erp",
+    "electron:dist:linux": "npm run electron:dist:linux --workspace=ceramisys-erp",
+    "electron:publish:x64": "npm run electron:publish:x64 --workspace=ceramisys-erp",
+    "electron:publish:mac": "npm run electron:publish:mac --workspace=ceramisys-erp",
+    "electron:publish:linux": "npm run electron:publish:linux --workspace=ceramisys-erp",
+    "e2e": "npm run e2e --workspace=ceramisys-erp",
+    "ui-audit:scan": "npm run ui-audit:scan --workspace=ceramisys-erp",
+    "test:sync": "npm run test:sync --workspace=ceramisys-erp",
+    "test:security-scope": "npm run test:security-scope --workspace=ceramisys-erp",
+    "test:platform": "npm run test:platform --workspace=ceramisys-erp",
+    "compile:bytenode": "npm run compile:bytenode --workspace=ceramisys-erp",
+    "verify:bytecode-integrity": "npm run verify:bytecode-integrity --workspace=ceramisys-erp",
+    "bundle:secure": "npm run bundle:secure --workspace=ceramisys-erp"
+  },
+  "devDependencies": {
+    "nx": "^24.1.1"
+  }
+}

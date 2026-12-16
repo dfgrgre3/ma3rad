@@ -3,6 +3,7 @@
 // offline lease enforcement, clock rollback detection, and tamper verification.
 const { verifyEd25519Signature } = require('./crypto');
 const { getHardwareId } = require('../hardwareId');
+const { getEnv } = require('../env');
 
 // Embedded trusted root public key for CeramiSys / Edarty licensing server.
 // Base64-encoded SPKI DER for Ed25519.
@@ -25,7 +26,7 @@ function parseIsoDate(value) {
 
 class LicenseValidator {
   constructor(options = {}) {
-    this.publicKey = options.publicKey || process.env.CERAMISYS_LICENSE_PUBLIC_KEY || DEFAULT_PINNED_PUBLIC_KEY;
+    this.publicKey = options.publicKey || getEnv().CERAMISYS_LICENSE_PUBLIC_KEY || DEFAULT_PINNED_PUBLIC_KEY;
   }
 
   /**

@@ -5,7 +5,7 @@ import { notifyRestaurantKdsUpdate } from './restaurantEvents';
 
 /**
  * CloudOrderRelayService — outbound relay between this branch and the central
- * cloud-order gateway (central-server/routes/cloudOrders.js).
+ * cloud-order gateway (apps/central-api/routes/cloudOrders.js).
  *
  * The branch never accepts inbound internet connections for this: it polls
  * central (already authenticated with its device credential) for received

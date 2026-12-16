@@ -34,7 +34,7 @@ jobs:
 
       - name: Verify tag matches package version
         run: |
-          node -e "const version = require('./package.json').version; if (process.env.GITHUB_REF_NAME !== 'v' + version) { throw new Error('Tag must match package.json version: v' + version); }"
+          node -e "const version = require('./apps/desktop/package.json').version; if (process.env.GITHUB_REF_NAME !== 'v' + version) { throw new Error('Tag must match desktop package version: v' + version); }"
 
       - name: Require signing secrets
         run: |
@@ -46,4 +46,4 @@ jobs:
         run: npm ci
 
       - name: Publish signed Windows x64 installer
-        run: npm run electron:publish:x64
+        run: npm run electron:publish:x64 --workspace=ceramisys-erp

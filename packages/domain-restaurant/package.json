@@ -1,0 +1,24 @@
+{
+  "name": "@ceramisys/domain-restaurant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "check": "npm test && npx tsc --project tsconfig.json",
+    "test": "node --experimental-strip-types --test --test-force-exit --test-concurrency=1 test/restaurant-pure-rules.test.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

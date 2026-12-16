@@ -307,6 +307,9 @@ export class RestaurantCrmService {
   /** Merge a duplicate customer into the primary: history, loyalty points and profile move; source is deactivated (never deleted). */
   public mergeCustomers(primaryId: string, duplicateId: string): void {
     const actor = this.require('restaurant.manage');
+    if (new BranchAccessService().getAccessibleBranchIds(actor) !== null) {
+      throw new Error('دمج العملاء الشامل يتطلب حسابًا بصلاحية على مستوى السلسلة.');
+    }
     if (primaryId === duplicateId) throw new Error('اختر عميلين مختلفين للدمج.');
     const primary = this.customers.getCustomerById(primaryId);
     const dup = this.customers.getCustomerById(duplicateId);

@@ -10,7 +10,7 @@ import {
 } from '../../../config/restaurantStaffingAreas';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import { RestaurantStaffService } from './RestaurantStaffService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 /** How much one person of each area can handle per hour (tunable per call). */
 export interface AreaCapacities {

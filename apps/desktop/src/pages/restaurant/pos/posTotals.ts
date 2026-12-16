@@ -1,7 +1,7 @@
 import type { RestaurantOrderItem } from '../../../services/domains/restaurant/types';
 import type { RestaurantRoundingMode } from '../../../services/domains/restaurant/RestaurantSettingsService';
-import type { BillTip } from '../../../services/domains/restaurant/billAdjustments';
-import { roundingAdjustment, tipAmount as computeTip } from '../../../services/domains/restaurant/billAdjustments';
+import type { BillTip } from '@ceramisys/domain-restaurant';
+import { roundingAdjustment, tipAmount as computeTip } from '@ceramisys/domain-restaurant';
 import { round2 } from './posShared';
 import { computeTax, type RestaurantTaxRules, type TaxLine } from '../../../services/domains/restaurant/restaurantTax';
 

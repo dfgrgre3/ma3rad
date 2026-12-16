@@ -1,11 +1,7 @@
-# Dependencies & build outputs
 node_modules/
-dist/
+**/dist/
 release/
-build/
-*.tsbuildinfo
-
-# Git & IDE/agent metadata
+**/build/
 .git/
 .github/
 .vscode/
@@ -15,24 +11,19 @@ build/
 .devin/
 .cloud-attachments/
 .freebuff/
-
-# Electron & non-web-app directories
-electron/
 .electron-data/
-central-server/
-
-# Tests, docs & temporary data
-e2e/
-e2e-data/
-test/
-test-results/
-playwright-report/
-blob-report/
-coverage/
+**/electron/
+**/e2e/
+**/e2e-data/
+**/test/
+**/test-results/
+**/playwright-report/
+**/blob-report/
+**/coverage/
 docs/
 tmpapp/
-
-# Environment & local databases
+apps/central-api/
+apps/sync-api/
 .env
 .env.*
 !.env.example

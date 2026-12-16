@@ -5,7 +5,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { ProcurementService } from '../procurement/ProcurementService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export interface ContractTier { minQty: number; unitPrice: number }
 export interface SupplierContractPrice { productId: string; productName: string; unitPrice: number; unit: string | null; tiers: ContractTier[] }

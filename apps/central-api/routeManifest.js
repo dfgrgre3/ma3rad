@@ -10,7 +10,7 @@
  *   deployment configuration, telemetry, releases) that the desktop app is
  *   allowed to call through the bridge.
  *
- * Regenerate with: node central-server/scripts/generate-routes.mjs
+ * Regenerate with: node apps/central-api/scripts/generate-routes.mjs
  */
 
 const route = (pattern, serverMethods, permission, clientOnlyMethods = []) => {

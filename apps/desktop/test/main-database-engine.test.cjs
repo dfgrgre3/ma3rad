@@ -101,8 +101,9 @@ test('main engine: export bytes are standard SQLite (sql.js + fresh engine round
 
   // The encrypted-snapshot pipeline stores these exact bytes (gzip + AES-GCM
   // in databaseHandlers.js); sql.js must open them (LAN replicas, restores).
-  const initSqlJs = require(path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.js'));
-  const SQL = await initSqlJs({ locateFile: () => path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm') });
+  const sqlJsPath = require.resolve('sql.js');
+  const initSqlJs = require(sqlJsPath);
+  const SQL = await initSqlJs({ locateFile: () => path.join(path.dirname(sqlJsPath), 'sql-wasm.wasm') });
   const legacy = new SQL.Database(Buffer.from(bytes));
   try {
     assert.equal(legacy.exec('PRAGMA integrity_check')[0].values[0][0], 'ok');

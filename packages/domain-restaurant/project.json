@@ -1,0 +1,17 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "domain-restaurant",
+  "projectType": "library",
+  "sourceRoot": "packages/domain-restaurant/src",
+  "tags": ["scope:shared", "type:domain", "domain:restaurant"],
+  "targets": {
+    "check": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npm run check",
+        "cwd": "packages/domain-restaurant"
+      }
+    }
+  }
+}

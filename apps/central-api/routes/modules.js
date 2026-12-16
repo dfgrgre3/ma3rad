@@ -22,6 +22,7 @@ const path = require('node:path');
 const { getDb } = require('../lib/db');
 const { resolveTenantVisibility, isPackageVisible } = require('../lib/tenantVisibility');
 const { authenticateDevice } = require('../lib/deviceAuth');
+const { getEnv } = require('../lib/env');
 
 const router = express.Router();
 
@@ -31,7 +32,7 @@ const FILE_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}\.(?:js|css)$/;
 const BUILD_ID_PATTERN = /^[a-f0-9]{64}$/;
 
 function packagesDir() {
-  return path.resolve(process.env.CENTRAL_MODULE_PACKAGES_DIR || path.join(__dirname, '..', 'module-packages'));
+  return path.resolve(getEnv().CENTRAL_MODULE_PACKAGES_DIR || path.join(__dirname, '..', 'module-packages'));
 }
 
 function compareVersions(a, b) {

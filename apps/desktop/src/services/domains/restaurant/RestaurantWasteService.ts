@@ -9,7 +9,7 @@ import { writeAuditLog } from '../security/auditWriter';
 import { MaterialIssueService } from '../inventory/MaterialIssueService';
 import { ApprovalPolicyService } from '../approvals/ApprovalPolicyService';
 import { OperationApprovalGate } from '../approvals/OperationApprovalGate';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export type WasteStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
 

@@ -2,7 +2,7 @@ import type { Migration } from './support';
 
 // Platform Policies & Compliance: versioned policy documents with a
 // draft → pending-approval → published workflow. Mirrors the central-server
-// schema (central-server/lib/db.js) so local and central data sources behave
+// schema (apps/central-api/lib/db.js) so local and central data sources behave
 // identically.
 export const MIGRATION_262_PLATFORM_POLICY_DOCUMENTS: Migration = {
   id: '262_platform_policy_documents',

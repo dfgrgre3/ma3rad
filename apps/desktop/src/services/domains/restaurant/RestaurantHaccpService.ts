@@ -193,6 +193,12 @@ export class RestaurantHaccpService {
        FROM restaurant_haccp_checkpoints WHERE id = ?`, [input.checkpointId])[0];
     if (!cp || cp.isActive !== 1) throw new Error('نقطة المراقبة غير موجودة أو غير نشطة.');
     if (cp.branchId) this.branchAccess.requireBranchAccess(cp.branchId, actor);
+    if (input.deviceId) {
+      const dev2 = this.db.query<{ branchId: string | null }>(`SELECT branch_id AS branchId FROM restaurant_haccp_devices WHERE id = ?`, [input.deviceId])[0];
+      if (!dev2) throw new Error('جهاز القياس غير موجود.');
+      if (dev2.branchId && cp.branchId && dev2.branchId !== cp.branchId) throw new Error('جهاز القياس لا يتبع فرع نقطة المراقبة.');
+      if (dev2.branchId) this.branchAccess.requireBranchAccess(dev2.branchId, actor);
+    }
     if (input.deviceId && !this.deviceCalibrationValid(input.deviceId)) throw new Error('جهاز القياس غير معاير أو انتهت معايرته — عايره قبل تسجيل القياس.');
     const passed = evaluateHaccpReading(cp, input.value, input.checklistOk);
     const corrective = input.correctiveAction?.trim() || null;
@@ -218,6 +224,7 @@ export class RestaurantHaccpService {
     const actor = this.requirePermission('restaurant.kitchen.manage');
     const row = this.db.query<any>(`SELECT * FROM restaurant_haccp_logs WHERE id = ?`, [logId])[0];
     if (!row) throw new Error('سجل الفحص غير موجود.');
+    if (row.branch_id) this.branchAccess.requireBranchAccess(row.branch_id, actor);
     if (row.passed === 1) throw new Error('هذا الفحص مطابق ولا يحتاج إجراءً تصحيحيًا.');
     if (row.corrective_completed_at) throw new Error('الإجراء التصحيحي مكتمل بالفعل — بانتظار الاعتماد.');
     this.db.run(`UPDATE restaurant_haccp_logs SET corrective_completed_at = CURRENT_TIMESTAMP, corrective_completed_by = ?, evidence_ref = COALESCE(?, evidence_ref) WHERE id = ?`, [actor.id, evidenceRef?.trim() || null, logId]);
@@ -230,6 +237,7 @@ export class RestaurantHaccpService {
     const actor = this.requirePermission('restaurant.settings.manage');
     const row = this.db.query<any>(`SELECT * FROM restaurant_haccp_logs WHERE id = ?`, [logId])[0];
     if (!row) throw new Error('سجل الفحص غير موجود.');
+    if (row.branch_id) this.branchAccess.requireBranchAccess(row.branch_id, actor);
     if (row.passed === 1) throw new Error('الفحص مطابق ولا يحتاج اعتمادًا.');
     if (!row.corrective_completed_at) throw new Error('لا اعتماد قبل اكتمال الإجراء التصحيحي الموثق.');
     if (row.approved_at) throw new Error('تم اعتماد هذا السجل بالفعل.');
@@ -258,8 +266,9 @@ export class RestaurantHaccpService {
   }
 
   public getComplianceReport(): HaccpComplianceReport {
-    const actor = this.requirePermission('restaurant.view'); void actor;
-    const logs = this.db.query<any>(`SELECT passed, COUNT(*) AS n FROM restaurant_haccp_logs GROUP BY passed`);
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('branch_id', undefined, actor);
+    const logs = this.db.query<any>(`SELECT passed, COUNT(*) AS n FROM restaurant_haccp_logs WHERE ${scope.clause} GROUP BY passed`, scope.params);
     const total = logs.reduce((s, r) => s + n0(r.n), 0); const passed = n0(logs.find((r) => r.passed === 1)?.n);
     const failed = total - passed;
     const cps = this.getCheckpoints();
@@ -300,8 +309,9 @@ export class RestaurantHaccpService {
 
   // ── Devices & calibration ──
   public getDevices(): HaccpDevice[] {
-    this.requirePermission('restaurant.view');
-    const rows = this.db.query<any>(`SELECT d.id, d.name, d.device_type AS deviceType, d.serial_number AS serialNumber FROM restaurant_haccp_devices d ORDER BY d.name`);
+    const actor = this.requirePermission('restaurant.view');
+    const scope = this.branchAccess.sqlScope('d.branch_id', undefined, actor);
+    const rows = this.db.query<any>(`SELECT d.id, d.name, d.device_type AS deviceType, d.serial_number AS serialNumber FROM restaurant_haccp_devices d WHERE ${scope.clause} ORDER BY d.name`, scope.params);
     return rows.map((d) => {
       const cal = this.db.query<{ calibratedAt: string; dueAt: string; result: string }>(`SELECT calibrated_at AS calibratedAt, due_at AS dueAt, result FROM restaurant_haccp_calibrations WHERE device_id = ? ORDER BY calibrated_at DESC LIMIT 1`, [d.id])[0];
       return { id: d.id, name: d.name, deviceType: d.deviceType ?? null, serialNumber: d.serialNumber ?? null, lastCalibrationAt: cal?.calibratedAt ?? null, calibrationDueAt: cal?.dueAt ?? null, calibrationValid: !!cal && cal.result === 'PASS' && Date.parse(cal.dueAt) >= Date.now() };
@@ -311,7 +321,7 @@ export class RestaurantHaccpService {
   public saveDevice(input: { id?: string; name: string; deviceType?: string; serialNumber?: string }): string {
     const actor = this.requirePermission('restaurant.settings.manage');
     if (!input.name?.trim()) throw new Error('اسم الجهاز مطلوب.');
-    if (input.id) { this.db.run(`UPDATE restaurant_haccp_devices SET name=?, device_type=?, serial_number=? WHERE id=?`, [input.name.trim(), input.deviceType?.trim() || null, input.serialNumber?.trim() || null, input.id]); this.audit(actor, 'تعديل جهاز قياس HACCP', input.id, { name: input.name }); return input.id; }
+    if (input.id) { const dev = this.db.query<{ branchId: string | null }>(`SELECT branch_id AS branchId FROM restaurant_haccp_devices WHERE id = ?`, [input.id])[0]; if (!dev) throw new Error('جهاز القياس غير موجود.'); if (dev.branchId) this.branchAccess.requireBranchAccess(dev.branchId, actor); this.db.run(`UPDATE restaurant_haccp_devices SET name=?, device_type=?, serial_number=? WHERE id=?`, [input.name.trim(), input.deviceType?.trim() || null, input.serialNumber?.trim() || null, input.id]); this.audit(actor, 'تعديل جهاز قياس HACCP', input.id, { name: input.name }); return input.id; }
     const id = `hdev_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     this.db.run(`INSERT INTO restaurant_haccp_devices (id, branch_id, name, device_type, serial_number) VALUES (?, ?, ?, ?, ?)`, [id, this.branchAccess.getCurrentBranchId(actor), input.name.trim(), input.deviceType?.trim() || null, input.serialNumber?.trim() || null]);
     this.audit(actor, 'إنشاء جهاز قياس HACCP', id, { name: input.name });
@@ -320,7 +330,10 @@ export class RestaurantHaccpService {
 
   public recordCalibration(input: { deviceId: string; calibratedAt?: string; dueAt: string; result?: 'PASS' | 'FAIL'; notes?: string }): void {
     const actor = this.requirePermission('restaurant.settings.manage');
-    if (!this.db.query(`SELECT id FROM restaurant_haccp_devices WHERE id = ?`, [input.deviceId])[0]) throw new Error('جهاز القياس غير موجود.');
+    const dev = this.db.query<{ branchId: string | null }>(`SELECT branch_id AS branchId FROM restaurant_haccp_devices WHERE id = ?`, [input.deviceId])[0];
+    if (!dev) throw new Error('جهاز القياس غير موجود.');
+    if (dev.branchId) this.branchAccess.requireBranchAccess(dev.branchId, actor);
+    else if (this.branchAccess.getAccessibleBranchIds(actor) !== null) throw new Error('جهاز القياس غير مرتبط بفرع — المعايرة للإدارة المركزية فقط.');
     if (!input.dueAt || Number.isNaN(Date.parse(input.dueAt))) throw new Error('تاريخ انتهاء المعايرة مطلوب.');
     const id = `hcal_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     this.db.run(`INSERT INTO restaurant_haccp_calibrations (id, device_id, calibrated_at, due_at, result, notes, calibrated_by) VALUES (?, ?, ?, ?, ?, ?, ?)`,

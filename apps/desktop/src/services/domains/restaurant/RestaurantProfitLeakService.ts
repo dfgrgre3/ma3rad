@@ -5,7 +5,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export type LeakKind = 'CONSUMPTION_VARIANCE' | 'UNUSUAL_WASTE' | 'SUSPICIOUS_DISCOUNT' | 'SUSPICIOUS_RETURN' | 'MISSING_CONSUMPTION' | 'CASH_DIFFERENCE' | 'FREQUENT_CANCELLATIONS' | 'BELOW_COST_PRICE' | 'OVER_CONTRACT_PURCHASE';
 export type LeakSeverity = 'INFO' | 'WARNING' | 'CRITICAL';

@@ -1,7 +1,7 @@
 /**
  * GENERATED FILE — do not edit by hand.
- * Source: central-server/routeManifest.js
- * Regenerate with: node central-server/scripts/generate-routes.mjs
+ * Source: apps/central-api/routeManifest.js
+ * Regenerate with: node apps/central-api/scripts/generate-routes.mjs
  *
  * 302 allowlisted endpoint pattern(s).
  */

@@ -45,6 +45,7 @@ const { startPlatformLiveSocket } = require('./platformLiveSocket');
 // electron-updater is lazily loaded in autoUpdater.js to avoid accessing 'app' before ready
 const { getMaxDatabaseSize, getMaxV8HeapSize } = require('./databaseMemoryPolicy');
 const { configureHwidCache, warmUpHardwareId, getHardwareId } = require('./hardwareId');
+const { getEnv } = require('./env');
 
 // ───────────────────────────── Environment ────────────────────────────────────
 //   LICENSE_MODE=account|hardwa   (default: hardwa; overridden by the protected saved mode)
@@ -60,7 +61,7 @@ const { configureHwidCache, warmUpHardwareId, getHardwareId } = require('./hardw
 //   CERAMISYS_USER_DATA_DIR  -> absolute path for the application data folder.
 //   CENTRAL_API_URL          -> central platform base URL.
 // ─────────────────────────────────────────────────────────────────────────────
-let LICENSE_MODE = process.env.LICENSE_MODE || 'hardwa';
+let LICENSE_MODE = getEnv().LICENSE_MODE || 'hardwa';
 LICENSE_MODE = String(LICENSE_MODE).trim().toLowerCase();
 if (LICENSE_MODE !== 'account' && LICENSE_MODE !== 'hardwa') {
   LICENSE_MODE = 'hardwa';
@@ -72,7 +73,9 @@ console.info(`[init] LICENSE_MODE=${LICENSE_MODE}`);
 // then .env; packaged deployments can set the same variables in the process environment.
 for (const envName of ['.env.local', '.env']) {
   try {
-    const envFile = fsSync.readFileSync(path.join(__dirname, '..', envName), 'utf8');
+    const appEnvFile = path.resolve(__dirname, '..', envName);
+    const repoEnvFile = path.resolve(__dirname, '..', '..', '..', envName);
+    const envFile = fsSync.readFileSync(fsSync.existsSync(appEnvFile) ? appEnvFile : repoEnvFile, 'utf8');
     for (const line of envFile.split(/\r?\n/)) {
       const match = line.match(/^\s*(CENTRAL_API_URL|CERAMISYS_USER_DATA_DIR|VITE_DEV_SERVER_URL)\s*=\s*(.*?)\s*$/);
       if (!match || process.env[match[1]]) continue;
@@ -86,12 +89,12 @@ for (const envName of ['.env.local', '.env']) {
 // writable, even when the app itself is installed under Program Files.
 // End-to-end tests point CERAMISYS_USER_DATA_DIR at a throwaway folder so a
 // test run never touches a real installation's data.
-const configuredDataDir = process.env.CERAMISYS_USER_DATA_DIR;
+const configuredDataDir = getEnv().CERAMISYS_USER_DATA_DIR;
 if (configuredDataDir && !path.isAbsolute(configuredDataDir)) {
   console.warn('CERAMISYS_USER_DATA_DIR must be an absolute path; using the OS application data directory.');
 }
 const APP_DATA_DIR = configuredDataDir && path.isAbsolute(configuredDataDir)
-  ? path.resolve(process.env.CERAMISYS_USER_DATA_DIR)
+  ? path.resolve(getEnv().CERAMISYS_USER_DATA_DIR)
   : path.join(app.getPath('appData'), 'CeramiSysERP');
 app.setPath('userData', APP_DATA_DIR);
 // بدء حساب بصمة العتاد (HWID) في الخلفية بأسرع وقت ممكن لتجنب تجميد
@@ -99,7 +102,7 @@ app.setPath('userData', APP_DATA_DIR);
 configureHwidCache(APP_DATA_DIR);
 void warmUpHardwareId();
 function isIsolatedE2ERun() {
-  if (process.env.CERAMISYS_E2E !== '1' || !configuredDataDir || !path.isAbsolute(configuredDataDir)) {
+  if (!getEnv().CERAMISYS_E2E || !configuredDataDir || !path.isAbsolute(configuredDataDir)) {
     return false;
   }
   try {
@@ -115,7 +118,7 @@ function isIsolatedE2ERun() {
   }
 }
 const isE2EIsolated = isIsolatedE2ERun();
-if (process.env.CERAMISYS_E2E && !isE2EIsolated) {
+if (getEnv().CERAMISYS_E2E && !isE2EIsolated) {
   console.warn('CERAMISYS_E2E was ignored because CERAMISYS_USER_DATA_DIR is not an isolated temporary directory.');
 }
 const logger = createFileLogger({
@@ -335,7 +338,7 @@ function createWindow() {
     },
   });
 
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  const devServerUrl = getEnv().VITE_DEV_SERVER_URL;
   if (!app.isPackaged && devServerUrl) {
     win.loadURL(devServerUrl);
     if (!isE2EIsolated) win.webContents.openDevTools();
@@ -459,7 +462,7 @@ function readModuleBuildId() {
 const MODULE_BUILD_ID = readModuleBuildId();
 const moduleStore = new ModuleStore(path.join(APP_DATA_DIR, "modules"), {
   // Only unpackaged development runs may override the pinned key.
-  publicKey: (!app.isPackaged && process.env.CERAMISYS_MODULE_PUBLIC_KEY) || PINNED_MODULE_PUBLIC_KEY,
+  publicKey: (!app.isPackaged && getEnv().CERAMISYS_MODULE_PUBLIC_KEY) || PINNED_MODULE_PUBLIC_KEY,
   buildId: MODULE_BUILD_ID || "",
 });
 const moduleDelivery = createModuleDelivery({
@@ -657,15 +660,16 @@ async function loadOrCreateSyncJournalKey() {
 }
 
 async function initializeSync() {
+  const _env = getEnv();
   const environmentConfig = {
-    url: process.env.CERAMISYS_SYNC_URL,
-    token: process.env.CERAMISYS_SYNC_TOKEN,
-    tenantId: process.env.CERAMISYS_SYNC_TENANT_ID,
-    branchId: process.env.CERAMISYS_SYNC_BRANCH_ID,
-    deviceId: process.env.CERAMISYS_SYNC_DEVICE_ID,
-    canManagePolicies: process.env.CERAMISYS_SYNC_POLICY_AUTHORITY === 'true',
-    canPublishHrData: process.env.CERAMISYS_SYNC_HR_PUBLISHER === 'true',
-    canReadHrData: process.env.CERAMISYS_SYNC_HR_READER === 'true',
+    url: _env.CERAMISYS_SYNC_URL,
+    token: _env.CERAMISYS_SYNC_TOKEN,
+    tenantId: _env.CERAMISYS_SYNC_TENANT_ID,
+    branchId: _env.CERAMISYS_SYNC_BRANCH_ID,
+    deviceId: _env.CERAMISYS_SYNC_DEVICE_ID,
+    canManagePolicies: _env.CERAMISYS_SYNC_POLICY_AUTHORITY,
+    canPublishHrData: _env.CERAMISYS_SYNC_HR_PUBLISHER,
+    canReadHrData: _env.CERAMISYS_SYNC_HR_READER,
   };
   const requiredClientConfig = [
     environmentConfig.url,
@@ -694,7 +698,7 @@ async function initializeSync() {
     syncClient = createHttpSyncClient(activeSyncClientConfig);
   }
 
-  const configuredClients = process.env.CERAMISYS_SYNC_CLIENTS;
+  const configuredClients = getEnv().CERAMISYS_SYNC_CLIENTS;
   if (configuredClients) {
     let clients;
     try {
@@ -705,14 +709,14 @@ async function initializeSync() {
     syncRelay = createSyncRelay({
       journalPath: path.join(DATA_DIR, 'sync', 'events.jsonl'),
       encryptionKey: await loadOrCreateSyncJournalKey(),
-      host: process.env.CERAMISYS_SYNC_HOST || '127.0.0.1',
-      port: process.env.CERAMISYS_SYNC_PORT ? Number(process.env.CERAMISYS_SYNC_PORT) : 47821,
+      host: getEnv().CERAMISYS_SYNC_HOST || '127.0.0.1',
+      port: getEnv().CERAMISYS_SYNC_PORT || 47821,
       clients,
-      tlsCertPath: process.env.CERAMISYS_SYNC_TLS_CERT
-        ? path.resolve(process.env.CERAMISYS_SYNC_TLS_CERT)
+      tlsCertPath: getEnv().CERAMISYS_SYNC_TLS_CERT
+        ? path.resolve(getEnv().CERAMISYS_SYNC_TLS_CERT)
         : undefined,
-      tlsKeyPath: process.env.CERAMISYS_SYNC_TLS_KEY
-        ? path.resolve(process.env.CERAMISYS_SYNC_TLS_KEY)
+      tlsKeyPath: getEnv().CERAMISYS_SYNC_TLS_KEY
+        ? path.resolve(getEnv().CERAMISYS_SYNC_TLS_KEY)
         : undefined,
     });
   }
@@ -809,7 +813,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 // expand its own network allowlist by changing localStorage.
 const CENTRAL_API_URL = (() => {
   try {
-    const url = new URL(process.env.CENTRAL_API_URL || '');
+    const url = new URL(getEnv().CENTRAL_API_URL || '');
     const localDevelopmentUrl = !app.isPackaged && url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if ((url.protocol !== 'https:' && !localDevelopmentUrl) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
     return url;
@@ -868,7 +872,7 @@ ipcMain.handle('central:get-status', async (event) => {
 // to prefill first-run activation and clears it after a successful activate.
 const PENDING_ACTIVATION_FILE = path.join(path.dirname(process.execPath), 'pending-activation.json');
 const E2E_ACTIVATION_CODE = !app.isPackaged && isE2EIsolated
-  ? String(process.env.CERAMISYS_E2E_ACTIVATION_CODE || '').trim()
+  ? String(getEnv().CERAMISYS_E2E_ACTIVATION_CODE || '').trim()
   : '';
 
 ipcMain.handle('activation:pending-read', async (event) => {
@@ -1117,7 +1121,7 @@ app.whenReady().then(async () => {
   });
   // Live command channel: push commands from the platform to this desktop
   // instantly. The renderer's HTTP poll remains a fallback for lost sockets.
-  if (process.env.CERAMISYS_LIVE_CHANNEL !== '0') {
+  if (getEnv().CERAMISYS_LIVE_CHANNEL) {
     try {
       platformLiveSocket = startPlatformLiveSocket({
         origin: CENTRAL_API_URL?.origin,

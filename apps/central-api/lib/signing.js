@@ -4,6 +4,7 @@ const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
 const ed25519 = require('../ed25519');
 const { getDb } = require('./db');
+const { getEnv } = require('./env');
 
 let currentSigningKey = null;
 let currentVerifyingKey = null;
@@ -21,8 +22,8 @@ const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
  * Returns null when neither is configured (legacy DB-backed mode).
  */
 function loadExternalSigningKey() {
-  const envValue = process.env.PLATFORM_SIGNING_PRIVATE_KEY;
-  const keyFile = process.env.PLATFORM_SIGNING_KEY_FILE;
+  const envValue = getEnv().PLATFORM_SIGNING_PRIVATE_KEY;
+  const keyFile = getEnv().PLATFORM_SIGNING_KEY_FILE;
 
   let encoded = null;
   let source = null;
@@ -65,7 +66,7 @@ async function initSigningKeys() {
     currentSigningKey = external.privateKey;
     currentVerifyingKey = ed25519.publicKeyFromPrivate(currentSigningKey);
     const publicKeyB64 = currentVerifyingKey.toString('base64');
-    const configuredKeyId = process.env.PLATFORM_SIGNING_KEY_ID;
+    const configuredKeyId = getEnv().PLATFORM_SIGNING_KEY_ID;
 
     const rows = await db.all(
       'SELECT id, key_id, private_key, public_key, is_active FROM platform_signing_keys'
@@ -159,13 +160,14 @@ async function rotateSigningKey() {
   let privateKeyColumnValue = keyPair.privateKey.toString('base64');
   let privateKeyStorage = 'database';
   if (external) {
-    if (process.env.PLATFORM_SIGNING_PRIVATE_KEY && process.env.PLATFORM_SIGNING_PRIVATE_KEY.trim()) {
+    const _pk = getEnv().PLATFORM_SIGNING_PRIVATE_KEY;
+    if (_pk && _pk.trim()) {
       throw new Error(
         'Cannot rotate automatically: PLATFORM_SIGNING_PRIVATE_KEY is set and takes precedence over the key file. ' +
         'Update the environment variable manually or unset it and use PLATFORM_SIGNING_KEY_FILE.'
       );
     }
-    const keyFile = process.env.PLATFORM_SIGNING_KEY_FILE;
+    const keyFile = getEnv().PLATFORM_SIGNING_KEY_FILE;
     if (!keyFile) {
       throw new Error(
         'Cannot rotate automatically: no PLATFORM_SIGNING_KEY_FILE configured to receive the new private key. ' +

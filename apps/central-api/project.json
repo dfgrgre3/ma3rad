@@ -1,0 +1,22 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "central-api",
+  "projectType": "application",
+  "sourceRoot": "apps/central-api",
+  "tags": ["scope:app", "runtime:node", "layered"],
+  "targets": {
+    "check": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          { "command": "npm run test --workspace=ceramisys-central-server" },
+          {
+            "command": "node --import ./apps/desktop/test/register-hook.mjs --test --test-force-exit --test-concurrency=1 apps/desktop/test/central-api.test.cjs apps/desktop/test/central-license.test.ts apps/desktop/test/central-config.test.ts apps/desktop/test/central-restore-watcher.test.cjs"
+          }
+        ],
+        "parallel": false
+      }
+    }
+  }
+}

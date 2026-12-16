@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'src');
-const OUT_DIR = join(ROOT, 'docs', 'reports');
+const OUT_DIR = resolve(ROOT, '..', '..', 'docs', 'reports');
 const TMP = join(tmpdir(), `perm-audit-${process.pid}`);
 mkdirSync(TMP, { recursive: true });
 mkdirSync(OUT_DIR, { recursive: true });

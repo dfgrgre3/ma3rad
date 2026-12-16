@@ -5,7 +5,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { RestaurantRecipeService, type RestaurantRecipeItem } from './RestaurantRecipeService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 import { writeAuditLog } from '../security/auditWriter';
 
 export interface Item360Daily { day: string; quantity: number; revenue: number }
@@ -143,12 +143,12 @@ export class RestaurantItem360Service {
     const wasteRow = one(`SELECT COALESCE(SUM(quantity),0) AS qty, COALESCE(SUM(total_value),0) AS valueMinor FROM restaurant_waste_records WHERE product_id = ? AND status = 'APPROVED' AND ${wasteClause} ${from ? 'AND date(date) >= date(?)' : ''} ${to ? 'AND date(date) <= date(?)' : ''}`, [productId, ...wasteParams, ...rangeParams]);
     const wasteQty = Number(wasteRow.qty) || 0;
     const wastePct = quantity + wasteQty > 0 ? round2((wasteQty / (quantity + wasteQty)) * 100) : null;
-    const prepRow = one(`SELECT AVG((julianday(i.ready_at) - julianday(o.created_at)) * 24 * 60) AS avgMinutes FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND o.status = 'BILLED' AND ${scope.clause}${range}`, [productId, ...scope.params, ...rangeParams]);
+    const prepRow = one(`SELECT AVG((julianday(i.ready_at) - julianday(i.preparing_at)) * 24 * 60) AS avgMinutes FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND i.preparing_at IS NOT NULL AND o.status = 'BILLED' AND ${scope.clause}${range}`, [productId, ...scope.params, ...rangeParams]);
     const plannedPrep = menu.prepMinutes != null ? Number(menu.prepMinutes) : null;
     const actualPrep = prepRow.avgMinutes != null ? round2(Number(prepRow.avgMinutes)) : null;
-    const stationPerformance = q(`SELECT COALESCE(mi.prep_station, '—') AS station, COUNT(*) AS orders, AVG((julianday(i.ready_at) - julianday(o.created_at)) * 24 * 60) AS avgMinutes
+    const stationPerformance = q(`SELECT COALESCE(mi.prep_station, '—') AS station, COUNT(*) AS orders, AVG((julianday(i.ready_at) - julianday(i.preparing_at)) * 24 * 60) AS avgMinutes
       FROM restaurant_order_items i JOIN restaurant_orders o ON o.id = i.order_id LEFT JOIN restaurant_menu_items mi ON mi.product_id = i.product_id
-      WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND o.status = 'BILLED' AND ${scope.clause}${range} GROUP BY station ORDER BY orders DESC LIMIT 10`, params)
+      WHERE i.product_id = ? AND i.ready_at IS NOT NULL AND i.preparing_at IS NOT NULL AND o.status = 'BILLED' AND ${scope.clause}${range} GROUP BY station ORDER BY orders DESC LIMIT 10`, params)
       .map((r: any) => ({ station: r.station ?? '—', orders: Number(r.orders) || 0, avgMinutes: round2(Number(r.avgMinutes) || 0) }));
     const fb = one(`SELECT COUNT(*) AS n, AVG(f.rating) AS avgRating, SUM(CASE WHEN f.is_complaint = 1 THEN 1 ELSE 0 END) AS complaints FROM restaurant_feedback f WHERE f.order_id IN (SELECT o.id FROM restaurant_orders o JOIN restaurant_order_items i ON i.order_id = o.id WHERE i.product_id = ? AND o.status = 'BILLED' AND ${scope.clause}) ${from ? "AND date(f.created_at) >= date(?)" : ''} ${to ? "AND date(f.created_at) <= date(?)" : ''}`, [productId, ...scope.params, ...rangeParams]);
     const nutr = one(`SELECT serving_size AS servingSize, calories, protein_g AS proteinG, carbs_g AS carbsG, fat_g AS fatG, sugar_g AS sugarG, sodium_mg AS sodiumMg, fiber_g AS fiberG FROM restaurant_menu_item_nutrition WHERE menu_item_id IN (SELECT id FROM restaurant_menu_items WHERE product_id = ? UNION SELECT ? LIMIT 1)`, [productId, productId]);

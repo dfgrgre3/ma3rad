@@ -8,7 +8,7 @@ import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { InventoryService } from '../inventory/InventoryService';
 import { RestaurantWasteService } from './RestaurantWasteService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export type CountType = 'FULL' | 'PARTIAL' | 'DAILY_SENSITIVE' | 'SURPRISE';
 export type CountStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';

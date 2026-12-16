@@ -1,6 +1,6 @@
 // Shared response types for the central Platform Admin API client.
 //
-// These mirror the shapes actually returned by `central-server/routes/*`:
+// These mirror the shapes actually returned by `apps/central-api/routes/*`:
 // DB-backed endpoints return snake_case rows verbatim, while a few endpoints
 // return small camelCase result objects. Fields are optional where the server
 // may omit them (joined columns, nullable columns, older deployments).

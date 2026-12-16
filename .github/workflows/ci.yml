@@ -16,9 +16,12 @@ jobs:
     timeout-minutes: 60
     env:
       CI: 'true'
+      NX_DAEMON: 'false'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -29,20 +32,37 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Verify checked-in Electron bytecode integrity
-        run: npm run verify:bytecode-integrity
+      - name: Restore Nx task cache
+        uses: actions/cache@v4
+        with:
+          path: .nx/cache
+          key: ${{ runner.os }}-nx-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nx-${{ hashFiles('package-lock.json') }}-
 
       - name: Validate release workflow YAML
         run: node -e "require('js-yaml').load(require('node:fs').readFileSync('.github/workflows/release-windows.yml', 'utf8'))"
 
-      - name: Run checks and production build
-        run: npm run check
+      - name: Set affected comparison range
+        shell: pwsh
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          PUSH_BEFORE_SHA: ${{ github.event.before || '' }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          $base = $env:PR_BASE_SHA
+          if (-not $base) { $base = $env:PUSH_BEFORE_SHA }
+          if (-not $base -or $base -match '^0+$') {
+            $base = git merge-base HEAD "origin/$env:DEFAULT_BRANCH"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not determine the affected comparison base.' }
+          }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not determine the affected comparison head.' }
+          "NX_BASE=$base" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "NX_HEAD=$head" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Build production renderer separately
-        run: npm run build
-
-      - name: Run Electron and Playwright functional UI tests
-        run: npx playwright test
+      - name: Check and test affected projects
+        run: npx nx affected -t check,e2e --base="$env:NX_BASE" --head="$env:NX_HEAD" --parallel=2
 
   windows-installer:
     runs-on: windows-latest
@@ -67,13 +87,14 @@ jobs:
 
       - name: Build signed Windows installer
         if: ${{ env.CSC_LINK != '' && env.CERAMISYS_PUBLISHER_NAME != '' }}
-        run: npm run electron:pack:x64
+        run: npm run electron:pack:x64 --workspace=ceramisys-erp
 
       - name: Install, launch, and verify user data survives uninstall
         if: ${{ env.CSC_LINK != '' && env.CERAMISYS_PUBLISHER_NAME != '' }}
         shell: pwsh
+        working-directory: apps/desktop
         run: |
-          $installer = Get-ChildItem release\CeramiSys-Setup-*-x64.exe | Select-Object -First 1
+          $installer = Get-ChildItem ..\..\release\CeramiSys-Setup-*-x64.exe | Select-Object -First 1
           if (-not $installer) { throw 'The signed x64 installer was not produced.' }
 
           $installDir = Join-Path $env:RUNNER_TEMP 'ceramisys-installed'

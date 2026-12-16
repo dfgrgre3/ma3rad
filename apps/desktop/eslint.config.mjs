@@ -68,6 +68,103 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['@ceramisys/*/src/**', '**/central-api/**', '**/sync-api/**'],
+          message: 'Use a public package/API boundary; apps must not import each other or package internals.',
+        }],
+      }],
+    },
+  },
+  {
+    files: ['src/features/**/presentation/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': ['error', {
+        object: 'process',
+        property: 'env',
+        message: 'Presentation must receive validated configuration through its application boundary.',
+      }],
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/data/**', '**/database/**', 'better-sqlite3', 'sqlite3', 'sql.js'],
+          message: 'Presentation must use a domain use case, not a data adapter or database.',
+        }],
+      }],
+    },
+  },
+  {
+    files: ['src/features/**/domain/**/*.{ts,tsx}', 'src/features/**/application/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': ['error', {
+        object: 'process',
+        property: 'env',
+        message: 'Domain/application code must receive validated configuration by dependency injection.',
+      }],
+      'no-restricted-imports': ['error', {
+        paths: ['react', 'react-dom', 'electron', 'express', 'better-sqlite3', 'sqlite3', 'sql.js'],
+        patterns: [{
+          group: ['**/presentation/**', '**/database/**'],
+          message: 'Domain/application code must not depend on presentation or persistence details.',
+        }],
+      }],
+    },
+  },
+  {
+    files: ['src/features/**/data/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': ['error', {
+        object: 'process',
+        property: 'env',
+        message: 'Data adapters must receive validated configuration through their composition root.',
+      }],
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/presentation/**'],
+          message: 'Data adapters must not depend on presentation.',
+        }],
+      }],
+    },
+  },
+  {
+    // Boundary: Electron main-process code must read configuration through
+    // electron/env.js getEnv() (@ceramisys/config), never process.env directly.
+    // OS-provided variables that are not app configuration are exempt.
+    files: ['electron/**/*.js'],
+    ignores: ['electron/env.js'],
+    plugins: {
+      'cerami-boundary': {
+        rules: {
+          'no-direct-process-env': {
+            meta: {
+              type: 'problem',
+              messages: { banned: 'Direct process.env.{{name}} access. Use getEnv() from electron/env.js instead.' },
+              schema: [],
+            },
+            create(context) {
+              const OS_EXEMPT = new Set(['APPIMAGE', 'SystemRoot']);
+              return {
+                MemberExpression(node) {
+                  // Only static reads (process.env.FOO) are flagged; computed
+                  // access process.env[key] is the .env-file loader's own
+                  // mechanism in main.js and stays allowed.
+                  if (node.object.type === 'Identifier' && node.object.name === 'process'
+                    && node.property.name === 'env' && node.parent.type === 'MemberExpression'
+                    && node.parent.object === node && !node.parent.computed
+                    && !OS_EXEMPT.has(node.parent.property.name)) {
+                    context.report({ node: node.parent, messageId: 'banned', data: { name: node.parent.property.name } });
+                  }
+                },
+              };
+            },
+          },
+        },
+      },
+    },
+    rules: { 'cerami-boundary/no-direct-process-env': 'error' },
+  },
+  {
     files: ['electron/**/*.js', 'test/**/*.cjs', 'test/**/*.mjs'],
     languageOptions: { globals: { require: 'readonly', module: 'readonly', __dirname: 'readonly', process: 'readonly', console: 'readonly' } },
     rules: {

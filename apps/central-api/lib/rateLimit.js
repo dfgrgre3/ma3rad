@@ -1,24 +1,18 @@
 'use strict';
 
 const { getDb } = require('./db');
-
-function envInt(name, fallback) {
-  const raw = process.env[name];
-  if (raw === undefined || raw === '') return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-const LOGIN_WINDOW_MINUTES = envInt('LOGIN_RATE_LIMIT_WINDOW_MINUTES', 15);
-const LOGIN_IP_MAX_FAILURES = envInt('LOGIN_RATE_LIMIT_IP_MAX', 30);
-const LOGIN_USERNAME_MAX_FAILURES = envInt('LOGIN_RATE_LIMIT_USERNAME_MAX', 10);
-const MFA_WINDOW_MINUTES = envInt('MFA_RATE_LIMIT_WINDOW_MINUTES', 15);
-const MFA_MAX_FAILURES = envInt('MFA_RATE_LIMIT_MAX', 5);
+const { getEnv } = require('./env');
+const env = getEnv();
+const LOGIN_WINDOW_MINUTES = env.LOGIN_RATE_LIMIT_WINDOW_MINUTES;
+const LOGIN_IP_MAX_FAILURES = env.LOGIN_RATE_LIMIT_IP_MAX;
+const LOGIN_USERNAME_MAX_FAILURES = env.LOGIN_RATE_LIMIT_USERNAME_MAX;
+const MFA_WINDOW_MINUTES = env.MFA_RATE_LIMIT_WINDOW_MINUTES;
+const MFA_MAX_FAILURES = env.MFA_RATE_LIMIT_MAX;
 // Device-activation attempts verify tenant account credentials before any
 // device credential exists, so they get their own counters — scoped by
 // failure_reason so they never interfere with platform staff logins.
-const ACTIVATION_IP_MAX_FAILURES = envInt('ACTIVATION_RATE_LIMIT_IP_MAX', 30);
-const ACTIVATION_USERNAME_MAX_FAILURES = envInt('ACTIVATION_RATE_LIMIT_USERNAME_MAX', 10);
+const ACTIVATION_IP_MAX_FAILURES = env.ACTIVATION_RATE_LIMIT_IP_MAX;
+const ACTIVATION_USERNAME_MAX_FAILURES = env.ACTIVATION_RATE_LIMIT_USERNAME_MAX;
 
 /**
  * Count failed login attempts recorded in platform_login_attempts within a

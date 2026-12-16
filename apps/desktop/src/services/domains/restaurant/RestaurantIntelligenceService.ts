@@ -4,7 +4,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { MenuEngineeringService } from './MenuEngineeringService';
 import { PermissionService } from '../auth/PermissionService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 import { v4 as uuidv4 } from 'uuid';
 import { writeAuditLog } from '../security/auditWriter';
 

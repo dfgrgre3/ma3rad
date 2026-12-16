@@ -1,6 +1,6 @@
 /**
  * Maps platform feature-flag codes to the tenant app page paths they own.
- * Mirror of central-server/lib/featurePageMap.js — keep in sync.
+ * Mirror of apps/central-api/lib/featurePageMap.js — keep in sync.
  */
 export const FEATURE_CODE_TO_PAGE_PATHS: Record<string, string[]> = {
   offline_sync: [],

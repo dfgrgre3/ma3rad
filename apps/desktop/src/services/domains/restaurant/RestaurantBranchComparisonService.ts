@@ -6,7 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { localDateString } from '../../../utils/shared/date';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 export interface BranchMetrics {
   branchId: string;

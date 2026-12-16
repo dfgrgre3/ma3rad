@@ -8,7 +8,7 @@ import { RestaurantMenuService } from './RestaurantMenuService';
 import { RestaurantRecipeService } from './RestaurantRecipeService';
 import { reportFilterClauses, type RestaurantReportFilters } from './reportFilters';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 import { v4 as uuidv4 } from 'uuid';
 
 export type MenuCategory = 'STAR' | 'PLOWHORSE' | 'PUZZLE' | 'DOG' | 'COST_UNKNOWN';

@@ -479,18 +479,20 @@ export class RestaurantDeliveryService {
 
   /** Customer tracking view (by opaque token or delivery id): status journey, ETA, driver, proof, distance. */
   public getTrackingInfo(tokenOrId: string): { orderNumber: string; status: string; etaAt: string | null; driverName: string | null; distanceKm: number | null; customerLat: number | null; customerLng: number | null; driverLat: number | null; driverLng: number | null; proofType: string | null; failureReason: string | null; journey: Array<{ status: string; at: string | null }> } | null {
-    this.requirePermission('restaurant.view');
-    const row = this.db.query<any>(`SELECT d.*, o.order_number AS orderNumber, o.delivery_lat AS custLat, o.delivery_lng AS custLng FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.tracking_token = ? OR d.id = ? OR o.order_number = ?`, [tokenOrId, tokenOrId, tokenOrId])[0];
+    const actor = this.requirePermission('restaurant.view');
+    const row = this.db.query<any>(`SELECT d.*, o.order_number AS orderNumber, o.delivery_lat AS custLat, o.delivery_lng AS custLng, o.branch_id AS branchId FROM restaurant_delivery_orders d JOIN restaurant_orders o ON o.id = d.order_id WHERE d.tracking_token = ? OR d.id = ? OR o.order_number = ?`, [tokenOrId, tokenOrId, tokenOrId])[0];
     if (!row) return null;
+    if (row.branchId) this.branchAccess.requireBranchAccess(row.branchId, actor);
+    else if (this.branchAccess.getAccessibleBranchIds(actor) !== null) throw new Error('طلب التوصيل غير مرتبط بفرع.');
     const events = this.getStatusEventsInternal(row.id);
-    const firstAt = (s: string) => events.find((e) => e.toStatus === s)?.at ?? null;
+    const firstAt = (s: string) => events.filter((e) => e.toStatus === s && e.at).sort((a, b) => String(a.at).localeCompare(String(b.at)))[0]?.at ?? null;
     const fallbackAt: Record<string, string | null> = {
       NEW: row.created_at ?? null, ACCEPTED: row.accepted_at ?? null, PREPARING: row.preparing_at ?? null,
       READY: row.ready_at ?? null, OUT_FOR_DELIVERY: row.out_at ?? null, DELIVERED: row.delivered_at ?? null,
       FAILED: row.failed_at ?? null, CANCELLED: row.cancelled_at ?? null,
     };
     const order: RestaurantDeliveryStatus[] = ['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY', 'DELIVERED'];
-    const journey: Array<{ status: string; at: string | null }> = order.map((s) => ({ status: s as string, at: firstAt(s) ?? fallbackAt[s] ?? null }));
+    const journey: Array<{ status: string; at: string | null }> = order.map((s) => ({ status: s as string, at: fallbackAt[s] ?? firstAt(s) ?? null }));
     for (const e of events) {
       if (!journey.some((j) => j.status === e.toStatus)) journey.push({ status: e.toStatus, at: e.at });
     }
@@ -919,7 +921,7 @@ export class RestaurantDeliveryService {
   public getOnlineOrders(status?: RestaurantOnlineOrderStatus | 'ALL'): RestaurantOnlineOrder[] {
     const actor = this.requirePermission('restaurant.view');
     const scope = this.branchAccess.sqlScope('e.branch_id', undefined, actor);
-    const clauses = ["e.platform = 'ONLINE'", '(e.branch_id IS NULL OR ' + scope.clause + ')'];
+    const clauses = ["e.platform = 'ONLINE'", scope.clause];
     const params: unknown[] = scope.params;
     if (status && status !== 'ALL') {
       clauses.push('e.status = ?');

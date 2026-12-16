@@ -11,7 +11,7 @@ const { createApp } = require('../app');
 const { ROUTE_MANIFEST } = require('../routeManifest');
 const { collectRoutes, routeKeySet } = require('../lib/routeIntrospection');
 
-const repoRoot = path.resolve(__dirname, '..', '..');
+const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
 test('every mounted server route is declared in the route manifest', () => {
   const actualKeys = routeKeySet(collectRoutes(createApp()));
@@ -29,7 +29,7 @@ test('every mounted server route is declared in the route manifest', () => {
 });
 
 test('the Electron allowlist matches the manifest', () => {
-  const generated = require(path.join(repoRoot, 'electron', 'centralRoutes.generated.js'));
+  const generated = require(path.join(repoRoot, 'apps', 'desktop', 'electron', 'centralRoutes.generated.js'));
   const expected = ROUTE_MANIFEST.map((entry) => ({
     pattern: entry.pattern,
     methods: [...new Set([...entry.serverMethods, ...(entry.clientOnlyMethods || [])])],
@@ -111,9 +111,9 @@ test('permission-guarded routes declare at least one permission code', () => {
 });
 
 test('the generated route file is up to date', () => {
-  const generatedPath = path.join(repoRoot, 'electron', 'centralRoutes.generated.js');
+  const generatedPath = path.join(repoRoot, 'apps', 'desktop', 'electron', 'centralRoutes.generated.js');
   const contents = readFileSync(generatedPath, 'utf8');
   assert.match(contents, /GENERATED FILE/);
-  assert.match(contents, /central-server\/routeManifest\.js/);
+  assert.match(contents, /apps\/central-api\/routeManifest\.js/);
   assert.match(contents, /module\.exports = \{ ROUTE_DEFINITIONS \}/);
 });

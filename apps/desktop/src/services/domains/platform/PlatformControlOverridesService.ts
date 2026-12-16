@@ -1151,7 +1151,7 @@ export const PlatformControlOverridesService = {
     }
   },
 
-  // ─── Cloud order relay links (central-server/routes/cloudOrders.js) ─────────
+  // ─── Cloud order relay links (apps/central-api/routes/cloudOrders.js) ─────────
 
   async fetchCloudOrderLinks(tenantId?: string): Promise<CloudOrderLink[]> {
     try {

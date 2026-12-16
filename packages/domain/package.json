@@ -1,0 +1,14 @@
+{
+  "name": "@ceramisys/domain",
+  "version": "0.1.0",
+  "description": "Pure business rules shared across CeramiSys apps — no React/Electron/SQL/process.env/localStorage",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+  },
+  "scripts": { "test": "node --test test/" },
+  "engines": { "node": ">=20" },
+  "private": true
+}

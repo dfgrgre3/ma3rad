@@ -43,7 +43,7 @@ export interface RestaurantSettingsValues {
   qrProxySecret: string;
   /**
    * Public slug of this branch on the central cloud-order relay
-   * (central-server/routes/cloudOrders.js). Empty (default) = relay off,
+   * (apps/central-api/routes/cloudOrders.js). Empty (default) = relay off,
    * ordering stays on the local/proxy QR paths only.
    */
   cloudOrderSlug: string;
@@ -137,7 +137,7 @@ export const RESTAURANT_HAPPY_HOUR_DEFAULTS: RestaurantHappyHourConfig = {
 };
 
 import { RESTAURANT_TAX_RULES_DEFAULTS, type RestaurantTaxRules } from './restaurantTax';
-import { normalizeTimePriceRule, type RestaurantTimePriceRule } from './timePricing';
+import { normalizeTimePriceRule, type RestaurantTimePriceRule } from '@ceramisys/domain-restaurant';
 
 /** Manual-discount rules applied at POS checkout. */
 export interface RestaurantDiscountPolicy {

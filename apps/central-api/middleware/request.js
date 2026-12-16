@@ -1,6 +1,7 @@
 'use strict';
 
 const { v4: uuidv4 } = require('uuid');
+const { getEnv } = require('../lib/env');
 
 const REQUEST_ID_PATTERN = /^[a-zA-Z0-9._:-]{8,120}$/;
 
@@ -55,11 +56,8 @@ function ipv4ToInt(ip) {
  * authoritative, so a client cannot spoof HTTPS by sending the header itself.
  */
 function isTrustedProxy(remoteAddress) {
-  if (process.env.TRUST_PROXY === '1') return true;
-  const configured = (process.env.TRUSTED_PROXIES || '')
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  if (getEnv().TRUST_PROXY) return true;
+  const configured = getEnv().TRUSTED_PROXIES;
   if (configured.length === 0) return false;
   const ip = normalizeIp(remoteAddress);
   if (!ip) return false;
@@ -85,8 +83,9 @@ function firstForwardedValue(header) {
 function requireHttps(req, res, next) {
   // Fail closed: HTTPS is mandatory in production unless explicitly disabled
   // with REQUIRE_HTTPS=0 (e.g. a trusted internal network without TLS).
-  const enforce = process.env.REQUIRE_HTTPS === '1' ||
-    (process.env.NODE_ENV === 'production' && process.env.REQUIRE_HTTPS !== '0');
+  const env = getEnv();
+  const enforce = env.REQUIRE_HTTPS === true ||
+    (env.NODE_ENV === 'production' && env.REQUIRE_HTTPS !== false);
   if (!enforce) {
     return next();
   }

@@ -2,8 +2,10 @@
 
 const crypto = require('crypto');
 
-const JWT_SECRET = process.env.CENTRAL_JWT_SECRET || (() => {
-  if (process.env.NODE_ENV === 'production') {
+const { getEnv } = require('./env');
+const _env = getEnv();
+const JWT_SECRET = _env.CENTRAL_JWT_SECRET || (() => {
+  if (_env.NODE_ENV === 'production') {
     throw new Error('[SECURITY] CENTRAL_JWT_SECRET must be set in production. Refusing to start with the built-in default.');
   }
   return 'ceramisys-platform-super-secret-key-change-in-production';

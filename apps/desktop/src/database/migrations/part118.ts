@@ -1,5 +1,5 @@
 import type { Migration } from './support';
-import { PLATFORM_PERMISSION_CATALOG } from '../../services/domains/platform/platformPermissionCatalog';
+import { PLATFORM_PERMISSION_CATALOG } from '@ceramisys/contracts';
 
 /**
  * Permission split for the central backup console: create/restore/delete are

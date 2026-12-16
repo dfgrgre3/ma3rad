@@ -4,7 +4,7 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { reportFilterClauses, type RestaurantReportFilters } from './reportFilters';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 
 const major = (value: number | null | undefined) => Number(value || 0) / 100;
 

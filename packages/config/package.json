@@ -1,0 +1,16 @@
+{
+  "name": "@ceramisys/config",
+  "version": "0.1.0",
+  "description": "Validated env schemas shared across CeramiSys apps (client-safe vs server-only)",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": { "node": ">=20" },
+  "private": true
+}

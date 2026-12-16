@@ -6,6 +6,7 @@ build/*
 !build/icon.ico
 !build/installer.nsh
 /release/
+.nx/
 *.tsbuildinfo
 /e2e-data
 # Electron runtime data (created via app.setPath('userData', .../.electron-data))
@@ -58,7 +59,7 @@ lpt[1-9]
 # Temporary files
 lint-results.json
 appearance-temp.tsx
-src/_dsh_write_probe.txt
+apps/desktop/src/_dsh_write_probe.txt
 tmp-*.txt
 tmp-check-users.mjs
 tmpapp/
@@ -111,4 +112,4 @@ e2e-data/ceramisys-e2e-d0qghf/DevToolsActivePort
 # The negations must come after `.env*` because the last matching rule wins.
 .env*
 !.env.example
-!central-server/.env.example
+!apps/central-api/.env.example

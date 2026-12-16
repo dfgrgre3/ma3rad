@@ -31,7 +31,7 @@ import { notifyRestaurantKdsUpdate } from '../../../services/domains/restaurant/
 import { SettingsService } from '../../../services/domains/config/SettingsService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { restaurantSettingsService, RESTAURANT_SETTINGS_DEFAULTS, type RestaurantOperationalSettings } from '../../../services/domains/restaurant/RestaurantSettingsService';
-import { type BillTip } from '../../../services/domains/restaurant/billAdjustments';
+import { type BillTip } from '@ceramisys/domain-restaurant';
 import { RESTAURANT_TAX_RULES_DEFAULTS } from '../../../services/domains/restaurant/restaurantTax';
 import { computeBillPreview, manualDiscountAmount, presetDiscount } from './posTotals';
 import { blockedReason, ruleViolations, SIZE_PREFIX, TEMPERATURE_LABELS, TEMPERATURE_PREFIX, isTemperatureCode } from '../../../services/domains/restaurant/modifierRules';

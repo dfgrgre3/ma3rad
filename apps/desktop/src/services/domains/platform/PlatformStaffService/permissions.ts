@@ -1,6 +1,6 @@
 import { AuthService } from '../../auth/AuthService';
 import { PlatformAuthorizationService, PLATFORM_ROLE_DEFINITIONS, PLATFORM_PERMISSION_SECTIONS_FOR_UI as PLATFORM_PERMISSION_SECTIONS } from '../PlatformAuthorizationService';
-import { STANDARD_ACTION_LABELS } from '../platformPermissionCatalog';
+import { STANDARD_ACTION_LABELS } from '@ceramisys/contracts';
 import type {
   PlatformStaff,
   PlatformStaffDataScopeState,

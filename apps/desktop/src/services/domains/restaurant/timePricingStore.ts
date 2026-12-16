@@ -1,5 +1,5 @@
 import type { DatabaseManager } from '../../../database/repositories/databaseManager';
-import { normalizeTimePriceRule, type RestaurantTimePriceRule } from './timePricing';
+import { normalizeTimePriceRule, type RestaurantTimePriceRule } from '@ceramisys/domain-restaurant';
 
 /**
  * Reads the time-price rules straight from system_settings (no actor needed),

@@ -5,6 +5,7 @@ import { resolvePriceListMap } from './priceListResolver';
 import { menuChannelForMode } from './restaurantConstants';
 import { AuthService } from '../auth/AuthService';
 import { PermissionService } from '../auth/PermissionService';
+import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { RestaurantService } from './RestaurantService';
 import type { RestaurantOrderItemInput } from './types';
@@ -794,13 +795,16 @@ export class QrMenuService {
     avgOrderTotal: number;
   } {
     this.guard();
-    PermissionService.require(AuthService.requireAuth(), 'restaurant.view');
+    const actor = AuthService.requireAuth();
+    PermissionService.require(actor, 'restaurant.view');
+    const scope = new BranchAccessService().sqlScope('branch_id', undefined, actor);
     const rows = this.db.query<{ status: string; count: number; avgMinor: number }>(
       `SELECT COALESCE(status, 'NEW') AS status, COUNT(*) AS count,
               COALESCE(AVG(total_minor), 0) AS avgMinor
        FROM restaurant_external_delivery_orders
-       WHERE platform = 'ONLINE'
-       GROUP BY COALESCE(status, 'NEW')`
+       WHERE platform = 'ONLINE' AND ${scope.clause}
+       GROUP BY COALESCE(status, 'NEW')`,
+      scope.params
     );
     const counts = new Map(rows.map((r) => [String(r.status).toUpperCase(), Number(r.count) || 0]));
     const total = rows.reduce((sum, r) => sum + (Number(r.count) || 0), 0);

@@ -1,0 +1,14 @@
+{
+  "name": "@ceramisys/test-utils",
+  "version": "0.1.0",
+  "description": "Shared test helpers: temp SQLite paths, ephemeral HTTP servers, JSON API client",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+  },
+  "scripts": { "test": "node --test test/" },
+  "engines": { "node": ">=20" },
+  "private": true
+}

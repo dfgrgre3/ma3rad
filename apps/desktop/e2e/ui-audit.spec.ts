@@ -144,7 +144,7 @@ test('high-risk routes render without uncaught page errors (single app session)'
     await closeMockServer();
   }
 
-  const reportPath = path.join(process.cwd(), 'docs', 'ui-audit', 'smoke-report.json');
+  const reportPath = path.resolve(process.cwd(), '..', '..', 'docs', 'ui-audit', 'smoke-report.json');
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   fs.writeFileSync(reportPath, JSON.stringify({ generatedAt: new Date().toISOString(), results }, null, 2));
 

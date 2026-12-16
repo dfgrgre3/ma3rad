@@ -1,0 +1,37 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "desktop",
+  "projectType": "application",
+  "sourceRoot": "apps/desktop/src",
+  "tags": ["scope:app", "runtime:desktop"],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "command": "npm run build --workspace=ceramisys-erp"
+      }
+    },
+    "verify-bytecode": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npm run verify:bytecode-integrity --workspace=ceramisys-erp"
+      }
+    },
+    "check": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["verify-bytecode", "build"],
+      "options": {
+        "command": "npm run check --workspace=ceramisys-erp"
+      }
+    },
+    "e2e": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["check"],
+      "options": {
+        "command": "npx playwright test",
+        "cwd": "apps/desktop"
+      }
+    }
+  }
+}

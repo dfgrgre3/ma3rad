@@ -15,10 +15,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = process.cwd();
-const SRC = path.join(ROOT, 'src');
-const OUT_DIR = path.join(ROOT, 'docs', 'ui-audit');
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const REPO_ROOT = path.resolve(APP_ROOT, '..', '..');
+const SRC = path.join(APP_ROOT, 'src');
+const OUT_DIR = path.join(REPO_ROOT, 'docs', 'ui-audit');
 const OUT_FILE = path.join(OUT_DIR, 'manifest.json');
 
 const PATTERNS = [
@@ -47,7 +49,7 @@ const elements = [];
 const perFile = new Map();
 
 for (const file of walk(SRC)) {
-  const rel = path.relative(ROOT, file).replace(/\\/g, '/');
+  const rel = path.relative(APP_ROOT, file).replace(/\\/g, '/');
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -97,7 +99,7 @@ const manifest = {
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.writeFileSync(OUT_FILE, JSON.stringify(manifest, null, 2));
-console.log(`ui-audit: ${elements.length} elements across ${perFile.size} files -> ${path.relative(ROOT, OUT_FILE)}`);
+console.log(`ui-audit: ${elements.length} elements across ${perFile.size} files -> ${path.relative(REPO_ROOT, OUT_FILE)}`);
 for (const [kind, count] of Object.entries(byKind).sort((a, b) => b[1] - a[1])) {
   console.log(`  ${kind.padEnd(16)} ${count}`);
 }

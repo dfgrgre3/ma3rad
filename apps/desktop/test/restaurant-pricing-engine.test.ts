@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveRestaurantPrice } from '../src/services/domains/restaurant/RestaurantPricingEngine.ts';
-import type { RestaurantTimePriceRule } from '../src/services/domains/restaurant/timePricing.ts';
+import type { RestaurantTimePriceRule } from '@ceramisys/domain-restaurant';
 
 const base = {
   branchId: 'br_1', channel: 'DINE_IN' as const, productId: 'p_1', categoryId: 'cat_1', basePrice: 100,

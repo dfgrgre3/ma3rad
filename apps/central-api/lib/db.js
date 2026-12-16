@@ -4,6 +4,7 @@ const sqlite3 = require('sqlite3').verbose();
 const { open } = require('sqlite');
 const { v4: uuidv4 } = require('uuid');
 const bcrypt = require('bcryptjs');
+const { getEnv } = require('./env');
 
 const {
   PLATFORM_PERMISSION_CATALOG,
@@ -24,7 +25,7 @@ function setDb(connection) {
 }
 
 async function initDatabase(options = {}) {
-  const filename = options.filename || process.env.CENTRAL_DB_PATH || './central.db';
+  const filename = options.filename || getEnv().CENTRAL_DB_PATH || './central.db';
   db = await open({ filename, driver: sqlite3.Database });
 
   await db.exec('PRAGMA foreign_keys = ON');
@@ -1951,7 +1952,7 @@ async function migrateAuditChain() {
 async function bootstrapDefaults(options = {}) {
   const userCount = await db.get('SELECT COUNT(*) as count FROM platform_users');
   if (userCount.count === 0) {
-    const initialPassword = options.initialPassword || process.env.INITIAL_ADMIN_PASSWORD;
+    const initialPassword = options.initialPassword || getEnv().INITIAL_ADMIN_PASSWORD;
     if (initialPassword && initialPassword.length >= 12) {
       const userId = `usr_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       const passwordHash = await bcrypt.hash(initialPassword, 12);

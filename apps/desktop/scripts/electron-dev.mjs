@@ -2,6 +2,11 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = path.resolve(APP_ROOT, '..', '..');
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -22,19 +27,21 @@ function loadEnvFile(filePath) {
   }
 }
 
-loadEnvFile(path.resolve(process.cwd(), '.env.local'));
-loadEnvFile(path.resolve(process.cwd(), '.env'));
+loadEnvFile(path.resolve(APP_ROOT, '.env.local'));
+loadEnvFile(path.resolve(APP_ROOT, '.env'));
+loadEnvFile(path.resolve(REPO_ROOT, '.env.local'));
+loadEnvFile(path.resolve(REPO_ROOT, '.env'));
 
 const host = '127.0.0.1';
 const port = 5173;
 const devUrl = `http://${host}:${port}`;
-const viteCli = path.resolve(process.cwd(), 'node_modules/vite/bin/vite.js');
-const electronCli = path.resolve(process.cwd(), 'node_modules/electron/cli.js');
+const viteCli = require.resolve('vite/bin/vite.js');
+const electronCli = require.resolve('electron/cli.js');
 const integrityScript = fileURLToPath(new URL('./electron-security-integrity.cjs', import.meta.url));
 const children = new Set();
 
 const integrityUpdate = spawn(process.execPath, [integrityScript], {
-  cwd: process.cwd(),
+  cwd: APP_ROOT,
   stdio: 'inherit',
   windowsHide: true,
 });
@@ -50,7 +57,7 @@ function run(command, args, env = process.env) {
   const cleanEnv = { ...env };
   delete cleanEnv.ELECTRON_RUN_AS_NODE;
   const child = spawn(command, args, {
-    cwd: process.cwd(),
+    cwd: APP_ROOT,
     env: cleanEnv,
     stdio: 'inherit',
     windowsHide: true,

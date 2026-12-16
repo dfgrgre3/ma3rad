@@ -1,12 +1,12 @@
 /**
- * Generates electron/centralRoutes.generated.js from the central server route
+ * Generates the desktop central-route allowlist from the central API route
  * manifest and verifies it against the routes the Express app really mounts.
  *
  * Fails (non-zero exit) when a declared server route is missing or when a
  * server route is not declared in the manifest, so the bridge allowlist can
  * never silently drift from the API.
  *
- *   node central-server/scripts/generate-routes.mjs
+ *   node apps/central-api/scripts/generate-routes.mjs
  */
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -15,8 +15,8 @@ import { writeFileSync } from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, '..', '..');
-const outfile = path.join(repoRoot, 'electron', 'centralRoutes.generated.js');
+const repoRoot = path.resolve(here, '..', '..', '..');
+const outfile = path.join(repoRoot, 'apps', 'desktop', 'electron', 'centralRoutes.generated.js');
 
 const { ROUTE_MANIFEST } = require('../routeManifest.js');
 const { createApp } = require('../app.js');
@@ -53,8 +53,8 @@ const definitions = ROUTE_MANIFEST.map((entry) => {
 
 const contents = `/**
  * GENERATED FILE — do not edit by hand.
- * Source: central-server/routeManifest.js
- * Regenerate with: node central-server/scripts/generate-routes.mjs
+ * Source: apps/central-api/routeManifest.js
+ * Regenerate with: node apps/central-api/scripts/generate-routes.mjs
  *
  * ${definitions.length} allowlisted endpoint pattern(s).
  */

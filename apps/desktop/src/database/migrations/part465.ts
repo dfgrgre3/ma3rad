@@ -47,11 +47,6 @@ export const MIGRATION_465_RESTAURANT_DELIVERY_EVENTS: Migration = {
         FROM restaurant_delivery_orders d
         WHERE NOT EXISTS (SELECT 1 FROM restaurant_delivery_status_events e WHERE e.delivery_id = d.id);
         INSERT INTO restaurant_delivery_status_events (id, delivery_id, from_status, to_status, created_at)
-        SELECT 'rde_bf_' || d.id || '_cur', d.id, NULL, d.status, COALESCE(d.updated_at, d.created_at, CURRENT_TIMESTAMP)
-        FROM restaurant_delivery_orders d
-        WHERE d.status != 'NEW'
-          AND NOT EXISTS (SELECT 1 FROM restaurant_delivery_status_events e WHERE e.id = 'rde_bf_' || d.id || '_cur');
-        INSERT INTO restaurant_delivery_status_events (id, delivery_id, from_status, to_status, created_at)
         SELECT 'rde_bf_' || d.id || '_acc', d.id, 'NEW', 'ACCEPTED', d.accepted_at
         FROM restaurant_delivery_orders d WHERE d.accepted_at IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM restaurant_delivery_status_events e WHERE e.id = 'rde_bf_' || d.id || '_acc');
@@ -64,6 +59,12 @@ export const MIGRATION_465_RESTAURANT_DELIVERY_EVENTS: Migration = {
         FROM restaurant_delivery_status_events e JOIN restaurant_delivery_orders d ON d.id = e.delivery_id
         WHERE d.delivered_at IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM restaurant_delivery_status_events x WHERE x.id = 'rde_bf_' || d.id || '_del');
+        INSERT INTO restaurant_delivery_status_events (id, delivery_id, from_status, to_status, created_at)
+        SELECT 'rde_bf_' || d.id || '_cur', d.id, NULL, d.status, COALESCE(d.updated_at, d.created_at, CURRENT_TIMESTAMP)
+        FROM restaurant_delivery_orders d
+        WHERE d.status != 'NEW'
+          AND NOT EXISTS (SELECT 1 FROM restaurant_delivery_status_events e WHERE e.id = 'rde_bf_' || d.id || '_cur')
+          AND NOT EXISTS (SELECT 1 FROM restaurant_delivery_status_events e WHERE e.delivery_id = d.id AND e.to_status = d.status);
       `);
     }
   },

@@ -4,7 +4,7 @@ import { AuthService } from '../auth/AuthService';
 import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
-import { round2 } from './restaurantMoney';
+import { round2 } from '@ceramisys/domain-restaurant';
 import type { RestaurantReportFilters } from './reportFilters';
 import { RestaurantReportsService } from './RestaurantReportsService';
 import { RestaurantExtraReportsService } from './RestaurantExtraReportsService';

@@ -12,9 +12,11 @@ const { runCloneDetection } = require('./lib/cloneDetection');
 const { startOpsWorker } = require('./lib/opsWorker');
 const { attachLiveChannel } = require('./lib/liveChannel');
 
-const PORT = process.env.PORT || 3001;
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
-const HOST = process.env.HOST || (IS_PRODUCTION ? '0.0.0.0' : '127.0.0.1');
+const { getEnv } = require('./lib/env');
+const _env = getEnv();
+const PORT = _env.PORT;
+const IS_PRODUCTION = _env.NODE_ENV === 'production';
+const HOST = _env.HOST || (IS_PRODUCTION ? '0.0.0.0' : '127.0.0.1');
 if (!IS_PRODUCTION && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
   console.error('[FATAL] Refusing to expose the server on a non-loopback interface without NODE_ENV=production.');
   process.exit(1);
@@ -232,12 +234,12 @@ function scheduleJobs() {
     }
   });
 
-  if (process.env.CENTRAL_OPS_WORKER !== '0') {
-    startOpsWorker({ intervalMs: Number(process.env.CENTRAL_OPS_WORKER_INTERVAL_MS) || 5000 });
+  if (getEnv().CENTRAL_OPS_WORKER) {
+    startOpsWorker({ intervalMs: getEnv().CENTRAL_OPS_WORKER_INTERVAL_MS || 5000 });
     console.log('[ops-worker] started — draining platform_ops_jobs');
   }
 
-  if (process.env.CENTRAL_DISABLE_STARTUP_CHECK !== '1') {
+  if (!getEnv().CENTRAL_DISABLE_STARTUP_CHECK) {
     setTimeout(async () => {
       try {
         await checkExpiringLicensesAndSubscriptions();
@@ -275,7 +277,7 @@ async function start() {
       console.log('5. Consider IP whitelisting and firewall rules for the central server');
     });
 
-    if (process.env.CENTRAL_LIVE_CHANNEL !== '0') {
+    if (getEnv().CENTRAL_LIVE_CHANNEL) {
       attachLiveChannel(httpServer);
       console.log('[live-channel] WebSocket command channel ready at /api/v1/live');
     }

@@ -6,7 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { round2 } from '../finance/financials';
-import { major, minor } from './restaurantMoney';
+import { major, minor } from '@ceramisys/domain-restaurant';
 import type { RestaurantOrder, RestaurantSection, RestaurantTable, RestaurantTableBoardEntry, RestaurantTableBoardStatus, RestaurantTableHistory, RestaurantTableHistoryEntry, RestaurantTableShape } from './types';
 
 /**
@@ -301,7 +301,16 @@ export class RestaurantTablesService {
 
   /** Tax breakdown stored with a restaurant invoice (VAT first, then extra taxes in rule order). */
   public getInvoiceTaxLines(invoiceId: string): Array<{ id: string; name: string; pct: number; base: number; amount: number }> {
-    this.requirePermission('restaurant.view');
+    const actor = this.requirePermission('restaurant.view');
+    const inv = this.db.query<{ branchId: string | null }>(
+      `SELECT COALESCE(si.branch_id, o.branch_id) AS branchId
+       FROM sales_invoices si
+       LEFT JOIN restaurant_orders o ON o.id = si.restaurant_order_id OR o.invoice_id = si.id
+       WHERE si.id = ? LIMIT 1`, [invoiceId]
+    )[0];
+    if (!inv) throw new Error('الفاتورة غير موجودة.');
+    if (!inv.branchId) throw new Error('الفاتورة غير مرتبطة بفرع مطعم.');
+    this.branchAccess.requireBranchAccess(inv.branchId, actor);
     return this.db.query<any>(
       `SELECT tax_code AS id, name, pct, base_minor AS baseMinor, amount_minor AS amountMinor
        FROM restaurant_invoice_taxes WHERE invoice_id = ? ORDER BY sort_order`, [invoiceId]
