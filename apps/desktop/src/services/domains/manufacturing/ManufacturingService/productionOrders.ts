@@ -186,7 +186,7 @@ export class ProductionOrdersModule {
         warehouseName: order.warehouseName,
         salesOrderNumber: order.salesOrderNumber,
         customerName: order.customerName,
-        operationShiftId: (order as any).operationShiftId || null,
+        operationShiftId: order.operationShiftId || null,
         opsTotal: operations.length,
         opsCompleted,
         opsInProgress,

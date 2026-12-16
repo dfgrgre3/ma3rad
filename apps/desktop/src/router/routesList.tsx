@@ -190,6 +190,8 @@ export const appRoutes: RouteDef[] = [
   { path: 'manufacturing/scheduling-board', element: <P.SchedulingBoardPage /> },
   { path: 'manufacturing/subcontracting', element: <P.SubcontractingPage /> },
   { path: 'manufacturing/interplant', element: <P.InterplantPage /> },
+  { path: 'manufacturing/interplant/pricing', element: <Navigate to="/manufacturing/interplant?tab=pricing" replace /> },
+  { path: 'manufacturing/deliveries', element: <Navigate to="/deliveries" replace /> },
   { path: 'manufacturing/batch-assembly', element: <P.BatchAssemblyPage /> },
   { path: 'manufacturing/engineering-changes', element: <P.EngineeringChangePage /> },
   { path: 'manufacturing/consumption', element: <P.ManufacturingConsumptionPage /> },

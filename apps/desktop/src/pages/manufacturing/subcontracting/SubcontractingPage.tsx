@@ -10,6 +10,7 @@ import {
   FileText,
   Package,
   PackageMinus,
+  Printer,
   Plus,
   RefreshCw,
   Search,
@@ -36,6 +37,7 @@ import { OperationsService } from '../../../services/domains/operations/Operatio
 import { csvCell } from '../../../utils/export/csv';
 import { formatMoney } from '../../../utils/money';
 import { localDateString } from '../../../utils/shared/date';
+import { printSubcontractDocument } from '../../../utils/manufacturing/printProductionDocs';
 
 /* ------------------------------------------------------------------ */
 /*  أنواع العرض (حقول الخدمة قد تكون اختيارية)                          */
@@ -88,6 +90,13 @@ interface SubcontractMaterialRow {
 
 interface SubcontractDetail extends SubcontractRow {
   materials?: SubcontractMaterialRow[];
+}
+
+interface ConfirmationRequest {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  action: () => Promise<void>;
 }
 
 interface AnalyticsStatusBucket {
@@ -386,6 +395,8 @@ export const SubcontractingPage: React.FC = () => {
   const [detail, setDetail] = useState<SubcontractDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+  const [confirmationBusy, setConfirmationBusy] = useState(false);
 
   /* ----- القوائم المرجعية ----- */
   useEffect(() => {
@@ -543,21 +554,25 @@ export const SubcontractingPage: React.FC = () => {
   };
 
   const closeContract = async (row: SubcontractRow) => {
-    if (!window.confirm('إغلاق عقد التشغيل ' + (row.contractNumber ?? '') + '؟')) return;
-    await runAction(
-      () => svc.closeSubcontract(row.id),
-      'تم إغلاق العقد.',
-      'تعذر إغلاق العقد.',
-    );
+    setConfirmation({
+      title: 'إغلاق عقد التشغيل',
+      description: `هل تريد إغلاق العقد ${row.contractNumber ?? ''}؟`,
+      confirmLabel: 'إغلاق العقد',
+      action: async () => {
+        await runAction(() => svc.closeSubcontract(row.id), 'تم إغلاق العقد.', 'تعذر إغلاق العقد.');
+      },
+    });
   };
 
   const cancelContract = async (row: SubcontractRow) => {
-    if (!window.confirm('إلغاء عقد التشغيل ' + (row.contractNumber ?? '') + '؟')) return;
-    await runAction(
-      () => svc.cancelSubcontract(row.id),
-      'تم إلغاء العقد.',
-      'تعذر إلغاء العقد.',
-    );
+    setConfirmation({
+      title: 'إلغاء عقد التشغيل',
+      description: `هل تريد إلغاء العقد ${row.contractNumber ?? ''}؟`,
+      confirmLabel: 'إلغاء العقد',
+      action: async () => {
+        await runAction(() => svc.cancelSubcontract(row.id), 'تم إلغاء العقد.', 'تعذر إلغاء العقد.');
+      },
+    });
   };
 
   /* ----- استلام ----- */
@@ -720,39 +735,58 @@ export const SubcontractingPage: React.FC = () => {
 
   const approveIssue = async (row: SubcontractRow) => {
     const issueNumber = row.materialIssueNumber ?? '';
-    const confirmed = window.confirm(
-      'اعتماد إذن صرف المواد' +
+    setConfirmation({
+      title: 'اعتماد إذن صرف المواد',
+      confirmLabel: 'اعتماد الإذن',
+      description:
+        'اعتماد إذن صرف المواد' +
         (issueNumber ? ' رقم ' + issueNumber : '') +
         ' للعقد ' +
         (row.contractNumber ?? '') +
-        '؟\n\nالاعتماد شرط لترحيل الإذن لاحقًا، ولا يجوز لمنشئ الإذن اعتماده بنفسه.',
-    );
-    if (!confirmed) return;
-    try {
-      await Promise.resolve(svc.approveSubcontractMaterialIssue(row.id));
-      toast.success('تم اعتماد إذن صرف المواد — يمكنك ترحيله الآن.');
-      await load(true);
-    } catch (e) {
-      toast.error(errorText(e, 'تعذر اعتماد إذن صرف المواد.'));
-    }
+        '؟ الاعتماد شرط لترحيل الإذن لاحقًا، ولا يجوز لمنشئ الإذن اعتماده بنفسه.',
+      action: async () => {
+        try {
+          await Promise.resolve(svc.approveSubcontractMaterialIssue(row.id));
+          toast.success('تم اعتماد إذن صرف المواد — يمكنك ترحيله الآن.');
+          await load(true);
+        } catch (e) {
+          toast.error(errorText(e, 'تعذر اعتماد إذن صرف المواد.'));
+        }
+      },
+    });
   };
 
   const postIssue = async (row: SubcontractRow) => {
     const issueNumber = row.materialIssueNumber ?? '';
-    const confirmed = window.confirm(
-      'ترحيل فاتورة صرف المواد' +
+    setConfirmation({
+      title: 'ترحيل فاتورة صرف المواد',
+      confirmLabel: 'ترحيل الصرف',
+      description:
+        'ترحيل فاتورة صرف المواد' +
         (issueNumber ? ' رقم ' + issueNumber : '') +
         ' للعقد ' +
         (row.contractNumber ?? '') +
-        '؟\n\nسيؤدي الترحيل إلى خصم المواد من المخزون، وتحميل تكلفتها على العقد/أمر الإنتاج، وإنشاء القيود المحاسبية. لا يمكن التراجع بعد الترحيل.',
-    );
-    if (!confirmed) return;
+        '؟ سيؤدي الترحيل إلى خصم المواد من المخزون، وتحميل تكلفتها على العقد/أمر الإنتاج، وإنشاء القيود المحاسبية. لا يمكن التراجع بعد الترحيل.',
+      action: async () => {
+        try {
+          await Promise.resolve(svc.postSubcontractMaterialIssue(row.id));
+          toast.success('تم ترحيل فاتورة صرف المواد وتحميل تكلفتها على العقد.');
+          await load(true);
+        } catch (e) {
+          toast.error(errorText(e, 'تعذر ترحيل فاتورة صرف المواد.'));
+        }
+      },
+    });
+  };
+
+  const confirmPendingAction = async () => {
+    if (!confirmation || confirmationBusy) return;
+    setConfirmationBusy(true);
     try {
-      await Promise.resolve(svc.postSubcontractMaterialIssue(row.id));
-      toast.success('تم ترحيل فاتورة صرف المواد وتحميل تكلفتها على العقد.');
-      await load(true);
-    } catch (e) {
-      toast.error(errorText(e, 'تعذر ترحيل فاتورة صرف المواد.'));
+      await confirmation.action();
+      setConfirmation(null);
+    } finally {
+      setConfirmationBusy(false);
     }
   };
 
@@ -1047,6 +1081,14 @@ export const SubcontractingPage: React.FC = () => {
           const status = String(row.status ?? '').toUpperCase();
           return (
             <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                className={miniButton + ' border-line bg-surface text-ink-secondary'}
+                onClick={() => printSubcontractDocument(row)}
+                title="طباعة أمر التشغيل الخارجي"
+              >
+                <Printer className="h-3 w-3" /> طباعة
+              </button>
               {status === 'DRAFT' && (
                 <button
                   type="button"
@@ -1906,6 +1948,22 @@ export const SubcontractingPage: React.FC = () => {
             </p>
           )}
         </form>
+      </Modal>
+      <Modal
+        open={!!confirmation}
+        onClose={() => { if (!confirmationBusy) setConfirmation(null); }}
+        title={confirmation?.title || 'تأكيد الإجراء'}
+        busy={confirmationBusy}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirmation(null)} disabled={confirmationBusy}>إلغاء</Button>
+            <Button variant="primary" onClick={confirmPendingAction} loading={confirmationBusy}>
+              {confirmation?.confirmLabel || 'تأكيد'}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-sm text-ink-secondary">{confirmation?.description}</p>
       </Modal>
     </div>
   );

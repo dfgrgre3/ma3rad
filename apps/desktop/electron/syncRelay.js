@@ -4,6 +4,7 @@ const https = require('node:https');
 const { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require('node:crypto');
 const path = require('node:path');
 const { isIP } = require('node:net');
+const { createTraceId } = require('./connectivityTraces');
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_BATCH_SIZE = 250;
@@ -885,7 +886,7 @@ function createSyncRelay({
   };
 }
 
-function createHttpSyncClient({ url, token, tenantId, branchId, deviceId, timeoutMs = 15000 }) {
+function createHttpSyncClient({ url, token, tenantId, branchId, deviceId, timeoutMs = 15000, onTrace }) {
   let endpoint;
   try {
     endpoint = new URL(url);
@@ -911,23 +912,49 @@ function createHttpSyncClient({ url, token, tenantId, branchId, deviceId, timeou
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw new RangeError('Invalid sync request timeout');
 
   async function request(path, options = {}) {
-    const response = await fetch(new URL(path, endpoint), {
-      ...options,
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: 'application/json',
-        ...(options.body ? { 'content-type': 'application/json' } : {}),
-        ...options.headers,
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const body = await response.json().catch(() => null);
-    if (!response.ok) {
-      throw Object.assign(
-        new Error(body?.error || `Sync service returned HTTP ${response.status}`),
-        { status: response.status },
-      );
+    const traceId = createTraceId('trc');
+    const method = String(options.method || 'GET').toUpperCase();
+    const target = String(path).split('?')[0];
+    const startedAt = Date.now();
+    const report = (entry) => {
+      try { onTrace?.({ traceId, method, target, ...entry }); } catch { /* tracing must never break sync */ }
+    };
+    let response;
+    try {
+      response = await fetch(new URL(path, endpoint), {
+        ...options,
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json',
+          'x-request-id': traceId,
+          ...(options.body ? { 'content-type': 'application/json' } : {}),
+          ...options.headers,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      const durationMs = Date.now() - startedAt;
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      const message = timedOut
+        ? `Sync request timed out after ${timeoutMs}ms [trace ${traceId}]`
+        : `Sync request failed [trace ${traceId}]: ${error?.message || error}`;
+      report({ status: timedOut ? 'TIMEOUT' : 'ERROR', durationMs, error: message });
+      const failure = new Error(message);
+      failure.code = timedOut ? 'SYNC_TIMEOUT' : 'SYNC_REQUEST_FAILED';
+      failure.traceId = traceId;
+      throw failure;
     }
+    let body = null;
+    try {
+      body = await response.json().catch(() => null);
+    } catch { /* ignore body parse failure */ }
+    const durationMs = Date.now() - startedAt;
+    if (!response.ok) {
+      const message = `${body?.error || `Sync service returned HTTP ${response.status}`} [trace ${traceId}]`;
+      report({ status: 'ERROR', httpStatus: response.status, durationMs, error: message });
+      throw Object.assign(new Error(message), { status: response.status, traceId });
+    }
+    report({ status: 'OK', httpStatus: response.status, durationMs });
     return body;
   }
 

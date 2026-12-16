@@ -10,6 +10,10 @@ import { SupplierService } from '../src/services/domains/suppliers/SupplierServi
 import { SalesService } from '../src/services/domains/sales/SalesService.ts';
 import { FinancialStatementsService } from '../src/services/domains/reports/FinancialStatementsService.ts';
 import type { User } from '../src/types/auth/identity.ts';
+import standards from '../src/config/performanceStandards.json' with { type: 'json' };
+
+const BUDGETS = standards.budgetsMs;
+const SCALE = standards.scale;
 
 const admin: User = {
   id: 'usr_perf_admin',
@@ -34,7 +38,7 @@ test('bulk product insert and lookup stays within a reasonable time', async () =
 
   const service = new ProductService();
   const start = Date.now();
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < SCALE.insertBatch; i++) {
     service.createProduct({
       sku: `PERF-SKU-${i}`,
       barcode: `PERF-BAR-${i}`,
@@ -44,14 +48,19 @@ test('bulk product insert and lookup stays within a reasonable time', async () =
     } as any);
   }
   const elapsed = Date.now() - start;
-  assert.ok(elapsed < 30000, `500 inserts took ${elapsed}ms, expected < 30000ms`);
+  assert.ok(elapsed < BUDGETS.bulkInsert, `500 inserts took ${elapsed}ms, expected < ${BUDGETS.bulkInsert}ms`);
 
   const lookupStart = Date.now();
   const products = service.getAllProducts();
   const lookupElapsed = Date.now() - lookupStart;
-  assert.ok(products.length >= 500);
-  assert.ok(lookupElapsed < 5000, `lookup took ${lookupElapsed}ms, expected < 5000ms`);
+  assert.ok(products.length >= SCALE.insertBatch);
+  assert.ok(lookupElapsed < BUDGETS.bulkLookup, `lookup took ${lookupElapsed}ms, expected < ${BUDGETS.bulkLookup}ms`);
   console.info(`[benchmark] 500 product inserts ${elapsed}ms; lookup ${lookupElapsed}ms (${products.length} rows)`);
+  console.info(`[benchmark-data] ${JSON.stringify({
+    scenario: 'bulk-product-insert',
+    scale: { products: SCALE.insertBatch },
+    metricsMs: { bulkInsert: elapsed, bulkLookup: lookupElapsed },
+  })}`);
 });
 
 test('realistic catalogue and invoice volume stays responsive', async () => {
@@ -65,10 +74,10 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
   AuthService.setCurrentUser(admin);
   PermissionService.invalidate(admin);
 
-  const PRODUCTS = 10000;
-  const CUSTOMERS = 1200;
-  const SUPPLIERS = 1200;
-  const INVOICES = 5000;
+  const PRODUCTS = SCALE.catalogueProducts;
+  const CUSTOMERS = SCALE.catalogueCustomers;
+  const SUPPLIERS = SCALE.catalogueSuppliers;
+  const INVOICES = SCALE.catalogueInvoices;
 
   const seedStart = Date.now();
   db.executeTransaction((tx) => {
@@ -114,42 +123,42 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
     }
   });
   const seedElapsed = Date.now() - seedStart;
-  assert.ok(seedElapsed < 120000, `seeding ${PRODUCTS} products / ${INVOICES} invoices took ${seedElapsed}ms`);
+  assert.ok(seedElapsed < BUDGETS.seedCatalogue, `seeding ${PRODUCTS} products / ${INVOICES} invoices took ${seedElapsed}ms`);
 
   const listStart = Date.now();
   const productService = new ProductService();
   const products = productService.getAllProducts();
   const listElapsed = Date.now() - listStart;
   assert.ok(products.length >= PRODUCTS);
-  assert.ok(listElapsed < 5000, `product list of ${products.length} rows took ${listElapsed}ms`);
+  assert.ok(listElapsed < BUDGETS.productList, `product list of ${products.length} rows took ${listElapsed}ms`);
 
   const optionsStart = Date.now();
   const productOptions = productService.getProductOptions();
   const optionsElapsed = Date.now() - optionsStart;
   assert.ok(productOptions.length >= PRODUCTS);
   assert.deepEqual(Object.keys(productOptions[0]).sort(), ['id', 'name', 'sku']);
-  assert.ok(optionsElapsed < 5000, `10,000-product option lookup took ${optionsElapsed}ms`);
+  assert.ok(optionsElapsed < BUDGETS.productOptions, `10,000-product option lookup took ${optionsElapsed}ms`);
 
   const customerOptionsStart = Date.now();
   const customerOptions = new CustomerService().getCustomerOptions();
   const customerOptionsElapsed = Date.now() - customerOptionsStart;
   assert.ok(customerOptions.length >= CUSTOMERS);
   assert.deepEqual(Object.keys(customerOptions[0]).sort(), ['id', 'name', 'phone']);
-  assert.ok(customerOptionsElapsed < 3000, `1,200-customer option lookup took ${customerOptionsElapsed}ms`);
+  assert.ok(customerOptionsElapsed < BUDGETS.customerOptions, `1,200-customer option lookup took ${customerOptionsElapsed}ms`);
 
   const supplierOptionsStart = Date.now();
   const supplierOptions = new SupplierService().getSupplierOptions(true);
   const supplierOptionsElapsed = Date.now() - supplierOptionsStart;
   assert.ok(supplierOptions.length >= SUPPLIERS);
   assert.deepEqual(Object.keys(supplierOptions[0]).sort(), ['id', 'name']);
-  assert.ok(supplierOptionsElapsed < 3000, `1,200-supplier option lookup took ${supplierOptionsElapsed}ms`);
+  assert.ok(supplierOptionsElapsed < BUDGETS.supplierOptions, `1,200-supplier option lookup took ${supplierOptionsElapsed}ms`);
 
   const searchStart = Date.now();
   const productPage = productService.getProductsPage('Bulk Product 99', undefined, undefined, 1, 25);
   const searchElapsed = Date.now() - searchStart;
   assert.equal(productPage.items.length, 25);
   assert.ok(productPage.totalItems > 0);
-  assert.ok(searchElapsed < 5000, `10,000-product search page took ${searchElapsed}ms`);
+  assert.ok(searchElapsed < BUDGETS.productSearch, `10,000-product search page took ${searchElapsed}ms`);
   const reportStart = Date.now();
   const totals = db.query<{ total: number; count: number }>(
     `SELECT COALESCE(SUM(total_amount), 0) AS total, COUNT(*) AS count
@@ -159,7 +168,7 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
   const reportElapsed = Date.now() - reportStart;
   assert.equal(Number(totals.count), INVOICES);
   assert.equal(Number(totals.total), INVOICES * 100);
-  assert.ok(reportElapsed < 3000, `annual sales aggregate took ${reportElapsed}ms`);
+  assert.ok(reportElapsed < BUDGETS.annualReport, `annual sales aggregate took ${reportElapsed}ms`);
 
   // Receivables aging joins every invoice against its allocations and returns,
   // so it is the heaviest realistic read the dashboard performs.
@@ -167,13 +176,13 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
   const aging = await new FinancialStatementsService().getCustomerAging('2026-12-31');
   const agingElapsed = Date.now() - agingStart;
   assert.ok(aging.rows.length > 0, 'aging must return the outstanding customers');
-  assert.ok(agingElapsed < 15000, `customer aging over ${INVOICES} invoices took ${agingElapsed}ms`);
+  assert.ok(agingElapsed < BUDGETS.customerAging, `customer aging over ${INVOICES} invoices took ${agingElapsed}ms`);
 
   const invoiceListStart = Date.now();
   const invoices = new SalesService().getAllInvoices();
   const invoiceListElapsed = Date.now() - invoiceListStart;
   assert.ok(invoices.length >= INVOICES);
-  assert.ok(invoiceListElapsed < 10000, `invoice list of ${invoices.length} rows took ${invoiceListElapsed}ms`);
+  assert.ok(invoiceListElapsed < BUDGETS.invoiceList, `invoice list of ${invoices.length} rows took ${invoiceListElapsed}ms`);
   console.info(
     `[benchmark] ${PRODUCTS} products/${INVOICES} invoices: seed ${seedElapsed}ms; list ${listElapsed}ms; ` +
     `product options ${optionsElapsed}ms; customer options ${customerOptionsElapsed}ms; ` +
@@ -181,4 +190,19 @@ test('realistic catalogue and invoice volume stays responsive', async () => {
     `search ${searchElapsed}ms (${productPage.totalItems} matches); annual report ${reportElapsed}ms; ` +
     `aging ${agingElapsed}ms; invoice list ${invoiceListElapsed}ms`
   );
+  console.info(`[benchmark-data] ${JSON.stringify({
+    scenario: 'catalogue-and-invoice-volume',
+    scale: { products: PRODUCTS, invoices: INVOICES, customers: CUSTOMERS, suppliers: SUPPLIERS },
+    metricsMs: {
+      seedCatalogue: seedElapsed,
+      productList: listElapsed,
+      productOptions: optionsElapsed,
+      customerOptions: customerOptionsElapsed,
+      supplierOptions: supplierOptionsElapsed,
+      productSearch: searchElapsed,
+      annualReport: reportElapsed,
+      customerAging: agingElapsed,
+      invoiceList: invoiceListElapsed,
+    },
+  })}`);
 });

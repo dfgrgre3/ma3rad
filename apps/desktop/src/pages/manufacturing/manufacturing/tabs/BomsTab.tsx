@@ -6,6 +6,8 @@ import { Modal } from '../../../../components/ui/Modal';
 import { ArrowDown, ArrowUp, Calculator, CheckCircle2, Copy, Link2, Pencil, Plus, Printer, Send, Trash2, XCircle } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
+import type { BillOfMaterials, BomItem, BomOperation } from '../../../../services/domains/manufacturing/ManufacturingService/types';
+import type { BomLeafRequirement } from '../../../../services/domains/manufacturing/ManufacturingService/types';
 
 interface BomItemDraft { componentProductId: string; quantity: string; unit: string; wastePercent: string; substituteProductId: string; isPhantom: boolean }
 interface BomOpDraft {
@@ -42,23 +44,23 @@ const opToPayload = (op: BomOpDraft) => ({
   machineId: op.machineId || undefined,
 });
 
-const opFromRecord = (op: any): BomOpDraft => ({
-  workCenterId: op.workCenterId ?? op.work_center_id ?? '',
-  minutesPerUnit: String(op.minutesPerUnit ?? op.minutes_per_unit ?? ''),
-  operationName: op.operationName ?? op.operation_name ?? '',
-  setupMinutes: op.setupMinutes != null ? String(op.setupMinutes) : (op.setup_minutes != null ? String(op.setup_minutes) : ''),
-  laborCount: op.laborCount != null ? String(op.laborCount) : (op.labor_count != null ? String(op.labor_count) : ''),
-  skillRequired: op.skillRequired ?? op.skill_required ?? '',
+const opFromRecord = (op: BomOperation): BomOpDraft => ({
+  workCenterId: op.workCenterId,
+  minutesPerUnit: String(op.minutesPerUnit ?? ''),
+  operationName: op.operationName ?? '',
+  setupMinutes: op.setupMinutes != null ? String(op.setupMinutes) : '',
+  laborCount: op.laborCount != null ? String(op.laborCount) : '',
+  skillRequired: op.skillRequired ?? '',
   tools: op.tools ?? '',
-  safetyInstructions: op.safetyInstructions ?? op.safety_instructions ?? '',
-  qcPoints: op.qcPoints ?? op.qc_points ?? '',
+  safetyInstructions: op.safetyInstructions ?? '',
+  qcPoints: op.qcPoints ?? '',
   instructions: op.instructions ?? '',
-  machineId: op.machineId ?? op.machine_id ?? '',
+  machineId: op.machineId ?? '',
 });
 
 const inputCls = 'rounded-lg border border-line px-2 py-1.5';
 
-const itemDraft = (item?: any): BomItemDraft => ({
+const itemDraft = (item?: BomItem): BomItemDraft => ({
   componentProductId: item?.componentProductId || '',
   quantity: item ? String(item.quantity ?? '') : '',
   unit: item?.unit || '',
@@ -73,19 +75,22 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
   const [form, setForm] = useState({ productId: '', name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false });
   const [items, setItems] = useState<BomItemDraft[]>([itemDraft()]);
   const [operations, setOperations] = useState<BomOpDraft[]>([]);
-  const [routingBom, setRoutingBom] = useState<any | null>(null);
+  const [routingBom, setRoutingBom] = useState<BillOfMaterials | null>(null);
   const [routingOps, setRoutingOps] = useState<BomOpDraft[]>([]);
-  const [editingBom, setEditingBom] = useState<any | null>(null);
+  const [editingBom, setEditingBom] = useState<BillOfMaterials | null>(null);
   /** ETag of the BOM when the edit dialog was opened (BR-027). */
   const [editingVersion, setEditingVersion] = useState<number | undefined>(undefined);
   const [editForm, setEditForm] = useState({ name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false });
   const [editItems, setEditItems] = useState<BomItemDraft[]>([]);
   const [editBusy, setEditBusy] = useState(false);
-  const [needsBom, setNeedsBom] = useState<any | null>(null);
+  const [needsBom, setNeedsBom] = useState<BillOfMaterials | null>(null);
   const [needsQty, setNeedsQty] = useState('1');
-  const [needsResult, setNeedsResult] = useState<any[] | null>(null);
-  const [compareBom, setCompareBom] = useState<any | null>(null);
+  const [needsResult, setNeedsResult] = useState<BomLeafRequirement[] | null>(null);
+  const [compareBom, setCompareBom] = useState<BillOfMaterials | null>(null);
   const [compareWith, setCompareWith] = useState('');
+  const [rejectTarget, setRejectTarget] = useState<BillOfMaterials | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectBusy, setRejectBusy] = useState(false);
 
   const setItem = (index: number, patch: Partial<BomItemDraft>) => {
     setItems((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -137,18 +142,18 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
       setOperations([]);
       toast.success('تم إنشاء BOM.');
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر إنشاء BOM.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر إنشاء BOM.');
     }
   };
 
-  const openRouting = (bom: any) => {
+  const openRouting = (bom: BillOfMaterials) => {
     try {
       const ops = service.getBomOperations(bom.id) || [];
       setRoutingBom(bom);
       setRoutingOps(ops.map(opFromRecord));
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تحميل التوجيه.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تحميل التوجيه.');
     }
   };
 
@@ -173,7 +178,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
     }, 'تم اعتماد مسار التصنيع.');
   };
 
-  const openEdit = (bom: any) => {
+  const openEdit = (bom: BillOfMaterials) => {
     setEditingBom(bom);
     setEditingVersion(RecordVersion.get('bills_of_materials', bom.id));
     setEditForm({
@@ -204,22 +209,37 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
       toast.success('تم تحديث BOM.');
       setEditingBom(null);
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تحديث BOM.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تحديث BOM.');
     } finally {
       setEditBusy(false);
     }
   };
 
-  const submitForApproval = (bom: any) => run(() => service.submitBomForApproval(bom.id), 'تم إرسال BOM للاعتماد.');
-  const approve = (bom: any) => run(() => service.approveBom(bom.id), 'تم اعتماد وتفعيل الإصدار.');
-  const reject = (bom: any) => {
-    const reason = window.prompt('سبب الرفض (اختياري):') || undefined;
-    run(() => service.rejectBom(bom.id, reason), 'تم رفض BOM وإعادته للمسودة.');
+  const submitForApproval = (bom: BillOfMaterials) => run(() => service.submitBomForApproval(bom.id), 'تم إرسال BOM للاعتماد.');
+  const approve = (bom: BillOfMaterials) => run(() => service.approveBom(bom.id), 'تم اعتماد وتفعيل الإصدار.');
+  const reject = (bom: BillOfMaterials) => {
+    setRejectTarget(bom);
+    setRejectReason('');
+  };
+
+  const confirmReject = async () => {
+    if (!rejectTarget || rejectBusy) return;
+    setRejectBusy(true);
+    try {
+      await service.rejectBom(rejectTarget.id, rejectReason.trim() || undefined);
+      toast.success('تم رفض BOM وإعادته للمسودة.');
+      setRejectTarget(null);
+      reload();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر رفض BOM.');
+    } finally {
+      setRejectBusy(false);
+    }
   };
 
   /** نسخ BOM بالكامل (مكوّنات + توجيه) كمسودة جديدة لنفس المنتج. */
-  const duplicateBom = async (bom: any) => {
+  const duplicateBom = async (bom: BillOfMaterials) => {
     try {
       const full = service.getBom(bom.id);
       const ops = service.getBomOperations(bom.id) || [];
@@ -238,12 +258,12 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
       }
       toast.success('تم نسخ BOM كمسودة جديدة.');
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر نسخ BOM.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر نسخ BOM.');
     }
   };
 
-  const openNeeds = (bom: any) => {
+  const openNeeds = (bom: BillOfMaterials) => {
     setNeedsBom(bom);
     setNeedsQty('1');
     setNeedsResult(null);
@@ -255,23 +275,23 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
       const qty = Number(needsQty);
       if (!Number.isFinite(qty) || qty <= 0) throw new Error('أدخل كمية صحيحة أكبر من صفر.');
       setNeedsResult(service.getBomLeafRequirements(needsBom.id, qty));
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر حساب الاحتياجات.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر حساب الاحتياجات.');
     }
   };
 
-  const openCompare = (bom: any) => {
+  const openCompare = (bom: BillOfMaterials) => {
     setCompareBom(bom);
-    const siblings = (data.boms || []).filter((b: any) => b.productId === bom.productId && b.id !== bom.id);
+    const siblings = data.boms.filter((candidate) => candidate.productId === bom.productId && candidate.id !== bom.id);
     setCompareWith(siblings[0]?.id || '');
   };
 
   const compareRows = useMemo(() => {
     if (!compareBom || !compareWith) return null;
-    const other = (data.boms || []).find((b: any) => b.id === compareWith);
+    const other = data.boms.find((candidate) => candidate.id === compareWith);
     if (!other) return null;
-    const mapA = new Map<string, any>((compareBom.items || []).map((i: any) => [i.componentProductId, i]));
-    const mapB = new Map<string, any>((other.items || []).map((i: any) => [i.componentProductId, i]));
+    const mapA = new Map(compareBom.items.map((item) => [item.componentProductId, item]));
+    const mapB = new Map(other.items.map((item) => [item.componentProductId, item]));
     const ids = new Set<string>([...mapA.keys(), ...mapB.keys()]);
     return [...ids].map((id) => {
       const a = mapA.get(id);
@@ -283,16 +303,16 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
     });
   }, [compareBom, compareWith, data.boms]);
 
-  const printBom = (bom: any) => {
+  const printBom = (bom: BillOfMaterials) => {
     try {
       const full = service.getBom(bom.id);
       const ops = service.getBomOperations(bom.id) || [];
-      const wcName = (id: string) => data.workCenters.find((w: any) => w.id === id)?.name || id;
-      const rows = (full.items || []).map((i: any) =>
+      const wcName = (id: string) => data.workCenters.find((center) => center.id === id)?.name || id;
+      const rows = full.items.map((i) =>
         `<tr><td>${i.componentName || i.componentProductId}</td><td>${i.quantity} ${i.unit || ''}</td><td>${i.wastePercent ?? 0}%</td><td>${i.substituteName || '—'}</td></tr>`
       ).join('');
-      const opRows = ops.map((o: any, idx: number) =>
-        `<tr><td>${idx + 1}</td><td>${o.operationName || o.operation_name || ''}</td><td>${wcName(o.workCenterId)}</td><td>${o.setupMinutes ?? o.setup_minutes ?? 0}</td><td>${o.minutesPerUnit ?? o.minutes_per_unit ?? 0}</td><td>${o.laborCount ?? o.labor_count ?? 0}</td></tr>`
+      const opRows = ops.map((o, idx) =>
+        `<tr><td>${idx + 1}</td><td>${o.operationName || ''}</td><td>${wcName(o.workCenterId)}</td><td>${o.setupMinutes ?? 0}</td><td>${o.minutesPerUnit ?? 0}</td><td>${o.laborCount ?? 0}</td></tr>`
       ).join('');
       const win = window.open('', '_blank', 'width=800,height=600');
       if (!win) { toast.error('تعذر فتح نافذة الطباعة.'); return; }
@@ -308,14 +328,14 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         <table><thead><tr><th>#</th><th>العملية</th><th>مركز العمل</th><th>زمن التجهيز (د)</th><th>زمن التشغيل/وحدة (د)</th><th>عدد العمال</th></tr></thead><tbody>${opRows || '<tr><td colspan="6">لا توجد عمليات</td></tr>'}</tbody></table>
         <script>window.onload=()=>{window.print()}</script></body></html>`);
       win.document.close();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر طباعة الوصفة.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر طباعة الوصفة.');
     }
   };
 
   const run = async (action: () => unknown, success: string) => {
     try { await action(); toast.success(success); reload(); }
-    catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
+    catch (error: unknown) { toast.error(error instanceof Error ? error.message : 'تعذر تنفيذ الإجراء.'); }
   };
 
   const itemRow = (item: BomItemDraft, index: number, setter: (list: BomItemDraft[]) => void, list: BomItemDraft[], onSet: (i: number, p: Partial<BomItemDraft>) => void) => (
@@ -328,8 +348,8 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
           placeholder="مكوّن"
           ariaLabel={`استعراض مكون ${index + 1}`}
           onChange={(productId) => {
-            const product = data.products.find((row: any) => row.id === productId);
-            onSet(index, { componentProductId: productId, unit: product?.baseUnit || product?.base_unit || '' });
+            const product = data.products.find((row) => row.id === productId);
+            onSet(index, { componentProductId: productId, unit: product?.baseUnit || '' });
           }}
         />
         <input required type="number" min="0.001" step="0.001" placeholder="الكمية" value={item.quantity} onChange={(e) => onSet(index, { quantity: e.target.value })} className={inputCls} />
@@ -380,7 +400,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         />
         <select required value={op.workCenterId} onChange={(e) => setOp(index, { workCenterId: e.target.value }, list, setter)} className={inputCls}>
           <option value="">مركز العمل</option>
-          {data.workCenters.map((wc: any) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
+          {data.workCenters.map((wc) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
         </select>
         <input type="number" min="0" step="0.1" placeholder="تجهيز (د)" title="زمن التجهيز Setup Time بالدقائق" value={op.setupMinutes} onChange={(e) => setOp(index, { setupMinutes: e.target.value }, list, setter)} className={inputCls} />
         <input required type="number" min="0" step="0.1" placeholder="تشغيل/وحدة (د)" title="زمن التشغيل Run Time بالدقائق لكل وحدة" value={op.minutesPerUnit} onChange={(e) => setOp(index, { minutesPerUnit: e.target.value }, list, setter)} className={inputCls} />
@@ -412,7 +432,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
             <span className="mb-0.5 block text-[10px] font-bold text-muted">الماكينة / مجموعة المعدات</span>
             <select value={op.machineId} onChange={(e) => setOp(index, { machineId: e.target.value }, list, setter)} className="w-full rounded-lg border border-line bg-surface px-2 py-1">
               <option value="">— بدون ربط —</option>
-              {data.workCenters.map((wc: any) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
+              {data.workCenters.map((wc) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
             </select>
           </label>
           {opDetailField('المهارة المطلوبة', 'skillRequired', 'مثال: لحام', op, index, list, setter)}
@@ -440,7 +460,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
               <span
                 key={alert.componentProductId}
                 className={`rounded-full px-3 py-1 text-xs font-bold ${alert.severity === 'OUT' ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}
-                title={alert.usedBy.map((entry: any) => `${entry.bomName} → ${entry.productName}`).join('، ')}
+                title={alert.usedBy.map((entry) => `${entry.bomName} → ${entry.productName}`).join('، ')}
               >
                 {alert.componentName}: متاح {alert.availableQty}{alert.reorderPoint > 0 ? ` / حد ${alert.reorderPoint}` : ''}
               </span>
@@ -478,7 +498,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
           { key: 'cost', header: 'التكلفة التقديرية', render: (bom) => bom.estimatedCost != null ? <b>{bom.estimatedCost.toLocaleString()}</b> : '—' },
           {
             key: 'items', header: 'المكوّنات',
-            render: (bom) => <span className="text-xs text-muted">{(bom.items || []).map((item: any) => `${item.componentName || item.componentProductId} × ${item.quantity}${item.substituteName ? ` (بديل: ${item.substituteName})` : ''}`).join('، ')}</span>,
+            render: (bom) => <span className="text-xs text-muted">{bom.items.map((item) => `${item.componentName || item.componentProductId} × ${item.quantity}${item.substituteName ? ` (بديل: ${item.substituteName})` : ''}`).join('، ')}</span>,
           },
           {
             key: 'actions', header: 'إجراءات',
@@ -659,7 +679,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
                   <tr><th className="px-2 py-1.5">الخامة</th><th className="px-2 py-1.5">الكمية المطلوبة</th><th className="px-2 py-1.5">الوحدة</th></tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {needsResult.map((r: any) => (
+                  {needsResult.map((r) => (
                     <tr key={r.componentProductId}>
                       <td className="px-2 py-1.5">{r.componentName || r.componentProductId}</td>
                       <td className="px-2 py-1.5 font-bold">{r.quantity}</td>
@@ -688,8 +708,8 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
             <select value={compareWith} onChange={(e) => setCompareWith(e.target.value)} className="w-full rounded-lg border border-line px-2 py-1.5">
               <option value="">اختر BOM آخر لنفس المنتج</option>
               {(data.boms || [])
-                .filter((b: any) => b.productId === compareBom?.productId && b.id !== compareBom?.id)
-                .map((b: any) => (
+                .filter((b) => b.productId === compareBom?.productId && b.id !== compareBom?.id)
+                .map((b) => (
                   <option key={b.id} value={b.id}>{b.name} — إصدار {b.version} ({b.status})</option>
                 ))}
             </select>
@@ -701,7 +721,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
                   <tr>
                     <th className="px-2 py-1.5">المكوّن</th>
                     <th className="px-2 py-1.5">{compareBom.name} ({compareBom.version})</th>
-                    <th className="px-2 py-1.5">{(data.boms || []).find((b: any) => b.id === compareWith)?.name} ({(data.boms || []).find((b: any) => b.id === compareWith)?.version})</th>
+                    <th className="px-2 py-1.5">{data.boms.find((b) => b.id === compareWith)?.name} ({data.boms.find((b) => b.id === compareWith)?.version})</th>
                     <th className="px-2 py-1.5">الحالة</th>
                   </tr>
                 </thead>
@@ -719,6 +739,25 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
             </div>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        open={!!rejectTarget}
+        onClose={() => { if (!rejectBusy) setRejectTarget(null); }}
+        title="رفض قائمة المواد"
+        description={`إرجاع «${rejectTarget?.name || ''}» إلى المسودة`}
+        busy={rejectBusy}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-xs" onClick={() => setRejectTarget(null)} disabled={rejectBusy}>إلغاء</button>
+            <button type="button" className="rounded-lg bg-danger px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50" onClick={confirmReject} disabled={rejectBusy}>تأكيد الرفض</button>
+          </div>
+        }
+      >
+        <label className="block text-xs">
+          <span className="mb-1 block font-bold text-ink">سبب الرفض (اختياري)</span>
+          <textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={3} className="w-full rounded-lg border border-line px-2 py-1.5" />
+        </label>
       </Modal>
 
       {routingBom && (

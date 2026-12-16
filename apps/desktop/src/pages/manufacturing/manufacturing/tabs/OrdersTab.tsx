@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { ProductPicker } from '../../../../components/products/ProductPicker';
+import { Modal } from '../../../../components/ui/Modal';
 import { exportToExcel } from '../../../../utils/export/export';
 import { Download, Plus } from 'lucide-react';
 import { statusBadge } from './OverviewTab';
@@ -35,6 +36,7 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
     startDate: '', dueDate: '', branchId: '', warehouseId: '', notes: '',
   });
   const [operations, setOperations] = useState<OperationDraft[]>([]);
+  const [cancelTarget, setCancelTarget] = useState<{ id: string; orderNumber: string } | null>(null);
 
   const activeBoms = data.boms.filter((bom) => bom.status === 'ACTIVE' && (!form.productId || bom.productId === form.productId));
   const companyFilter = searchParams.get('company') || '';
@@ -158,7 +160,7 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
                   {canManage && order.status === 'PLANNED' && (
                     <>
                       <button className="rounded bg-accent-soft px-2 py-1 text-xs text-primary" onClick={() => run(() => service.releaseOrder(order.id), 'تم إصدار الأمر.')}>إصدار</button>
-                      <button className="rounded bg-danger-soft px-2 py-1 text-xs text-danger" onClick={() => { if (window.confirm('إلغاء أمر الإنتاج؟')) run(() => service.cancelOrder(order.id), 'تم إلغاء الأمر.'); }}>إلغاء</button>
+                      <button className="rounded bg-danger-soft px-2 py-1 text-xs text-danger" onClick={() => setCancelTarget({ id: order.id, orderNumber: order.orderNumber })}>إلغاء</button>
                     </>
                   )}
                   {canManage && order.status === 'RELEASED' && (
@@ -229,6 +231,31 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
           </button>
         </form>
       )}
+      <Modal
+        open={!!cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        title="إلغاء أمر الإنتاج"
+        description={cancelTarget ? `هل تريد إلغاء الأمر ${cancelTarget.orderNumber}؟` : undefined}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-xs" onClick={() => setCancelTarget(null)}>عودة</button>
+            <button
+              type="button"
+              className="rounded-lg bg-danger px-3 py-1.5 text-xs font-bold text-white"
+              onClick={() => {
+                if (!cancelTarget) return;
+                const target = cancelTarget;
+                setCancelTarget(null);
+                void run(() => service.cancelOrder(target.id), 'تم إلغاء الأمر.');
+              }}
+            >
+              تأكيد الإلغاء
+            </button>
+          </div>
+        }
+      >
+        <p className="text-sm text-ink-secondary">لن يكون أمر الإنتاج متاحًا لاستكمال التنفيذ بعد إلغائه.</p>
+      </Modal>
     </div>
   );
 };

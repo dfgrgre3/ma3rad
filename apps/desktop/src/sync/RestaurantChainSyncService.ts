@@ -40,7 +40,16 @@ export type RestaurantChainEntityType =
   | 'restaurant_menu_branch_price'
   | 'restaurant_menu_item_exclusion'
   | 'restaurant_price_list'
-  | 'restaurant_price_list_item';
+  | 'restaurant_price_list_item'
+  // Unified wallet across branches: loyalty tiers/balances and gift cards.
+  // Card/loyalty ledgers travel with their balance rows so every branch
+  // converges on the same wallet through the central event log (online sync
+  // is near-real-time; offline events queue in the outbox and flush later).
+  | 'loyalty_tier'
+  | 'restaurant_gift_card'
+  | 'restaurant_gift_card_txn'
+  | 'customer_loyalty'
+  | 'loyalty_transaction';
 
 export interface RestaurantChainEntitySpec {
   entityType: RestaurantChainEntityType;
@@ -168,7 +177,46 @@ export const RESTAURANT_CHAIN_ENTITY_SPECS: Record<RestaurantChainEntityType, Re
     keyColumns: ['list_id', 'product_id'],
     columns: ['list_id', 'product_id', 'price', 'price_minor'],
   },
+  loyalty_tier: {
+    entityType: 'loyalty_tier',
+    table: 'loyalty_tiers',
+    keyColumns: ['id'],
+    columns: ['id', 'name', 'min_points', 'discount_percentage', 'benefits', 'is_active', 'created_at'],
+  },
+  restaurant_gift_card: {
+    entityType: 'restaurant_gift_card',
+    table: 'restaurant_gift_cards',
+    keyColumns: ['id'],
+    columns: ['id', 'code', 'branch_id', 'initial_minor', 'balance_minor', 'status', 'expires_at', 'recipient_name', 'purchaser_name', 'issue_method', 'notes', 'issued_by', 'card_kind', 'recipient_email', 'recipient_phone', 'is_frozen', 'created_at'],
+  },
+  restaurant_gift_card_txn: {
+    entityType: 'restaurant_gift_card_txn',
+    table: 'restaurant_gift_card_txns',
+    keyColumns: ['id'],
+    columns: ['id', 'card_id', 'type', 'amount_minor', 'balance_after_minor', 'order_id', 'invoice_id', 'notes', 'created_by', 'created_at'],
+  },
+  customer_loyalty: {
+    entityType: 'customer_loyalty',
+    table: 'customer_loyalty',
+    keyColumns: ['id'],
+    columns: ['id', 'customer_id', 'current_points', 'total_points_earned', 'total_points_redeemed', 'tier_id', 'joined_at', 'last_activity_at'],
+  },
+  loyalty_transaction: {
+    entityType: 'loyalty_transaction',
+    table: 'loyalty_transactions',
+    keyColumns: ['id'],
+    columns: ['id', 'customer_id', 'type', 'points', 'reference_type', 'reference_id', 'description', 'created_by', 'created_at'],
+  },
 };
+
+/** Wallet entities that make loyalty balances and gift cards usable chain-wide. */
+export const RESTAURANT_CHAIN_WALLET_ENTITY_TYPES: RestaurantChainEntityType[] = [
+  'loyalty_tier',
+  'restaurant_gift_card',
+  'restaurant_gift_card_txn',
+  'customer_loyalty',
+  'loyalty_transaction',
+];
 
 /** FK-safe publish order: parents before attachments. */
 export const RESTAURANT_CHAIN_PUBLISH_ORDER: RestaurantChainEntityType[] = [
@@ -191,6 +239,12 @@ export const RESTAURANT_CHAIN_PUBLISH_ORDER: RestaurantChainEntityType[] = [
   'restaurant_modifier_recipe_item',
   'restaurant_price_list',
   'restaurant_price_list_item',
+  // Unified wallet last: tiers before balances, cards before their ledgers.
+  'loyalty_tier',
+  'restaurant_gift_card',
+  'restaurant_gift_card_txn',
+  'customer_loyalty',
+  'loyalty_transaction',
 ];
 
 export const RESTAURANT_CHAIN_ENTITY_TYPES: readonly RestaurantChainEntityType[] = RESTAURANT_CHAIN_PUBLISH_ORDER;
@@ -407,6 +461,39 @@ export class RestaurantChainSyncService {
     });
 
     return { publishedAt: new Date().toISOString(), total, byEntityType, products };
+  }
+
+  /**
+   * Publish only the unified wallet (loyalty tiers/balances/ledgers and gift
+   * cards/ledgers) from this device to every branch through the central log.
+   * Callable from any branch after it issues/redeems a card or moves points,
+   * so balances converge chain-wide when online (queued offline otherwise).
+   */
+  publishUnifiedWallet(): RestaurantChainPublishResult {
+    const identity = RestaurantChainSyncService.configuredIdentity;
+    if (!identity) throw new Error('Synchronization identity is not configured');
+    const byEntityType: Partial<Record<RestaurantChainEntityType, number>> = {};
+    let total = 0;
+    this.dbManager.executeTransaction((transaction) => {
+      for (const entityType of RESTAURANT_CHAIN_WALLET_ENTITY_TYPES) {
+        const spec = RESTAURANT_CHAIN_ENTITY_SPECS[entityType];
+        const keySelect = spec.keyColumns.map((c) => `"${c}" AS "${snakeToCamel(c)}"`).join(', ');
+        let rows: Array<Record<string, unknown>>;
+        try {
+          rows = transaction.query<Record<string, unknown>>(
+            `SELECT ${keySelect} FROM "${spec.table}" ORDER BY ${spec.keyColumns.map((c) => `"${c}"`).join(', ')}`,
+          );
+        } catch { continue; }
+        let count = 0;
+        for (const row of rows) {
+          const keyValues = spec.keyColumns.map((c) => String(row[snakeToCamel(c)] ?? ''));
+          if (this.capture(transaction, entityType, keyValues, 'UPSERT')) count++;
+        }
+        byEntityType[entityType] = count;
+        total += count;
+      }
+    });
+    return { publishedAt: new Date().toISOString(), total, byEntityType, products: 0 };
   }
 
   registerHandlers(dispatcher: EventDispatcher): void {

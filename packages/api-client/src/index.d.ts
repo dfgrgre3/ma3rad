@@ -17,3 +17,4 @@ export interface CentralApiClient {
 export declare function createCentralApiClient(routeDefinitions: RouteDefinition[]): CentralApiClient;
 export declare function normalizeOrigin(value: unknown, allowLocalHttp?: boolean): string | null;
 export declare function sanitizeCentralHeaders(headers?: Record<string, unknown>): Record<string, string>;
+export declare const TRACE_ID_PATTERN: RegExp;

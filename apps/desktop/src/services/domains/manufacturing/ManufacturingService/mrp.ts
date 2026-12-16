@@ -502,7 +502,7 @@ export class MrpModule {
     );
   }
 
-  public createMpsEntry(input: CreateMpsEntryDTO): MpsEntry {
+  public async createMpsEntry(input: CreateMpsEntryDTO): Promise<MpsEntry> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create', 'manufacturing.bom.manage']);
     if (!input.productId) throw new Error('يجب اختيار المنتج.');
@@ -550,18 +550,20 @@ export class MrpModule {
     const id = `mps_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
     const siteId = input.siteId?.trim() || this.ctx.siteIdForBranch(branchId);
-    this.ctx.db.run(
-      `INSERT INTO manufacturing_mps_entries
-        (id, product_id, bom_id, quantity, warehouse_id, branch_id, site_id, need_date, source, status, notes, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL', 'OPEN', ?, ?, ?)`,
-      [id, input.productId, bomId, Number(input.quantity), warehouseId, branchId, siteId, input.needDate,
-       input.notes?.trim() || null, actor.id, now]
-    );
-    this.ctx.audit('إنشاء طلب إنتاج رئيسي (MPS)', id, { productId: input.productId, quantity: input.quantity, needDate: input.needDate });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `INSERT INTO manufacturing_mps_entries
+          (id, product_id, bom_id, quantity, warehouse_id, branch_id, site_id, need_date, source, status, notes, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL', 'OPEN', ?, ?, ?)`,
+        [id, input.productId, bomId, Number(input.quantity), warehouseId, branchId, siteId, input.needDate,
+         input.notes?.trim() || null, actor.id, now]
+      );
+      this.ctx.audit('إنشاء طلب إنتاج رئيسي (MPS)', id, { productId: input.productId, quantity: input.quantity, needDate: input.needDate });
+    });
     return this.getMpsEntries().find((entry) => entry.id === id)!;
   }
 
-  public cancelMpsEntry(id: string): MpsEntry {
+  public async cancelMpsEntry(id: string): Promise<MpsEntry> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     const entry = this.getMpsEntries().find((row) => row.id === id);
@@ -569,11 +571,13 @@ export class MrpModule {
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create', 'manufacturing.orders.view']);
     if (entry.branchId) this.ctx.branchAccess.requireBranchAccess(entry.branchId, actor);
     if (entry.status === 'CANCELLED') throw new Error('طلب الإنتاج الرئيسي ملغى بالفعل.');
-    this.ctx.db.run(
-      `UPDATE manufacturing_mps_entries SET status = 'CANCELLED' WHERE id = ?`,
-      [id]
-    );
-    this.ctx.audit('إلغاء طلب إنتاج رئيسي (MPS)', id, {});
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `UPDATE manufacturing_mps_entries SET status = 'CANCELLED' WHERE id = ?`,
+        [id]
+      );
+      this.ctx.audit('إلغاء طلب إنتاج رئيسي (MPS)', id, {});
+    });
     return this.getMpsEntries().find((row) => row.id === id)!;
   }
 
@@ -891,7 +895,7 @@ export class MrpModule {
    * open purchase orders. Every row carries pegging back to its demand.
    * `persist` stores the run record (id, date, site, params, snapshot).
    */
-  public runMultiLevelMrp(params: MrpRunParams = {}, persist = true): MrpRunRecord {
+  public async runMultiLevelMrp(params: MrpRunParams = {}, persist = true): Promise<MrpRunRecord> {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.bom.view']);
     if (persist) { this.ctx.guardWrites(); }
     this.boms.ensureMrpSchema();
@@ -1084,13 +1088,15 @@ export class MrpModule {
       createdBy: actor.id, createdAt: now, result,
     };
     if (persist) {
-      this.ctx.db.run(
-        `INSERT INTO mrp_runs (id, run_date, site_id, params, result, planned_orders_count, material_needs_count, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [record.id, record.runDate, record.siteId, JSON.stringify(params), JSON.stringify(result),
-         record.plannedOrdersCount, record.materialNeedsCount, actor.id, now]
-      );
-      this.ctx.audit('تشغيل MRP متعدد المستويات', record.id, { planned: record.plannedOrdersCount, materials: record.materialNeedsCount });
+      await this.ctx.db.executeDurableTransaction(async (db) => {
+        db.run(
+          `INSERT INTO mrp_runs (id, run_date, site_id, params, result, planned_orders_count, material_needs_count, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [record.id, record.runDate, record.siteId, JSON.stringify(params), JSON.stringify(result),
+           record.plannedOrdersCount, record.materialNeedsCount, actor.id, now]
+        );
+        this.ctx.audit('تشغيل MRP متعدد المستويات', record.id, { planned: record.plannedOrdersCount, materials: record.materialNeedsCount });
+      });
     }
     return record;
   }

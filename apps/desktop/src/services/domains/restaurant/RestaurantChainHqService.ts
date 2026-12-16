@@ -191,6 +191,15 @@ export class RestaurantChainHqService {
     return result;
   }
 
+  /** Publish the unified wallet (loyalty tiers/balances/ledgers + gift cards/ledgers) to all branches. */
+  public publishUnifiedWallet(): RestaurantChainPublishResult {
+    this.requirePermission('restaurant.chain.manage');
+    if (!RestaurantChainSyncService.isConfigured()) {
+      throw new Error('مزامنة الفروع غير مهيأة على هذا الجهاز — اربط الجهاز بالخادم المركزي أولًا من مركز مزامنة الفروع.');
+    }
+    return this.chainSync.publishUnifiedWallet();
+  }
+
   /** Toggle/enable a restaurant chain entity's sync policy (head-office device only, enforced by SyncPolicyService). */
   public setEntityPolicy(
     entityType: string,

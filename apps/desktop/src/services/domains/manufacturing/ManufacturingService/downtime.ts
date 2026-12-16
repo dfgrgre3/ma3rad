@@ -101,7 +101,7 @@ export class DowntimeModule {
     ).map((r: any) => ({ ...r, isActive: !!r.isActive }));
   }
 
-  public saveReasonCode(input: SaveDowntimeReasonCodeDTO): DowntimeReasonCode {
+  public async saveReasonCode(input: SaveDowntimeReasonCodeDTO): Promise<DowntimeReasonCode> {
     this.ctx.guardWrites();
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.maintenance.manage']);
     ensureOeeDepthSchema(this.ctx.db);
@@ -127,23 +127,25 @@ export class DowntimeModule {
     if (dup) throw new Error('رمز السبب مستخدم بالفعل.');
     const id = input.id || `drc_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const existing = this.ctx.db.query<{ id: string }>(`SELECT id FROM downtime_reason_codes WHERE id = ?`, [id])[0];
-    if (existing) {
-      this.ctx.db.run(
-        `UPDATE downtime_reason_codes SET parent_id = ?, code = ?, name = ?, loss_category = ?, downtime_type = ?, is_active = ?, sort_order = ? WHERE id = ?`,
-        [parentId, code, name, input.lossCategory || null, input.downtimeType || null, input.isActive === false ? 0 : 1, input.sortOrder ?? 0, id]
-      );
-    } else {
-      this.ctx.db.run(
-        `INSERT INTO downtime_reason_codes (id, parent_id, code, name, loss_category, downtime_type, is_active, sort_order, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, parentId, code, name, input.lossCategory || null, input.downtimeType || null, input.isActive === false ? 0 : 1, input.sortOrder ?? 0, new Date().toISOString()]
-      );
-    }
-    this.ctx.audit('حفظ سبب توقف', id, { code, name, parentId });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      if (existing) {
+        db.run(
+          `UPDATE downtime_reason_codes SET parent_id = ?, code = ?, name = ?, loss_category = ?, downtime_type = ?, is_active = ?, sort_order = ? WHERE id = ?`,
+          [parentId, code, name, input.lossCategory || null, input.downtimeType || null, input.isActive === false ? 0 : 1, input.sortOrder ?? 0, id]
+        );
+      } else {
+        db.run(
+          `INSERT INTO downtime_reason_codes (id, parent_id, code, name, loss_category, downtime_type, is_active, sort_order, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [id, parentId, code, name, input.lossCategory || null, input.downtimeType || null, input.isActive === false ? 0 : 1, input.sortOrder ?? 0, new Date().toISOString()]
+        );
+      }
+      this.ctx.audit('حفظ سبب توقف', id, { code, name, parentId });
+    });
     return this.getReasonCodes(true).find((r) => r.id === id)!;
   }
 
-  public recordDowntime(input: CreateDowntimeDTO): DowntimeRecord {
+  public async recordDowntime(input: CreateDowntimeDTO): Promise<DowntimeRecord> {
     this.ctx.guardWrites();
     ensureOeeDepthSchema(this.ctx.db);
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.maintenance.manage']);
@@ -211,23 +213,25 @@ export class DowntimeModule {
 
     const id = `dt_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
-    this.ctx.db.run(
-      `INSERT INTO manufacturing_downtime
-        (id, work_center_id, operation_id, production_order_id, minutes, reason,
-         downtime_type, cmms_breakdown_id, started_at, ended_at, branch_id, site_id, created_by, created_at, reason_code_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id, input.workCenterId || null, input.operationId || null, input.productionOrderId || null,
-        minutes, reason,
-        downtimeType, input.cmmsBreakdownId || null,
-        input.startedAt || null, input.endedAt || null,
-        branchId, siteId, actor.id, now, input.reasonCodeId || null,
-      ]
-    );
-    this.ctx.audit('تسجيل توقف إنتاج', id, {
-      workCenterId: input.workCenterId || null,
-      minutes,
-      reason: input.reason || null,
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `INSERT INTO manufacturing_downtime
+          (id, work_center_id, operation_id, production_order_id, minutes, reason,
+           downtime_type, cmms_breakdown_id, started_at, ended_at, branch_id, site_id, created_by, created_at, reason_code_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, input.workCenterId || null, input.operationId || null, input.productionOrderId || null,
+          minutes, reason,
+          downtimeType, input.cmmsBreakdownId || null,
+          input.startedAt || null, input.endedAt || null,
+          branchId, siteId, actor.id, now, input.reasonCodeId || null,
+        ]
+      );
+      this.ctx.audit('تسجيل توقف إنتاج', id, {
+        workCenterId: input.workCenterId || null,
+        minutes,
+        reason: input.reason || null,
+      });
     });
     return this.getDowntimeRecord(id);
   }

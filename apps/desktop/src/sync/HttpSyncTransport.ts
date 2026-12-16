@@ -5,6 +5,7 @@ import type {
   SyncPushResult,
   SyncTransport,
 } from '../types/sync/index.ts';
+import { createTraceId } from '../utils/shared/trace.ts';
 
 export interface HttpSyncTransportOptions {
   /** Base URL of the central-server (e.g. 'https://api.example.com' or '' for same-origin). */
@@ -23,6 +24,8 @@ export interface HttpSyncTransportOptions {
   pullPath?: string;
   /** Snapshot endpoint path (defaults to '/api/v1/tenant/v1/sync/snapshot'). */
   snapshotPath?: string;
+  /** Per-request timeout; aborted requests surface as SYNC_TIMEOUT with a trace id. */
+  timeoutMs?: number;
 }
 
 /**
@@ -38,6 +41,7 @@ export class HttpSyncTransport implements SyncTransport {
   private readonly pushPath: string;
   private readonly pullPath: string;
   private readonly snapshotPath: string;
+  private readonly timeoutMs: number;
 
   constructor(options: HttpSyncTransportOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -48,6 +52,44 @@ export class HttpSyncTransport implements SyncTransport {
     this.pushPath = options.pushPath ?? '/api/v1/tenant/v1/sync/push';
     this.pullPath = options.pullPath ?? '/api/v1/tenant/v1/sync/pull';
     this.snapshotPath = options.snapshotPath ?? '/api/v1/tenant/v1/sync/snapshot';
+    this.timeoutMs = Number.isFinite(options.timeoutMs) && (options.timeoutMs as number) > 0
+      ? (options.timeoutMs as number)
+      : 15_000;
+  }
+
+  /**
+   * Single outbound sync request: attaches X-Request-Id and enforces the
+   * timeout so a hung network never blocks the sync loop forever.
+   */
+  private async send(label: string, url: string, init: RequestInit, allowNotFound = false): Promise<Response> {
+    const traceId = createTraceId('trc');
+    const headers = { ...(init.headers as Record<string, string> | undefined), 'X-Request-Id': traceId };
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        ...init,
+        headers,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (error) {
+      const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+      const message = timedOut
+        ? `${label} timed out after ${this.timeoutMs}ms [trace ${traceId}]`
+        : `${label} failed [trace ${traceId}]: ${error instanceof Error ? error.message : String(error)}`;
+      throw Object.assign(new Error(message), {
+        traceId,
+        code: timedOut ? 'SYNC_TIMEOUT' : 'SYNC_REQUEST_FAILED',
+      });
+    }
+    if (allowNotFound && response.status === 404) return response;
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw Object.assign(
+        new Error(`${label} failed (${response.status}): ${text || response.statusText} [trace ${traceId}]`),
+        { status: response.status, traceId },
+      );
+    }
+    return response;
   }
 
   private async buildHeaders(): Promise<Record<string, string>> {
@@ -73,16 +115,11 @@ export class HttpSyncTransport implements SyncTransport {
     }
 
     const headers = await this.buildHeaders();
-    const response = await this.fetchImpl(`${this.baseUrl}${this.pushPath}`, {
+    const response = await this.send('Sync push', `${this.baseUrl}${this.pushPath}`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ events }),
     });
-
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new Error(`Sync push failed (${response.status}): ${text || response.statusText}`);
-    }
 
     return (await response.json()) as SyncPushResult;
   }
@@ -92,15 +129,11 @@ export class HttpSyncTransport implements SyncTransport {
     const params = new URLSearchParams({ scope, limit: String(limit) });
     if (cursor) params.set('cursor', cursor);
     if (pin) params.set('pin', pin);
-    const response = await this.fetchImpl(`${this.baseUrl}${this.snapshotPath}?${params.toString()}`, {
+    const response = await this.send('Sync snapshot', `${this.baseUrl}${this.snapshotPath}?${params.toString()}`, {
       method: 'GET',
       headers,
-    });
+    }, true);
     if (response.status === 404) return null; // server predates snapshots
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new Error(`Sync snapshot failed (${response.status}): ${text || response.statusText}`);
-    }
     return (await response.json()) as SyncSnapshotResult;
   }
 
@@ -116,15 +149,10 @@ export class HttpSyncTransport implements SyncTransport {
       params.set('cursor', cursor);
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl}${this.pullPath}?${params.toString()}`, {
+    const response = await this.send('Sync pull', `${this.baseUrl}${this.pullPath}?${params.toString()}`, {
       method: 'GET',
       headers,
     });
-
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new Error(`Sync pull failed (${response.status}): ${text || response.statusText}`);
-    }
 
     return (await response.json()) as SyncPullResult;
   }

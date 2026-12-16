@@ -8,7 +8,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 
-const { requestContext, requireHttps } = require('./middleware/request');
+const { requestContext, requestObserver, requireHttps } = require('./middleware/request');
 const { ipBanGuard } = require('./middleware/ipBan');
 const { createRateLimiter } = require('./middleware/rateLimit');
 const { notFoundHandler, errorHandler } = require('./middleware/errors');
@@ -56,6 +56,7 @@ function createApp() {
 
   app.use(express.json({ limit: '256kb' }));
   app.use(requestContext);
+  app.use(requestObserver);
   app.use(requireHttps);
   // Installed globally on purpose: `app.use('/api/v1', fn)` strips the mount
   // prefix before the handler runs, so `req.path` no longer starts with it.

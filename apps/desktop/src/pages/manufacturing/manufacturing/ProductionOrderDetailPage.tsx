@@ -7,14 +7,16 @@ import {
 } from 'lucide-react';
 import { printWorkOrder, printMaterialIssueSlip, printFinishedGoodsReceipt } from '../../../utils/manufacturing/printProductionDocs';
 import {
-  ManufacturingService, type ProductionOrder, type ProductionOrderRelatedDocument,
+  ManufacturingService, type ProductionOrder, type ProductionOrderCost, type ProductionOrderMaterial,
+  type ProductionOrderOperation, type ProductionOrderRelatedDocument,
 } from '../../../services/domains/manufacturing/ManufacturingService';
+import type { OrderTraceability, ProductionPriority } from '../../../services/domains/manufacturing/ManufacturingService/types';
 import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
 import { OperationsShiftService } from '../../../services/domains/operations/OperationsShiftService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
-import { DataTable } from '../../../components/ui/DataTable';
+import { DataTable, type DataTableColumn } from '../../../components/ui/DataTable';
 import { Modal } from '../../../components/ui/Modal';
 import { DocumentDetailShell, type DocumentShellAction } from '../../../components/documents/DocumentDetailShell';
 import {
@@ -72,13 +74,13 @@ const Info: React.FC<{ label: string; value: string; sub?: string }> = ({ label,
 );
 
 type OrderActionModal =
-  | { kind: 'consume'; material: any }
-  | { kind: 'completeOp'; operation: any }
-  | { kind: 'skipOp'; operation: any }
-  | { kind: 'downtime'; operation: any; order: any }
-  | { kind: 'reject'; order: any }
-  | { kind: 'receive'; order: any }
-  | { kind: 'editOrder'; order: any };
+  | { kind: 'consume'; material: ProductionOrderMaterial }
+  | { kind: 'completeOp'; operation: ProductionOrderOperation }
+  | { kind: 'skipOp'; operation: ProductionOrderOperation }
+  | { kind: 'downtime'; operation: ProductionOrderOperation; order: ProductionOrder }
+  | { kind: 'reject'; order: ProductionOrder }
+  | { kind: 'receive'; order: ProductionOrder }
+  | { kind: 'editOrder'; order: ProductionOrder };
 
 /**
  * Production order detail page — full-page counterpart of the OrdersTab
@@ -95,12 +97,12 @@ export const ProductionOrderDetailPage: React.FC = () => {
   const canExport = can('manufacturing.export') || can('manufacturing.view');
 
   const [order, setOrder] = useState<ProductionOrder | null>(null);
-  const [cost, setCost] = useState<any>(null);
-  const [trace, setTrace] = useState<any>(null);
+  const [cost, setCost] = useState<ProductionOrderCost | null>(null);
+  const [trace, setTrace] = useState<OrderTraceability | null>(null);
   const [auditTrail, setAuditTrail] = useState<Array<{ id: string; action: string; userName: string | null; details: string | null; createdAt: string }>>([]);
   const [related, setRelated] = useState<ProductionOrderRelatedDocument[]>([]);
-  const [employees, setEmployees] = useState<any[]>([]);
-  const [progress, setProgress] = useState<any>(null);
+  const [employees, setEmployees] = useState<ReturnType<typeof EmployeeService.getAll>>([]);
+  const [progress, setProgress] = useState<ReturnType<ManufacturingService['getSalesOrderProductionProgress']> | null>(null);
   const [qcHeld, setQcHeld] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +110,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
   const [modalQty, setModalQty] = useState('');
   const [modalReason, setModalReason] = useState('');
   const [modalBusy, setModalBusy] = useState(false);
-  const [editOrderForm, setEditOrderForm] = useState({ priority: 'MEDIUM', startDate: '', dueDate: '', notes: '' });
+  const [editOrderForm, setEditOrderForm] = useState<{ priority: ProductionPriority; startDate: string; dueDate: string; notes: string }>({ priority: 'MEDIUM', startDate: '', dueDate: '', notes: '' });
 
   const load = useCallback(() => {
     if (!id) return;
@@ -123,9 +125,9 @@ export const ProductionOrderDetailPage: React.FC = () => {
       try { setRelated(service.getRelatedDocuments(id)); } catch { setRelated([]); }
       try { setQcHeld(service.getQcHeldQuantity(id)); } catch { setQcHeld(0); }
       setProgress(full?.salesOrderId ? service.getSalesOrderProductionProgress(full.salesOrderId) : null);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setOrder(null);
-      setError(err?.message || 'أمر الإنتاج غير موجود.');
+      setError(err instanceof Error ? err.message : 'أمر الإنتاج غير موجود.');
     } finally {
       setLoading(false);
     }
@@ -141,7 +143,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
 
   const run = async (action: () => unknown, success: string) => {
     try { await action(); toast.success(success); load(); }
-    catch (error: any) { toast.error(error?.message || 'تعذر تنفيذ الإجراء.'); }
+    catch (error: unknown) { toast.error(error instanceof Error ? error.message : 'تعذر تنفيذ الإجراء.'); }
   };
 
   const openActionModal = (state: OrderActionModal, qty = '') => {
@@ -150,41 +152,41 @@ export const ProductionOrderDetailPage: React.FC = () => {
     setModalReason('');
   };
 
-  const consume = (material: any) => {
+  const consume = (material: ProductionOrderMaterial) => {
     const remaining = Number(material.plannedQty) - Number(material.consumedQty);
     if (remaining <= 0) return;
     openActionModal({ kind: 'consume', material }, String(remaining));
   };
 
-  const completeOperation = (operation: any) => {
+  const completeOperation = (operation: ProductionOrderOperation) => {
     openActionModal({ kind: 'completeOp', operation }, String(operation.plannedMinutes || 0));
   };
 
-  const startOperation = (operation: any) => {
+  const startOperation = (operation: ProductionOrderOperation) => {
     run(() => service.startOperation(operation.id), 'تم تشغيل العملية.');
   };
 
-  const skipOperation = (operation: any) => {
+  const skipOperation = (operation: ProductionOrderOperation) => {
     openActionModal({ kind: 'skipOp', operation });
   };
 
-  const recordOperationDowntime = (operation: any, ord: any) => {
+  const recordOperationDowntime = (operation: ProductionOrderOperation, ord: ProductionOrder) => {
     openActionModal({ kind: 'downtime', operation, order: ord }, '30');
   };
 
-  const requestApproval = (ord: any) => {
+  const requestApproval = (ord: ProductionOrder) => {
     run(() => service.requestOrderApproval(ord.id), 'تم إرسال طلب الاعتماد.');
   };
 
-  const approveOrder = (ord: any) => {
+  const approveOrder = (ord: ProductionOrder) => {
     run(() => service.approveProductionOrder(ord.id), 'تم اعتماد أمر الإنتاج.');
   };
 
-  const rejectOrder = (ord: any) => {
+  const rejectOrder = (ord: ProductionOrder) => {
     openActionModal({ kind: 'reject', order: ord });
   };
 
-  const openEditOrder = (ord: any) => {
+  const openEditOrder = (ord: ProductionOrder) => {
     setEditOrderForm({
       priority: ord.priority || 'MEDIUM',
       startDate: ord.startDate || '',
@@ -194,7 +196,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
     openActionModal({ kind: 'editOrder', order: ord });
   };
 
-  const openReceive = (ord: any) => {
+  const openReceive = (ord: ProductionOrder) => {
     const produced = Number(ord.producedQty || 0);
     const remaining = Number(ord.quantity) - produced;
     openActionModal({ kind: 'receive', order: ord }, String(Math.max(0, remaining)));
@@ -235,7 +237,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
         toast.success(partial ? 'تم تسجيل استلام إنتاج جزئي.' : 'تم إكمال الأمر.');
       } else if (actionModal.kind === 'editOrder') {
         await service.updateProductionOrder(actionModal.order.id, {
-          priority: editOrderForm.priority as any,
+          priority: editOrderForm.priority,
           startDate: editOrderForm.startDate || null,
           dueDate: editOrderForm.dueDate || null,
           notes: editOrderForm.notes || null,
@@ -244,8 +246,8 @@ export const ProductionOrderDetailPage: React.FC = () => {
       }
       setActionModal(null);
       load();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تنفيذ الإجراء.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تنفيذ الإجراء.');
     } finally {
       setModalBusy(false);
     }
@@ -278,7 +280,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
     return { title: 'تخطي العملية', showReason: true };
   };
 
-  const assignOperator = (operation: any, employeeId: string) => {
+  const assignOperator = (operation: ProductionOrderOperation, employeeId: string) => {
     run(() => service.setOperationOperator(operation.id, employeeId || null), 'تم تعيين المشغّل.');
   };
 
@@ -360,18 +362,18 @@ export const ProductionOrderDetailPage: React.FC = () => {
 
   /* ---------------- Tabs ---------------- */
 
-  const materialsColumns = [
+  const materialsColumns: DataTableColumn<ProductionOrderMaterial>[] = [
     {
       key: 'product', header: 'المادة',
-      render: (m: any) => <span className="font-bold text-ink">{m.productName || m.productId}</span>,
+      render: (m) => <span className="font-bold text-ink">{m.productName || m.productId}</span>,
     },
-    { key: 'planned', header: 'مخطط', render: (m: any) => <span className="font-mono">{m.plannedQty}</span> },
-    { key: 'reserved', header: 'محجوز', render: (m: any) => <span className="font-mono">{m.reservedQty || 0}</span> },
-    { key: 'consumed', header: 'مصروف', render: (m: any) => <span className="font-mono">{m.consumedQty}</span> },
-    { key: 'status', header: 'الحالة', render: (m: any) => <StatusBadge status={m.status} label={MAT_STATUS_LABELS[m.status] || m.status} /> },
+    { key: 'planned', header: 'مخطط', render: (m) => <span className="font-mono">{m.plannedQty}</span> },
+    { key: 'reserved', header: 'محجوز', render: (m) => <span className="font-mono">{m.reservedQty || 0}</span> },
+    { key: 'consumed', header: 'مصروف', render: (m) => <span className="font-mono">{m.consumedQty}</span> },
+    { key: 'status', header: 'الحالة', render: (m) => <StatusBadge status={m.status} label={MAT_STATUS_LABELS[m.status] || m.status} /> },
     {
       key: 'action', header: '',
-      render: (m: any) => (
+      render: (m) => (
         canManage && order && !['COMPLETED', 'CANCELLED'].includes(order.status)
         && Number(m.consumedQty) < Number(m.plannedQty) ? (
           <button className="rounded bg-accent-soft px-2 py-0.5 text-xs text-primary" onClick={() => consume(m)}>صرف</button>
@@ -380,21 +382,21 @@ export const ProductionOrderDetailPage: React.FC = () => {
     },
   ];
 
-  const operationsColumns = [
+  const operationsColumns: DataTableColumn<ProductionOrderOperation>[] = [
     {
       key: 'wc', header: 'مركز العمل',
-      render: (op: any) => (
+      render: (op) => (
         <span>
           {op.operationName || op.workCenterName || op.workCenterId}
           {op.qcPoints && <span className="mr-1 rounded bg-warning-soft px-1 text-[9px] font-bold text-warning" title={op.qcPoints}>QC</span>}
         </span>
       ),
     },
-    { key: 'planned', header: 'مخطط (د)', render: (op: any) => <span className="font-mono">{op.plannedMinutes}</span> },
-    { key: 'actual', header: 'فعلي (د)', render: (op: any) => <span className="font-mono">{op.actualMinutes}</span> },
+    { key: 'planned', header: 'مخطط (د)', render: (op) => <span className="font-mono">{op.plannedMinutes}</span> },
+    { key: 'actual', header: 'فعلي (د)', render: (op) => <span className="font-mono">{op.actualMinutes}</span> },
     {
       key: 'operator', header: 'المشغّل',
-      render: (op: any) => (
+      render: (op) => (
         canManage && order?.status === 'IN_PROGRESS' ? (
           <select
             value={op.operatorId || ''}
@@ -402,15 +404,15 @@ export const ProductionOrderDetailPage: React.FC = () => {
             className="rounded border border-line px-1 py-0.5 text-xs"
           >
             <option value="">—</option>
-            {employees.map((emp: any) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
+            {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
           </select>
         ) : (op.operatorName || '—')
       ),
     },
-    { key: 'status', header: 'الحالة', render: (op: any) => <StatusBadge status={op.status} label={OP_STATUS_LABELS[op.status] || op.status} /> },
+    { key: 'status', header: 'الحالة', render: (op) => <StatusBadge status={op.status} label={OP_STATUS_LABELS[op.status] || op.status} /> },
     {
       key: 'action', header: '',
-      render: (op: any) => {
+      render: (op) => {
         if (!canManage || order?.status !== 'IN_PROGRESS') return null;
         if (op.status === 'PENDING') {
           return (
@@ -511,7 +513,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
           <p className="text-xs text-muted">لا توجد مواد معرفة.</p>
         ) : (
           <div className="border border-line rounded-xl overflow-x-auto">
-            <DataTable ariaLabel="مواد أمر الإنتاج" rows={order.materials} rowKey={(m: any) => String(m.id)} dense minWidth={650} tableClassName="text-[11px]" columns={materialsColumns} />
+            <DataTable ariaLabel="مواد أمر الإنتاج" rows={order.materials} rowKey={(material) => String(material.id)} dense minWidth={650} tableClassName="text-[11px]" columns={materialsColumns} />
           </div>
         )}
       </div>
@@ -521,23 +523,22 @@ export const ProductionOrderDetailPage: React.FC = () => {
           <p className="text-xs text-muted">لا توجد عمليات معرفة.</p>
         ) : (
           <div className="border border-line rounded-xl overflow-x-auto">
-            <DataTable ariaLabel="عمليات أمر الإنتاج" rows={order.operations} rowKey={(op: any) => String(op.id)} dense minWidth={750} tableClassName="text-[11px]" columns={operationsColumns} />
+            <DataTable ariaLabel="عمليات أمر الإنتاج" rows={order.operations} rowKey={(operation) => String(operation.id)} dense minWidth={750} tableClassName="text-[11px]" columns={operationsColumns} />
           </div>
         )}
       </div>
       {/* Shift assignment */}
       {canManage && ['PLANNED', 'RELEASED'].includes(order.status) && (() => {
-        const ord = order as any;
-        const openShift = openShiftFor(ord.branchId);
+        const openShift = openShiftFor(order.branchId);
         if (!openShift) {
-          return ord.operationShiftId
-            ? <div className="text-xs text-muted">مرتبط بورديات التشغيل: {ord.operationShiftId}</div>
+          return order.operationShiftId
+            ? <div className="text-xs text-muted">مرتبط بورديات التشغيل: {order.operationShiftId}</div>
             : null;
         }
         return (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-muted">وردية مفتوحة: {openShift.definitionName || openShift.shiftNumber}</span>
-            {order.status === 'RELEASED' && !ord.operationShiftId && (
+            {order.status === 'RELEASED' && !order.operationShiftId && (
               <button className="rounded bg-accent-soft px-2 py-0.5 text-primary font-bold" onClick={() => run(() => service.assignOrderToShift(order.id, openShift.id), 'تم ربط الأمر بالوردية.')}>ربط بالوردية</button>
             )}
             {order.status === 'RELEASED' && (
@@ -555,7 +556,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
         <div>
           <h4 className="mb-2 text-xs font-black text-ink">التشغيلات المنتجة</h4>
           <div className="space-y-1">
-            {trace.producedBatches.map((b: any) => (
+            {trace.producedBatches.map((b) => (
               <div key={b.id} className="flex items-center justify-between bg-surface border border-line rounded-xl px-3 py-2 text-xs">
                 <span className="font-mono font-bold text-ink">{b.batchNumber}</span>
                 <span className="text-muted">{b.quantityRemaining}/{b.quantity} متبقٍ{b.productionDate ? ` • ${b.productionDate}` : ''}</span>
@@ -568,7 +569,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
         <div>
           <h4 className="mb-2 text-xs font-black text-ink">الخامات ومصادرها</h4>
           <div className="space-y-1">
-            {trace.materials.map((m: any, idx: number) => (
+            {trace.materials.map((m, idx) => (
               <div key={idx} className="bg-surface border border-line rounded-xl px-3 py-2 text-xs">
                 <div className="font-bold text-ink">{m.componentName} — {m.quantity}</div>
                 <div className="text-[10px] text-muted mt-0.5">
@@ -585,7 +586,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
         <div>
           <h4 className="mb-2 text-xs font-black text-ink flex items-center gap-1"><User className="w-3.5 h-3.5" /> المشغلون</h4>
           <div className="flex flex-wrap gap-2">
-            {trace.operators.map((o: any) => (
+            {trace.operators.map((o) => (
               <span key={o.employeeId} className="rounded-full bg-surface-sunken px-3 py-1 text-xs font-bold text-ink-secondary">
                 {o.name} ({o.minutes} د)
               </span>
@@ -597,7 +598,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
         <div>
           <h4 className="mb-2 text-xs font-black text-ink">فحوصات الجودة</h4>
           <div className="space-y-1">
-            {trace.qualityChecks.map((q: any) => (
+            {trace.qualityChecks.map((q) => (
               <div key={q.id} className="flex items-center justify-between bg-surface border border-line rounded-xl px-3 py-2 text-xs">
                 <span className="font-bold text-ink">{q.inspectionType}</span>
                 <span className="text-muted">
@@ -614,7 +615,7 @@ export const ProductionOrderDetailPage: React.FC = () => {
         <div>
           <h4 className="mb-2 text-xs font-black text-ink">أوامر إعادة العمل</h4>
           <div className="space-y-1">
-            {trace.reworkOrders.map((r: any) => (
+            {trace.reworkOrders.map((r) => (
               <button key={r.id} onClick={() => navigate(`/manufacturing/orders/${r.id}`)} className="w-full flex items-center justify-between bg-accent-soft border border-accent-border rounded-xl px-3 py-2 text-xs hover:opacity-80">
                 <span className="font-mono font-bold text-primary">{r.orderNumber}</span>
                 <span className="text-primary">{r.quantity} — {STATUS_LABELS[r.status] || r.status}</span>

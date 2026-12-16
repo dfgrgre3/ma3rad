@@ -142,11 +142,11 @@ test('MES-03: generate from history, scenarios, adjust, approve supersedes, impo
   db.run(
     `INSERT OR REPLACE INTO order_items (id, order_id, product_id, product_name, grade, quantity_m2, unit_price, total_price)
      VALUES ('oi_fpd', 'ord_fpd', ?, 'P', 'A', 20, 0, 0)`, [product]);
-  assert.throws(() => fc.convertToMps(base.id), /اعتماد/, 'superseded forecast cannot convert');
-  const res = fc.convertToMps(base2.id);
+  await assert.rejects(fc.convertToMps(base.id), /اعتماد/, 'superseded forecast cannot convert');
+  const res = await fc.convertToMps(base2.id);
   assert.equal(res.created.length, 1);
   assert.equal(res.created[0].quantity, 40, '60 forecast − 20 confirmed');
-  const again = fc.convertToMps(base2.id);
+  const again = await fc.convertToMps(base2.id);
   assert.equal(again.created.length, 0);
   assert.match(again.skipped[0].reason, /محوّل/);
 });

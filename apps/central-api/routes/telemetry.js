@@ -63,6 +63,7 @@ router.post('/errors', async (req, res, next) => {
     const fingerprint = fingerprintFor({ title, issueType, deviceId });
     const sev = normalizeSeverity(severity);
     const now = nowIso();
+    const traceId = req.requestId || null;
     const existing = await db.get('SELECT * FROM platform_error_reports WHERE fingerprint = ?', [fingerprint]);
 
     if (existing) {
@@ -71,30 +72,31 @@ router.post('/errors', async (req, res, next) => {
         `UPDATE platform_error_reports SET occurrences = occurrences + 1, last_seen_at = ?,
            severity = ?, description = COALESCE(?, description), stack = COALESCE(?, stack),
            app_version = COALESCE(?, app_version), os = COALESCE(?, os),
-           tenant_id = COALESCE(tenant_id, ?), device_id = COALESCE(device_id, ?), updated_at = ?
+           tenant_id = COALESCE(tenant_id, ?), device_id = COALESCE(device_id, ?),
+           trace_id = COALESCE(?, trace_id), updated_at = ?
          WHERE id = ?`,
         [now, mergedSeverity,
          description ? String(description).slice(0, 4000) : null,
          stackTrace ? String(stackTrace).slice(0, 8000) : null,
          appVersion || null, os || null,
-         tenantId, deviceId || null, now, existing.id]
+         tenantId, deviceId || null, traceId, now, existing.id]
       );
-      return res.status(200).json({ success: true, data: { id: existing.id, occurrences: existing.occurrences + 1 } });
+      return res.status(200).json({ success: true, data: { id: existing.id, occurrences: existing.occurrences + 1 }, requestId: req.requestId });
     }
 
     const id = `err_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     await db.run(
       `INSERT INTO platform_error_reports
-        (id, tenant_id, device_id, fingerprint, title, description, stack, issue_type, severity,
+        (id, tenant_id, device_id, trace_id, fingerprint, title, description, stack, issue_type, severity,
          app_version, os, occurrences, first_seen_at, last_seen_at, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'OPEN', ?, ?)`,
-      [id, tenantId, deviceId || null, fingerprint, String(title).trim().slice(0, 300),
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'OPEN', ?, ?)`,
+      [id, tenantId, deviceId || null, traceId, fingerprint, String(title).trim().slice(0, 300),
        description ? String(description).slice(0, 4000) : null,
        stackTrace ? String(stackTrace).slice(0, 8000) : null,
        issueType || 'error', sev, appVersion || null, os || null,
        now, now, now, now]
     );
-    res.status(201).json({ success: true, data: { id } });
+    res.status(201).json({ success: true, data: { id }, requestId: req.requestId });
   } catch (err) { next(err); }
 });
 
@@ -182,7 +184,7 @@ router.post('/metrics', async (req, res, next) => {
       );
       inserted += 1;
     }
-    res.status(201).json({ success: true, data: { inserted } });
+    res.status(201).json({ success: true, data: { inserted }, requestId: req.requestId });
   } catch (err) { next(err); }
 });
 
@@ -237,7 +239,7 @@ router.post('/installation-events', async (req, res, next) => {
         nowIso(),
       ]
     );
-    res.status(201).json({ success: true, data: { id } });
+    res.status(201).json({ success: true, data: { id }, requestId: req.requestId });
   } catch (err) { next(err); }
 });
 

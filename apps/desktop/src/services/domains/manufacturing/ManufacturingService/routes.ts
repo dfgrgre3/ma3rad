@@ -36,28 +36,32 @@ export class ManufacturingRoutesModule {
   }
 
   private loadRoute(id: string): ManufacturingRoute | null {
+    const scope = this.ctx.branchAccess.sqlScope('r.branch_id');
     return this.ctx.db.query<ManufacturingRoute>(
       `SELECT r.id, r.family_id AS familyId, r.code, r.name, r.version, r.status,
               r.notes, r.created_by AS createdBy, r.created_at AS createdAt,
               r.updated_at AS updatedAt, COUNT(o.id) AS operationsCount
        FROM manufacturing_routes r
        LEFT JOIN manufacturing_route_operations o ON o.route_id = r.id
-       WHERE r.id = ?
+       WHERE r.id = ? AND ${scope.clause}
        GROUP BY r.id`,
-      [id]
+      [id, ...scope.params]
     )[0] || null;
   }
 
   public getManufacturingRoutes(): ManufacturingRoute[] {
-    this.ctx.requireAny(['manufacturing.view', 'manufacturing.bom.view']);
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.bom.view']);
+    const scope = this.ctx.branchAccess.sqlScope('r.branch_id', undefined, actor);
     return this.ctx.db.query<ManufacturingRoute>(
       `SELECT r.id, r.family_id AS familyId, r.code, r.name, r.version, r.status,
               r.notes, r.created_by AS createdBy, r.created_at AS createdAt,
               r.updated_at AS updatedAt, COUNT(o.id) AS operationsCount
        FROM manufacturing_routes r
        LEFT JOIN manufacturing_route_operations o ON o.route_id = r.id
+       WHERE ${scope.clause}
        GROUP BY r.id
-       ORDER BY r.name, r.family_id, r.version DESC`
+       ORDER BY r.name, r.family_id, r.version DESC`,
+      scope.params
     );
   }
 
@@ -82,11 +86,16 @@ export class ManufacturingRoutesModule {
 
     const id = routeId();
     const now = new Date().toISOString();
+    const branchId = this.ctx.branchAccess.getDefaultAccessibleBranchId(actor);
+    const siteId = this.ctx.siteIdForBranch(branchId);
+    const companyId = this.ctx.db.query<{ companyId: string | null }>(
+      'SELECT company_id AS companyId FROM branches WHERE id = ?', [branchId],
+    )[0]?.companyId ?? null;
     this.ctx.db.run(
       `INSERT INTO manufacturing_routes
-        (id, family_id, code, name, version, status, notes, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, '1.0', 'DRAFT', ?, ?, ?, ?)`,
-      [id, id, code, name, input.notes?.trim() || null, actor.id, now, now]
+        (id, family_id, code, name, version, status, notes, branch_id, site_id, company_id, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, '1.0', 'DRAFT', ?, ?, ?, ?, ?, ?, ?)`,
+      [id, id, code, name, input.notes?.trim() || null, branchId, siteId, companyId, actor.id, now, now]
     );
     this.ctx.audit('إنشاء مسار تصنيع', id, { code, version: '1.0' });
     return this.loadRoute(id)!;
@@ -95,12 +104,7 @@ export class ManufacturingRoutesModule {
   public async createManufacturingRouteRevision(sourceId: string): Promise<ManufacturingRoute> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
-    const source = this.ctx.db.query<ManufacturingRoute>(
-      `SELECT id, family_id AS familyId, code, name, version, status,
-              notes, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt
-       FROM manufacturing_routes WHERE id = ?`,
-      [sourceId]
-    )[0];
+    const source = this.loadRoute(sourceId);
     if (!source) throw new Error('مسار التصنيع غير موجود.');
     if (source.status === 'DRAFT') throw new Error('اعتمد الإصدار الحالي أو أرشفه قبل إنشاء إصدار جديد.');
     if (this.ctx.db.query<{ id: string }>(
@@ -132,9 +136,10 @@ export class ManufacturingRoutesModule {
     await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `INSERT INTO manufacturing_routes
-          (id, family_id, code, name, version, status, notes, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?)`,
-        [id, source.familyId, source.code, source.name, version, source.notes, actor.id, now, now]
+          (id, family_id, code, name, version, status, notes, branch_id, site_id, company_id, created_by, created_at, updated_at)
+         SELECT ?, family_id, code, name, ?, 'DRAFT', notes, branch_id, site_id, company_id, ?, ?, ?
+         FROM manufacturing_routes WHERE id = ?`,
+        [id, version, actor.id, now, now, sourceId]
       );
       operations.forEach((op, index) => {
         this.insertOperation(db, id, {
@@ -163,19 +168,36 @@ export class ManufacturingRoutesModule {
     sequence: number,
     now: string
   ): void {
-    const workCenter = db.query<{ id: string }>(
-      'SELECT id FROM work_centers WHERE id = ? AND is_active = 1',
+    const route = db.query<{ branchId: string | null }>(
+      'SELECT branch_id AS branchId FROM manufacturing_routes WHERE id = ?', [id],
+    )[0];
+    if (!route) throw new Error('مسار التصنيع غير موجود.');
+    if (!route.branchId) throw new Error('مسار التصنيع غير مرتبط بفرع صالح.');
+    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
+    const workCenter = db.query<{ id: string; branchId: string | null }>(
+      'SELECT id, branch_id AS branchId FROM work_centers WHERE id = ? AND is_active = 1',
       [operation.workCenterId]
     )[0];
     if (!workCenter) throw new Error('مركز العمل المحدد في المسار غير موجود أو غير نشط.');
+    if (!workCenter.branchId) throw new Error('مركز العمل غير مرتبط بفرع صالح.');
+    this.ctx.branchAccess.requireBranchAccess(workCenter.branchId, actor);
+    if (workCenter.branchId !== route.branchId) throw new Error('مركز العمل لا يتبع نطاق مسار التصنيع.');
     const minutes = Number(operation.minutesPerUnit);
     const setup = Number(operation.setupMinutes || 0);
     if (!Number.isFinite(minutes) || minutes < 0) throw new Error('زمن العملية لكل وحدة يجب أن يكون رقماً غير سالب.');
     if (!Number.isFinite(setup) || setup < 0) throw new Error('زمن التجهيز يجب أن يكون رقماً غير سالب.');
-    if (operation.machineId && !db.query<{ id: string }>(
-      'SELECT id FROM work_centers WHERE id = ? AND is_active = 1',
+    if (operation.machineId && !db.query<{ id: string; branchId: string | null }>(
+      'SELECT id, branch_id AS branchId FROM work_centers WHERE id = ? AND is_active = 1',
       [operation.machineId]
     )[0]) throw new Error('الماكينة المحددة في المسار غير موجودة أو غير نشطة.');
+    if (operation.machineId) {
+      const machine = db.query<{ branchId: string | null }>(
+        'SELECT branch_id AS branchId FROM work_centers WHERE id = ?', [operation.machineId],
+      )[0];
+      if (!machine?.branchId) throw new Error('الماكينة غير مرتبطة بفرع صالح.');
+      this.ctx.branchAccess.requireBranchAccess(machine.branchId, actor);
+      if (machine?.branchId !== route.branchId) throw new Error('الماكينة لا تتبع نطاق مسار التصنيع.');
+    }
 
     db.run(
       `INSERT INTO manufacturing_route_operations
@@ -260,10 +282,7 @@ export class ManufacturingRoutesModule {
       return;
     }
 
-    const route = this.ctx.db.query<{ id: string; status: string }>(
-      'SELECT id, status FROM manufacturing_routes WHERE id = ?',
-      [routeId]
-    )[0];
+    const route = routeId ? this.loadRoute(routeId) : null;
     if (!route || route.status !== 'ACTIVE') throw new Error('يجب اختيار إصدار مسار معتمد.');
     const now = new Date().toISOString();
     this.ctx.db.run(
@@ -276,12 +295,13 @@ export class ManufacturingRoutesModule {
   }
 
   public loadActiveAssignedOperations(bomId: string): ManufacturingRouteOperation[] | null {
+    const scope = this.ctx.branchAccess.sqlScope('r.branch_id');
     const route = this.ctx.db.query<{ id: string }>(
       `SELECT r.id
        FROM manufacturing_bom_routes a
        JOIN manufacturing_routes r ON r.id = a.route_id
-       WHERE a.bom_id = ? AND r.status = 'ACTIVE'`,
-      [bomId]
+       WHERE a.bom_id = ? AND r.status = 'ACTIVE' AND ${scope.clause}`,
+      [bomId, ...scope.params]
     )[0];
     return route ? this.loadOperations(route.id) : null;
   }

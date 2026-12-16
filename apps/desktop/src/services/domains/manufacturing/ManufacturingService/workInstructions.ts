@@ -75,6 +75,16 @@ export class WorkInstructionService {
     return actor;
   }
 
+  private scopedInstruction(id: string, actor: ReturnType<ManufacturingContext['requireAny']>) {
+    const scope = this.ctx.branchAccess.sqlScope('i.branch_id', undefined, actor);
+    const row = this.ctx.db.query<any>(
+      `SELECT i.* FROM work_instructions i WHERE i.id = ? AND ${scope.clause}`,
+      [id, ...scope.params],
+    )[0];
+    if (!row) throw new Error('التعليمات غير موجودة أو خارج نطاق الفرع.');
+    return row;
+  }
+
   private today(): string {
     return new Date().toISOString().slice(0, 10);
   }
@@ -116,8 +126,9 @@ export class WorkInstructionService {
 
   public getInstructions(filter: { productId?: string; workCenterId?: string; status?: 'ACTIVE' | 'WITHDRAWN' } = {}): WorkInstruction[] {
     const actor = this.viewActor();
-    const where: string[] = [];
-    const params: any[] = [];
+    const scope = this.ctx.branchAccess.sqlScope('i.branch_id', undefined, actor);
+    const where: string[] = [scope.clause];
+    const params: any[] = [...scope.params];
     if (filter.status) { where.push('i.status = ?'); params.push(filter.status); }
     if (filter.productId) { where.push('i.product_id = ?'); params.push(filter.productId); }
     if (filter.workCenterId) { where.push('i.work_center_id = ?'); params.push(filter.workCenterId); }
@@ -128,7 +139,11 @@ export class WorkInstructionService {
 
   public getInstruction(id: string): WorkInstruction | null {
     const actor = this.viewActor();
-    return this.load(this.ctx.db.query<any>(`${this.baseSelect()} WHERE i.id = ?`, [id]), actor.id)[0] || null;
+    const scope = this.ctx.branchAccess.sqlScope('i.branch_id', undefined, actor);
+    return this.load(
+      this.ctx.db.query<any>(`${this.baseSelect()} WHERE i.id = ? AND ${scope.clause}`, [id, ...scope.params]),
+      actor.id,
+    )[0] || null;
   }
 
   /**
@@ -152,18 +167,36 @@ export class WorkInstructionService {
     const actor = this.manageActor();
     if (!input.title?.trim()) throw new Error('عنوان التعليمات مطلوب.');
     if (!input.content?.trim()) throw new Error('نص التعليمات مطلوب.');
-    const count = Number(this.ctx.db.query<any>(`SELECT COUNT(*) AS n FROM work_instructions`)[0]?.n) || 0;
+    const branchId = this.ctx.branchAccess.getCurrentBranchId(actor);
+    if (!branchId) throw new Error('يجب اختيار فرع نشط قبل إنشاء تعليمات العمل.');
+    let siteId = this.ctx.siteIdForBranch(branchId);
+    if (input.workCenterId) {
+      const workCenter = this.ctx.db.query<{ branchId: string | null; siteId: string | null }>(
+        'SELECT branch_id AS branchId, site_id AS siteId FROM work_centers WHERE id = ?', [input.workCenterId],
+      )[0];
+      if (!workCenter) throw new Error('مركز العمل غير موجود.');
+      if (!workCenter.branchId) throw new Error('مركز العمل غير مرتبط بفرع صالح.');
+      this.ctx.branchAccess.requireBranchAccess(workCenter.branchId, actor);
+      if (workCenter.branchId && workCenter.branchId !== branchId) throw new Error('مركز العمل لا يتبع الفرع النشط.');
+      siteId = workCenter.siteId ?? siteId;
+    }
+    const companyId = this.ctx.db.query<{ companyId: string | null }>(
+      'SELECT company_id AS companyId FROM branches WHERE id = ?', [branchId],
+    )[0]?.companyId ?? null;
+    const count = Number(this.ctx.db.query<any>(
+      `SELECT COUNT(*) AS n FROM work_instructions WHERE branch_id = ?`, [branchId],
+    )[0]?.n) || 0;
     const id = `wi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const code = `WI-${String(count + 1).padStart(4, '0')}`;
     const now = new Date().toISOString();
     this.ctx.db.run(
       `INSERT INTO work_instructions
         (id, code, title, product_id, work_center_id, operation_name, language, requires_training,
-         training_ref, status, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?)`,
+         training_ref, status, branch_id, site_id, company_id, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)`,
       [id, code, input.title.trim(), input.productId || null, input.workCenterId || null,
        input.operationName?.trim() || null, input.language?.trim() || 'ar',
-       input.requiresTraining ? 1 : 0, input.trainingRef?.trim() || null, actor.id, now, now]);
+       input.requiresTraining ? 1 : 0, input.trainingRef?.trim() || null, branchId, siteId, companyId, actor.id, now, now]);
     this.insertVersion(id, 1, input.content, input.safetyNotes, 'الإصدار الأول', actor.id);
     this.ctx.audit('WORK_INSTRUCTION_CREATED', id, { code });
     return this.getInstruction(id)!;
@@ -183,8 +216,7 @@ export class WorkInstructionService {
   public saveDraft(instructionId: string, input: { content: string; safetyNotes?: string; changeNote?: string }): WorkInstruction {
     const actor = this.manageActor();
     if (!input.content?.trim()) throw new Error('نص التعليمات مطلوب.');
-    const inst = this.ctx.db.query<any>(`SELECT id, status FROM work_instructions WHERE id = ?`, [instructionId])[0];
-    if (!inst) throw new Error('التعليمات غير موجودة.');
+    const inst = this.scopedInstruction(instructionId, actor);
     if (inst.status === 'WITHDRAWN') throw new Error('التعليمات مسحوبة ولا يمكن تعديلها.');
     const draft = this.ctx.db.query<any>(
       `SELECT id FROM work_instruction_versions WHERE instruction_id = ? AND status = 'DRAFT'`, [instructionId])[0];
@@ -204,6 +236,7 @@ export class WorkInstructionService {
     const actor = this.manageActor();
     const v = this.ctx.db.query<any>(`SELECT * FROM work_instruction_versions WHERE id = ?`, [versionId])[0];
     if (!v) throw new Error('الإصدار غير موجود.');
+    this.scopedInstruction(v.instruction_id, actor);
     if (v.status !== 'DRAFT') throw new Error('يمكن نشر المسودات فقط.');
     const inst = this.ctx.db.query<any>(`SELECT status FROM work_instructions WHERE id = ?`, [v.instruction_id])[0];
     if (inst?.status === 'WITHDRAWN') throw new Error('التعليمات مسحوبة.');
@@ -219,10 +252,9 @@ export class WorkInstructionService {
   }
 
   public withdraw(instructionId: string, reason: string): WorkInstruction {
-    this.manageActor();
+    const actor = this.manageActor();
     if (!reason?.trim()) throw new Error('سبب السحب مطلوب.');
-    const inst = this.ctx.db.query<any>(`SELECT id FROM work_instructions WHERE id = ?`, [instructionId])[0];
-    if (!inst) throw new Error('التعليمات غير موجودة.');
+    this.scopedInstruction(instructionId, actor);
     this.ctx.db.run(`UPDATE work_instructions SET status = 'WITHDRAWN', updated_at = datetime('now') WHERE id = ?`, [instructionId]);
     this.ctx.db.run(
       `UPDATE work_instruction_versions SET status = 'WITHDRAWN', change_note = COALESCE(change_note, '') || ?
@@ -239,6 +271,7 @@ export class WorkInstructionService {
       `SELECT v.*, i.requires_training FROM work_instruction_versions v
        JOIN work_instructions i ON i.id = v.instruction_id WHERE v.id = ?`, [versionId])[0];
     if (!v) throw new Error('الإصدار غير موجود.');
+    this.scopedInstruction(v.instruction_id, actor);
     if (v.status !== 'PUBLISHED') throw new Error('لا يمكن الإقرار إلا بإصدار منشور ساري.');
     if (Number(v.requires_training) === 1 && !input.trainingConfirmed) {
       throw new Error('هذه التعليمات تتطلب تأكيد إتمام التدريب قبل الإقرار.');
@@ -255,7 +288,12 @@ export class WorkInstructionService {
   }
 
   public getAcknowledgements(versionId: string): Array<{ userId: string; userName: string | null; trainingConfirmed: boolean; acknowledgedAt: string }> {
-    this.viewActor();
+    const actor = this.viewActor();
+    const instruction = this.ctx.db.query<{ instructionId: string }>(
+      `SELECT instruction_id AS instructionId FROM work_instruction_versions WHERE id = ?`, [versionId],
+    )[0];
+    if (!instruction) throw new Error('الإصدار غير موجود.');
+    this.scopedInstruction(instruction.instructionId, actor);
     return this.ctx.db.query<any>(
       `SELECT user_id, user_name, training_confirmed, acknowledged_at FROM work_instruction_acks
        WHERE version_id = ? ORDER BY acknowledged_at DESC`, [versionId])

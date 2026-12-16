@@ -2,29 +2,35 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
-import { ClipboardCheck, Pencil, Plus, Tags } from 'lucide-react';
+import { ClipboardCheck, Pencil, Plus, Printer, Tags } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
+import { printQualityInspection } from '../../../../utils/manufacturing/printProductionDocs';
+import type { QualityCheck, QualityDefectCode } from '../../../../services/domains/manufacturing/ManufacturingService/types';
 
-const INSPECTION_TYPES = [
+const INSPECTION_TYPES: Array<{ value: QualityCheck['inspectionType']; label: string }> = [
   { value: 'INCOMING', label: 'وارد' },
   { value: 'IN_PROCESS', label: 'أثناء التشغيل' },
   { value: 'FINAL', label: 'نهائي' },
 ];
-const RESULTS = [
+const RESULTS: Array<{ value: QualityCheck['result']; label: string }> = [
   { value: 'PENDING', label: 'قيد الانتظار' },
   { value: 'PASS', label: 'ناجح' },
   { value: 'FAIL', label: 'راسب' },
   { value: 'CONDITIONAL', label: 'مشروط' },
 ];
-const DISPOSITIONS = [
+const DISPOSITIONS: Array<{ value: Exclude<QualityCheck['disposition'], 'NONE'>; label: string }> = [
   { value: 'ACCEPT', label: 'قبول' },
   { value: 'SCRAP', label: 'إتلاف' },
   { value: 'REWORK', label: 'إعادة عمل' },
   { value: 'RETURN', label: 'إرجاع' },
 ];
 
-const EMPTY_CHECK_FORM = { productionOrderId: '', operationId: '', inspectionType: 'FINAL', result: 'PENDING', quantityInspected: '', quantityAccepted: '', quantityRejected: '', sampleSize: '', acceptNumber: '', rejectNumber: '', notes: '' };
+const EMPTY_CHECK_FORM = {
+  productionOrderId: '', operationId: '', inspectionType: 'FINAL' as QualityCheck['inspectionType'],
+  result: 'PENDING' as QualityCheck['result'], quantityInspected: '', quantityAccepted: '',
+  quantityRejected: '', sampleSize: '', acceptNumber: '', rejectNumber: '', notes: '',
+};
 
 export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
   const navigate = useNavigate();
@@ -35,12 +41,12 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
   const [defectRows, setDefectRows] = useState<Array<{ defectCodeId: string; quantity: string }>>([]);
   const [dispositionForm, setDispositionForm] = useState<Record<string, { disposition: string; quantity: string }>>({});
   const [defectForm, setDefectForm] = useState({ code: '', name: '', branchId: '' });
-  const [editingCheck, setEditingCheck] = useState<any | null>(null);
+  const [editingCheck, setEditingCheck] = useState<QualityCheck | null>(null);
   const [editForm, setEditForm] = useState(EMPTY_CHECK_FORM);
   const [editDefects, setEditDefects] = useState<Array<{ defectCodeId: string; quantity: string }>>([]);
   const [editBusy, setEditBusy] = useState(false);
 
-  const activeDefectCodes = (data.defectCodes || []).filter((code: any) => code.isActive !== false);
+  const activeDefectCodes = data.defectCodes.filter((code) => code.isActive);
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -48,8 +54,8 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       await service.createQualityCheck({
         productionOrderId: form.productionOrderId,
         operationId: form.operationId || undefined,
-        inspectionType: form.inspectionType as any,
-        result: form.result as any,
+        inspectionType: form.inspectionType,
+        result: form.result,
         quantityInspected: Number(form.quantityInspected) || 0,
         quantityAccepted: Number(form.quantityAccepted) || 0,
         quantityRejected: Number(form.quantityRejected) || 0,
@@ -65,8 +71,8 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       setDefectRows([]);
       toast.success('تم تسجيل فحص الجودة.');
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تسجيل الفحص.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تسجيل الفحص.');
     }
   };
 
@@ -81,22 +87,22 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       setDefectForm({ code: '', name: '', branchId: '' });
       toast.success('تمت إضافة كود العيب.');
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر إضافة كود العيب.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر إضافة كود العيب.');
     }
   };
 
-  const deactivateDefect = async (code: any) => {
+  const deactivateDefect = async (code: QualityDefectCode) => {
     try {
       await service.deactivateDefectCode(code.id);
       toast.success('تم إيقاف كود العيب.');
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر إيقاف الكود.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر إيقاف الكود.');
     }
   };
 
-  const openEditCheck = (check: any) => {
+  const openEditCheck = (check: QualityCheck) => {
     setEditingCheck(check);
     setEditForm({
       productionOrderId: check.productionOrderId || '',
@@ -111,7 +117,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       rejectNumber: check.rejectNumber == null ? '' : String(check.rejectNumber),
       notes: check.notes || '',
     });
-    setEditDefects((check.defects || []).map((d: any) => ({ defectCodeId: d.defectCodeId, quantity: String(d.quantity ?? '') })));
+    setEditDefects(check.defects.map((defect) => ({ defectCodeId: defect.defectCodeId, quantity: String(defect.quantity ?? '') })));
   };
 
   const saveEditCheck = async () => {
@@ -119,8 +125,8 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     setEditBusy(true);
     try {
       await service.updateQualityCheck(editingCheck.id, {
-        inspectionType: editForm.inspectionType as any,
-        result: editForm.result as any,
+        inspectionType: editForm.inspectionType,
+        result: editForm.result,
         quantityInspected: Number(editForm.quantityInspected) || 0,
         quantityAccepted: Number(editForm.quantityAccepted) || 0,
         quantityRejected: Number(editForm.quantityRejected) || 0,
@@ -135,26 +141,26 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       toast.success('تم تحديث فحص الجودة.');
       setEditingCheck(null);
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تحديث الفحص.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تحديث الفحص.');
     } finally {
       setEditBusy(false);
     }
   };
 
-  const recordDisposition = async (check: any) => {
+  const recordDisposition = async (check: QualityCheck) => {
     const entry = dispositionForm[check.id];
     if (!entry?.disposition) return;
     try {
-      await service.recordQualityDisposition(check.id, entry.disposition as any, Number(entry.quantity) || 0);
+      await service.recordQualityDisposition(check.id, entry.disposition as QualityCheck['disposition'], Number(entry.quantity) || 0);
       toast.success('تم تسجيل قرار المعالجة.');
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تسجيل القرار.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تسجيل القرار.');
     }
   };
 
-  const createRework = async (check: any) => {
+  const createRework = async (check: QualityCheck) => {
     const qty = Number(check.dispositionQty) || Number(check.quantityRejected) || 0;
     if (!check.productionOrderId || qty <= 0) {
       toast.error('لا يمكن إنشاء أمر إعادة عمل بدون أمر إنتاج أو كمية مرفوضة.');
@@ -164,8 +170,8 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       const rework = await service.createReworkOrder(check.productionOrderId, qty, { qualityCheckId: check.id });
       toast.success(`تم إنشاء أمر إعادة العمل ${rework.orderNumber}.`);
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر إنشاء أمر إعادة العمل.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر إنشاء أمر إعادة العمل.');
     }
   };
 
@@ -212,8 +218,20 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             { key: 'accepted', header: 'مقبول', render: (row) => row.quantityAccepted },
             { key: 'rejected', header: 'مرفوض', render: (row) => row.quantityRejected },
             { key: 'aql', header: 'AQL', render: (row) => row.sampleSize ? `${row.sampleSize} / ${row.acceptNumber ?? '—'} / ${row.rejectNumber ?? '—'}` : '—' },
-            { key: 'defects', header: 'العيوب', render: (row) => row.defects?.length ? row.defects.map((d: any) => `${d.defectCode}:${d.quantity}`).join('، ') : '—' },
+            { key: 'defects', header: 'العيوب', render: (row) => row.defects.length ? row.defects.map((defect) => `${defect.defectCode}:${defect.quantity}`).join('، ') : '—' },
             { key: 'disposition', header: 'القرار', render: (row) => row.disposition !== 'NONE' ? `${DISPOSITIONS.find((d) => d.value === row.disposition)?.label || row.disposition} (${row.dispositionQty})` : '—' },
+            {
+              key: 'printAction', header: 'طباعة',
+              render: (row) => (
+                <button
+                  type="button"
+                  className="flex items-center gap-1 rounded border border-line px-2 py-0.5 text-xs"
+                  onClick={() => printQualityInspection(row, orderLabel(row.productionOrderId))}
+                >
+                  <Printer className="h-3 w-3" /> الفحص
+                </button>
+              ),
+            },
             {
               key: 'editAction', header: 'تعديل',
               render: (row) => canQuality && row.disposition === 'NONE' && (
@@ -277,7 +295,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             return (
               <select value={form.operationId} onChange={(e) => setForm({ ...form, operationId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5">
                 <option value="">العملية (اختياري — بدون ربط بمسار)</option>
-                {ops.map((op: any) => (
+                {ops.map((op) => (
                   <option key={op.id} value={op.id}>
                     #{op.sequence} {op.operationName || op.workCenterName || ''}{op.qcPoints ? ` — QC: ${op.qcPoints}` : ''}
                   </option>
@@ -313,7 +331,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
                     onChange={(e) => setDefectRows(defectRows.map((r, i) => i === index ? { ...r, defectCodeId: e.target.value } : r))}
                   >
                     <option value="">نوع العيب</option>
-                    {activeDefectCodes.map((code: any) => <option key={code.id} value={code.id}>{code.code} — {code.name}</option>)}
+                    {activeDefectCodes.map((code) => <option key={code.id} value={code.id}>{code.code} — {code.name}</option>)}
                   </select>
                   <input
                     type="number" min="0" placeholder="كمية"
@@ -423,7 +441,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
                     onChange={(e) => setEditDefects(editDefects.map((r, i) => i === index ? { ...r, defectCodeId: e.target.value } : r))}
                   >
                     <option value="">نوع العيب</option>
-                    {activeDefectCodes.map((code: any) => <option key={code.id} value={code.id}>{code.code} — {code.name}</option>)}
+                    {activeDefectCodes.map((code) => <option key={code.id} value={code.id}>{code.code} — {code.name}</option>)}
                   </select>
                   <input
                     type="number" min="0" placeholder="كمية"

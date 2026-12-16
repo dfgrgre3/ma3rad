@@ -130,7 +130,7 @@ test('batch records and serial assembly genealogy are recorded', async () => {
   const service = new ManufacturingService();
   const product = createProduct('Batch product');
   const component = createProduct('Batch component');
-  const recipe = service.createRecipe({
+  const recipe = await service.createRecipe({
     code: 'RECIPE-TEST-001',
     name: 'Test recipe',
     productId: product,
@@ -138,7 +138,7 @@ test('batch records and serial assembly genealogy are recorded', async () => {
     items: [{ componentProductId: component, quantity: 1, tolerancePercent: 5 }],
   });
   assert.equal(recipe.status, 'DRAFT');
-  const activeRecipe = service.activateRecipe(recipe.id);
+  const activeRecipe = await service.activateRecipe(recipe.id);
   assert.equal(activeRecipe.status, 'ACTIVE');
   const bom = await service.createBom({
     productId: product,
@@ -148,7 +148,7 @@ test('batch records and serial assembly genealogy are recorded', async () => {
   service.activateBom(bom.id);
   const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10 });
 
-  const batch = service.createBatchRecord({
+  const batch = await service.createBatchRecord({
     batchNumber: 'BATCH-TEST-001',
     productionOrderId: order.id,
     productId: product,
@@ -156,20 +156,20 @@ test('batch records and serial assembly genealogy are recorded', async () => {
     expectedYield: 10,
     attributes: { grade: 'GRADE_1' },
   });
-  service.recordBatchReading({
+  await service.recordBatchReading({
     batchId: batch.id,
     phaseName: 'Mixing',
     parameterName: 'Temperature',
     numericValue: 72,
     unit: 'C',
   });
-  service.addBatchGenealogy({
+  await service.addBatchGenealogy({
     batchId: batch.id,
     componentProductId: component,
     quantity: 10,
     sourceReference: 'GRN-TEST-001',
   });
-  const released = service.closeBatchRecord(batch.id, {
+  const released = await service.closeBatchRecord(batch.id, {
     status: 'RELEASED',
     actualYield: 9.5,
     scrapQty: 0.5,
@@ -179,13 +179,13 @@ test('batch records and serial assembly genealogy are recorded', async () => {
   assert.equal(released.readings[0].numericValue, 72);
   assert.equal(released.genealogy[0].sourceReference, 'GRN-TEST-001');
 
-  const serial = service.createSerialNumber({
+  const serial = await service.createSerialNumber({
     serialNumber: 'SN-TEST-001',
     productId: product,
     productionOrderId: order.id,
     configuration: { voltage: '220V' },
   });
-  service.registerAssemblyComponent({
+  await service.registerAssemblyComponent({
     serialId: serial.id,
     componentProductId: component,
     quantity: 1,
@@ -620,7 +620,7 @@ test('downtime records are stored and counted in capacity', async () => {
   const service = new ManufacturingService();
   const wc = service.createWorkCenter({ code: 'WC-DT', name: 'Downtime line', capacityPerDay: 8 });
 
-  const record = service.recordDowntime({ workCenterId: wc.id, minutes: 45, reason: 'عطل موتور' });
+  const record = await service.recordDowntime({ workCenterId: wc.id, minutes: 45, reason: 'عطل موتور' });
   assert.equal(record.minutes, 45);
   assert.equal(record.workCenterId, wc.id);
 

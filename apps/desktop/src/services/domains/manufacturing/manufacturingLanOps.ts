@@ -46,7 +46,7 @@ export const MANUFACTURING_LAN_OPS = [
   'sendInterplantTransfer', 'receiveInterplantTransfer', 'cancelInterplantTransfer',
   'createBatchRecord', 'recordBatchReading', 'addBatchGenealogy', 'closeBatchRecord',
   'createSerialNumber', 'registerAssemblyComponent',
-  'createRecipe', 'activateRecipe',
+  'createRecipe', 'updateRecipe', 'activateRecipe',
 ] as const satisfies readonly (keyof ManufacturingService)[];
 
 /** Ops that await (machine-gateway network call): served through the serialised async path. */

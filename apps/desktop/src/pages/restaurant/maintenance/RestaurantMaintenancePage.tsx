@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { PageHeader } from '../../../components/ui/PageHeader';
-import { Card } from '../../../components/ui/Card';
+import { Card, StatCard } from '../../../components/ui/Card';
+import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { Button } from '../../../components/ui/Button';
 import { FormField } from '../../../components/ui/FormField';
 import { useToast } from '../../../components/ui/Toast';
@@ -30,7 +31,11 @@ export const RestaurantMaintenancePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [locations, setLocations] = useState<{ id: string; name: string; branchName: string }[]>([]);
   const [locationId, setLocationId] = useState('');
-  const [existing, setExisting] = useState<{ title: string; nextDueDate: string; locationId: string }[]>([]);
+  const [existing, setExisting] = useState<{ title: string; nextDueDate: string; locationId: string; locationName?: string; assigneeName?: string | null }[]>([]);
+  const [workOrders, setWorkOrders] = useState<{ id: string; title: string; status: string; priority: string; requestType: string; scheduledDate?: string | null; locationName?: string; laborCost?: number; partsCost?: number; serviceCost?: number }[]>([]);
+  const [custom, setCustom] = useState({ title: '', description: '', priority: 'MEDIUM', requestType: 'CORRECTIVE', scheduledDate: '' });
+  const can = usePermission();
+  const canCreate = can('restaurant.kitchen.manage');
 
   const load = useCallback(() => {
     try {
@@ -38,6 +43,7 @@ export const RestaurantMaintenancePage: React.FC = () => {
       setLocations(locs);
       setLocationId((cur) => cur || locs[0]?.id || '');
       setExisting(service.getMaintenanceSchedules());
+      try { setWorkOrders(service.getWorkOrders()); } catch { setWorkOrders([]); }
     } catch (e) {
       toast.error('تعذر تحميل بيانات الصيانة', e instanceof Error ? e.message : undefined);
     } finally { setLoading(false); }
@@ -59,6 +65,26 @@ export const RestaurantMaintenancePage: React.FC = () => {
       load();
     } catch (e) { toast.error('تعذر إضافة الصيانة', e instanceof Error ? e.message : undefined); }
   };
+
+  const createCustom = async () => {
+    try {
+      await service.createWorkOrder({
+        locationId, requestType: custom.requestType as 'CORRECTIVE', title: custom.title.trim(),
+        description: custom.description || undefined, priority: custom.priority,
+        scheduledDate: custom.scheduledDate || undefined,
+      });
+      toast.success('فُتح أمر الصيانة', custom.title.trim());
+      setCustom({ title: '', description: '', priority: 'MEDIUM', requestType: 'CORRECTIVE', scheduledDate: '' });
+      load();
+    } catch (e) { toast.error('تعذر فتح أمر الصيانة', e instanceof Error ? e.message : undefined); }
+  };
+
+  const today = new Date().toISOString().slice(0, 10);
+  const in7 = dueIn(7);
+  const overdue = existing.filter((s) => s.nextDueDate && s.nextDueDate < today);
+  const dueSoon = existing.filter((s) => s.nextDueDate >= today && s.nextDueDate <= in7);
+  const openOrders = workOrders.filter((w) => ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(w.status));
+  const upcoming = [...existing].sort((a, b) => (a.nextDueDate || '').localeCompare(b.nextDueDate || '')).slice(0, 10);
 
   if (loading) return <LoadingState />;
   return (
@@ -94,6 +120,50 @@ export const RestaurantMaintenancePage: React.FC = () => {
           })}
         </div>
       </Card>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="جداول صيانة نشطة" value={String(existing.length)} tone="default" />
+        <StatCard label="متأخرة" value={String(overdue.length)} tone={overdue.length ? 'danger' : 'success'} />
+        <StatCard label="تستحق خلال 7 أيام" value={String(dueSoon.length)} tone={dueSoon.length ? 'warning' : 'default'} />
+        <StatCard label="أوامر عمل مفتوحة" value={String(openOrders.length)} tone={openOrders.length ? 'warning' : 'success'} />
+      </div>
+
+      <Card className="space-y-3 p-4">
+        <div className="font-bold">الجداول القادمة وأوامر العمل المفتوحة</div>
+        {upcoming.length === 0 && <p className="text-sm text-muted">لا جداول صيانة بعد — أضف قالبًا أعلاه أو من لوحة المعدات بالأسفل.</p>}
+        {upcoming.length > 0 && (
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">المهمة</th><th className="p-1.5">الموقع</th><th className="p-1.5">الاستحقاق التالي</th><th className="p-1.5">المسؤول</th><th className="p-1.5">الحالة</th></tr></thead>
+            <tbody>{upcoming.map((s, i) => (
+              <tr key={`${s.title}-${i}`} className="border-t">
+                <td className="p-1.5 font-medium">{s.title}</td><td className="p-1.5">{s.locationName ?? '—'}</td>
+                <td className="p-1.5">{s.nextDueDate ?? '—'}</td><td className="p-1.5">{s.assigneeName ?? '—'}</td>
+                <td className={`p-1.5 font-bold ${s.nextDueDate < today ? 'text-danger' : s.nextDueDate <= in7 ? 'text-warning' : 'text-success'}`}>{s.nextDueDate < today ? 'متأخرة' : s.nextDueDate <= in7 ? 'قريبة' : 'مجدولة'}</td>
+              </tr>))}</tbody>
+          </table></div>
+        )}
+        {openOrders.length > 0 && (
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <thead><tr className="text-right text-xs text-muted"><th className="p-1.5">أمر العمل</th><th className="p-1.5">الموقع</th><th className="p-1.5">الأولوية</th><th className="p-1.5">الحالة</th><th className="p-1.5">المجدول</th></tr></thead>
+            <tbody>{openOrders.slice(0, 10).map((w) => (
+              <tr key={w.id} className="border-t"><td className="p-1.5 font-medium">{w.title}</td><td className="p-1.5">{w.locationName ?? '—'}</td><td className="p-1.5">{w.priority}</td><td className="p-1.5">{w.status}</td><td className="p-1.5">{w.scheduledDate ?? '—'}</td></tr>))}</tbody>
+          </table></div>
+        )}
+      </Card>
+
+      {canCreate && (
+        <Card className="space-y-3 p-4">
+          <div className="font-bold">فتح أمر صيانة مخصص بالموقع المحدد أعلاه</div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <FormField label="العنوان"><input className="w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={custom.title} onChange={(e) => setCustom({ ...custom, title: e.target.value })} /></FormField>
+            <FormField label="النوع"><select className="w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={custom.requestType} onChange={(e) => setCustom({ ...custom, requestType: e.target.value })}><option value="CORRECTIVE">تصحيحي</option><option value="PREVENTIVE">وقائي</option><option value="EMERGENCY">طارئ</option></select></FormField>
+            <FormField label="الأولوية"><select className="w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={custom.priority} onChange={(e) => setCustom({ ...custom, priority: e.target.value })}>{['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((p) => <option key={p}>{p}</option>)}</select></FormField>
+            <FormField label="تاريخ مجدول"><input type="date" className="w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={custom.scheduledDate} onChange={(e) => setCustom({ ...custom, scheduledDate: e.target.value })} /></FormField>
+            <FormField label="الوصف"><input className="w-full rounded-lg border bg-surface px-3 py-2 text-sm" value={custom.description} onChange={(e) => setCustom({ ...custom, description: e.target.value })} /></FormField>
+          </div>
+          <Button variant="primary" leadingIcon={<Plus size={14} />} disabled={!locationId || !custom.title.trim()} onClick={createCustom}>فتح أمر الصيانة</Button>
+        </Card>
+      )}
+
       <RestaurantEquipmentPanel />
     </div>
   );

@@ -54,6 +54,11 @@ export const SUPPORTED_SYNC_ENTITIES = [
   { entityType: 'restaurant_menu_item_exclusion', label: 'استبعادات أصناف المنيو' },
   { entityType: 'restaurant_price_list', label: 'قوائم أسعار المطعم' },
   { entityType: 'restaurant_price_list_item', label: 'بنود قوائم الأسعار' },
+  { entityType: 'loyalty_tier', label: 'شرائح الولاء الموحدة' },
+  { entityType: 'restaurant_gift_card', label: 'بطاقات الهدايا الموحدة' },
+  { entityType: 'restaurant_gift_card_txn', label: 'حركات بطاقات الهدايا' },
+  { entityType: 'customer_loyalty', label: 'أرصدة ولاء العملاء الموحدة' },
+  { entityType: 'loyalty_transaction', label: 'حركات نقاط الولاء' },
 ] as const;
 
 /**

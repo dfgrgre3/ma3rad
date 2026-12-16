@@ -583,7 +583,7 @@ export class ManufacturingService {
   public getOeeReliability(options?: OeeAnalyticsOptions): OeeReliabilityRow[] { return this.oee.getOeeReliability(options); }
   public getOeeTrend(options?: OeeAnalyticsRangeOptions): OeeTrendPoint[] { return this.oee.getOeeTrend(options); }
   public getDowntimeReasonCodes(includeInactive = false): DowntimeReasonCode[] { return this.downtime.getReasonCodes(includeInactive); }
-  public saveDowntimeReasonCode(input: SaveDowntimeReasonCodeDTO): DowntimeReasonCode { return this.downtime.saveReasonCode(input); }
+  public saveDowntimeReasonCode(input: SaveDowntimeReasonCodeDTO): Promise<DowntimeReasonCode> { return this.downtime.saveReasonCode(input); }
 
   // ── Standard cost / variance decomposition ────────────────────────────────
   public freezeStandardCost(productId: string) { return this.costingVariance.freezeStandardCost(productId); }
@@ -593,7 +593,7 @@ export class ManufacturingService {
 
   // ── Downtime ──────────────────────────────────────────────────────────────
 
-  public recordDowntime(input: CreateDowntimeDTO): DowntimeRecord {
+  public recordDowntime(input: CreateDowntimeDTO): Promise<DowntimeRecord> {
     return this.downtime.recordDowntime(input);
   }
 
@@ -647,11 +647,11 @@ export class ManufacturingService {
     return this.mrp.getMpsEntries(status, siteId);
   }
 
-  public createMpsEntry(input: CreateMpsEntryDTO): MpsEntry {
+  public createMpsEntry(input: CreateMpsEntryDTO): Promise<MpsEntry> {
     return this.mrp.createMpsEntry(input);
   }
 
-  public cancelMpsEntry(id: string): MpsEntry {
+  public cancelMpsEntry(id: string): Promise<MpsEntry> {
     return this.mrp.cancelMpsEntry(id);
   }
 
@@ -683,22 +683,22 @@ export class ManufacturingService {
   public getHseIncidents(filter?: { status?: string; branchId?: string; siteId?: string }): HseIncident[] {
     return this.hse.getHseIncidents(filter);
   }
-  public createHseIncident(input: Parameters<HseModule['createHseIncident']>[0]): HseIncident {
+  public createHseIncident(input: Parameters<HseModule['createHseIncident']>[0]): Promise<HseIncident> {
     return this.hse.createHseIncident(input);
   }
-  public updateHseIncidentStatus(id: string, status: 'OPEN' | 'INVESTIGATING' | 'CLOSED', correctiveAction?: string): HseIncident {
+  public updateHseIncidentStatus(id: string, status: 'OPEN' | 'INVESTIGATING' | 'CLOSED', correctiveAction?: string): Promise<HseIncident> {
     return this.hse.updateHseIncidentStatus(id, status, correctiveAction);
   }
   public getHsePermits(filter?: { status?: string; siteId?: string }): HsePermit[] {
     return this.hse.getHsePermits(filter);
   }
-  public createHsePermit(input: Parameters<HseModule['createHsePermit']>[0]): HsePermit {
+  public createHsePermit(input: Parameters<HseModule['createHsePermit']>[0]): Promise<HsePermit> {
     return this.hse.createHsePermit(input);
   }
-  public approveHsePermit(id: string, conditions?: string): HsePermit {
+  public approveHsePermit(id: string, conditions?: string): Promise<HsePermit> {
     return this.hse.approveHsePermit(id, conditions);
   }
-  public cancelHsePermit(id: string): HsePermit {
+  public cancelHsePermit(id: string): Promise<HsePermit> {
     return this.hse.cancelHsePermit(id);
   }
   public getHsePermitAlerts(withinDays = 7, siteId?: string) {
@@ -707,13 +707,13 @@ export class ManufacturingService {
   public getHseInspections(filter?: { result?: string; siteId?: string }): HseInspection[] {
     return this.hse.getHseInspections(filter);
   }
-  public createHseInspection(input: Parameters<HseModule['createHseInspection']>[0]): HseInspection {
+  public createHseInspection(input: Parameters<HseModule['createHseInspection']>[0]): Promise<HseInspection> {
     return this.hse.createHseInspection(input);
   }
   public getHseTrainings(filter?: { employeeId?: string; expiringWithinDays?: number; siteId?: string }): HseTraining[] {
     return this.hse.getHseTrainings(filter);
   }
-  public createHseTraining(input: Parameters<HseModule['createHseTraining']>[0]): HseTraining {
+  public createHseTraining(input: Parameters<HseModule['createHseTraining']>[0]): Promise<HseTraining> {
     return this.hse.createHseTraining(input);
   }
 
@@ -1146,6 +1146,10 @@ export class ManufacturingService {
 
   public createRecipe(input: Parameters<BatchAssemblyModule['createRecipe']>[0]) {
     return this.batchAssembly.createRecipe(input);
+  }
+
+  public updateRecipe(id: string, input: Parameters<BatchAssemblyModule['updateRecipe']>[1]) {
+    return this.batchAssembly.updateRecipe(id, input);
   }
 
   public getRecipes(productId?: string) {

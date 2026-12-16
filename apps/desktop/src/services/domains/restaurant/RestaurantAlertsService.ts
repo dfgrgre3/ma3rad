@@ -21,6 +21,7 @@ import { RestaurantHaccpService } from './RestaurantHaccpService';
 import { RestaurantEquipmentService } from './RestaurantEquipmentService';
 import { RestaurantAuditIntegrityService } from './RestaurantAuditIntegrityService';
 import type { RestaurantReportFilters } from './reportFilters';
+import { buildConnectivityAlerts, readConnectivityTraces, type ConnectivityTrace } from '../../shared/connectivityTrace';
 
 /** Five levels; WARNING is kept as a legacy alias of MEDIUM for older callers. */
 export type AlertSeverity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'WARNING' | 'LOW' | 'INFO';
@@ -86,6 +87,8 @@ export interface AlertScanOptions {
   canPurchase?: boolean;
   /** LAN devices as seen by this machine when it is the Host; null/undefined when unavailable. */
   lanDevices?: Array<{ name: string; deviceCode: string; lastSeenAt: string | null; online: boolean }> | null;
+  /** Outbound connectivity traces (central/sync). Defaults to the Electron bridge ring. */
+  connectivityTraces?: ConnectivityTrace[] | null;
 }
 
 export interface AlertScan {
@@ -672,6 +675,13 @@ export class RestaurantAlertsService {
         });
       }
     } catch { /* audit source unavailable for this actor — reported via the audit page itself */ }
+
+    // Outbound connectivity (central API + branch sync): timeouts and error
+    // bursts carry the X-Request-Id trace ids for server-log correlation.
+    const connectivityTraces = options.connectivityTraces !== undefined
+      ? options.connectivityTraces
+      : readConnectivityTraces();
+    list.push(...buildConnectivityAlerts(connectivityTraces));
 
     // Customizable rules (severity override / disable / SLA) are applied centrally, never per-source.
     let ruled = list;

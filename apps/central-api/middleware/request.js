@@ -116,4 +116,21 @@ function resolveClientIp(req) {
   return normalizeIp(remoteAddress) || (req.ip ? normalizeIp(req.ip) : '');
 }
 
-module.exports = { requestContext, requireHttps, isTrustedProxy, resolveClientIp, normalizeIp, ipv4ToInt, ipv4CidrMatch };
+function requestObserver(req, res, next) {
+  const startedAt = Date.now();
+  res.on('finish', () => {
+    const durationMs = Date.now() - startedAt;
+    const requestId = req.requestId || 'no-request-id';
+    const target = req.route?.path || req.path || '';
+    if (res.statusCode >= 500) {
+      console.error(`[${requestId}] ${req.method} ${target} -> ${res.statusCode} ${durationMs}ms`);
+    } else if (durationMs >= SLOW_REQUEST_MS) {
+      console.warn(`[${requestId}] slow request ${req.method} ${target} -> ${res.statusCode} ${durationMs}ms`);
+    }
+  });
+  next();
+}
+
+const SLOW_REQUEST_MS = 3000;
+
+module.exports = { requestContext, requestObserver, requireHttps, isTrustedProxy, resolveClientIp, normalizeIp, ipv4ToInt, ipv4CidrMatch };

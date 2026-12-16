@@ -87,7 +87,7 @@ test('windowed OEE uses planned load, timed downtime and QC quality', async () =
   const service = new ManufacturingService();
   const { workCenter, order } = await completedOrderInNovember(service, db);
 
-  const downtime = service.recordDowntime({
+  const downtime = await service.recordDowntime({
     workCenterId: workCenter.id,
     minutes: 10,
     reason: 'عطل محرك',

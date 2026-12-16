@@ -23,20 +23,65 @@ export function tempDataDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ceramisys-e2e-'));
 }
 
-export function seedReturningInstallation(dataDir: string): void {
+/** A request observed by the mock central server (for trace/auth assertions). */
+export interface MockCentralRequest {
+  method: string;
+  path: string;
+  url: string;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+/**
+ * Test-controlled central server behaviour:
+ * - `requests` records everything received (including X-Request-Id headers).
+ * - adding a path to `hangPaths` makes the server accept the request and never
+ *   reply, so the desktop's real request timeout fires.
+ */
+export interface MockCentralControl {
+  requests: MockCentralRequest[];
+  hangPaths: Set<string>;
+}
+
+export interface SeedOptions {
+  /** Seed the database with a specific business profile (default: ceramics). */
+  profile?: 'restaurant';
+}
+
+export function seedReturningInstallation(dataDir: string, options: SeedOptions = {}): void {
   execFileSync(
     process.execPath,
     ['--import', './test/register-hook.mjs', 'scripts/e2e/seed-db.ts', dataDir],
-    { cwd: ROOT, stdio: 'pipe' }
+    {
+      cwd: ROOT,
+      stdio: 'pipe',
+      env: {
+        ...process.env,
+        ...(options.profile ? { CERAMISYS_E2E_SEED_PROFILE: options.profile } : {}),
+      },
+    }
   );
 }
 
-export async function startMockLicenseServer(): Promise<{ origin: string; close: () => Promise<void> }> {
+export async function startMockLicenseServer(control?: MockCentralControl): Promise<{ origin: string; close: () => Promise<void> }> {
   const server: Server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
       const body = Buffer.concat(chunks).toString('utf8');
+      const url = request.url ?? '/';
+      let pathname = url;
+      try { pathname = new URL(url, 'http://localhost').pathname; } catch { /* keep raw */ }
+      if (control) {
+        control.requests.push({
+          method: request.method ?? 'GET',
+          path: pathname,
+          url,
+          headers: { ...request.headers },
+          body,
+        });
+        if (control.hangPaths.has(pathname)) return; // intentionally never reply
+      }
       const send = (status: number, value: unknown) => {
         response.writeHead(status, { 'Content-Type': 'application/json' });
         response.end(JSON.stringify(value));
@@ -94,6 +139,9 @@ export async function startMockLicenseServer(): Promise<{ origin: string; close:
   return {
     origin: `http://127.0.0.1:${address.port}`,
     close: () => new Promise<void>((resolve, reject) => {
+      if (typeof (server as Server & { closeAllConnections?: () => void }).closeAllConnections === 'function') {
+        (server as Server & { closeAllConnections: () => void }).closeAllConnections();
+      }
       server.close((error) => error ? reject(error) : resolve());
     }),
   };
@@ -120,12 +168,19 @@ async function completeActivationIfRequired(page: Page): Promise<void> {
   await expect(loginInput).toBeVisible({ timeout: 90_000 });
 }
 
-export async function launchApp(dataDir: string): Promise<{
+export interface LaunchAppOptions {
+  /** Control/inspect the mock central server (hangPaths, recorded requests). */
+  mockCentral?: MockCentralControl;
+  /** Options passed to the database seed step (seeded launches only). */
+  seed?: SeedOptions;
+}
+
+export async function launchApp(dataDir: string, options: LaunchAppOptions = {}): Promise<{
   app: ElectronApplication;
   page: Page;
   closeMockServer: () => Promise<void>;
 }> {
-  const mockServer = await startMockLicenseServer();
+  const mockServer = await startMockLicenseServer(options.mockCentral);
   let app: ElectronApplication;
   const launchEnv = { ...process.env };
   // Some IDE/automation shells set this flag globally. It makes the Electron
@@ -166,15 +221,15 @@ export async function launchApp(dataDir: string): Promise<{
   }
 }
 
-export async function launchSeededApp(): Promise<{
+export async function launchSeededApp(options: LaunchAppOptions = {}): Promise<{
   app: ElectronApplication;
   page: Page;
   dataDir: string;
   closeMockServer: () => Promise<void>;
 }> {
   const dataDir = tempDataDir();
-  seedReturningInstallation(dataDir);
-  const { app, page, closeMockServer } = await launchApp(dataDir);
+  seedReturningInstallation(dataDir, options.seed);
+  const { app, page, closeMockServer } = await launchApp(dataDir, options);
   return { app, page, dataDir, closeMockServer };
 }
 
@@ -240,13 +295,13 @@ export async function login(page: Page): Promise<void> {
 }
 
 /** Seed and restore a valid local admin session for authenticated UI journeys. */
-export async function launchAuthenticatedApp(): Promise<{
+export async function launchAuthenticatedApp(options: LaunchAppOptions = {}): Promise<{
   app: ElectronApplication;
   page: Page;
   dataDir: string;
   closeMockServer: () => Promise<void>;
 }> {
-  const seeded = await launchSeededApp();
+  const seeded = await launchSeededApp(options);
   await expect(seeded.page.locator('#username').or(seeded.page.getByLabel('اسم الحساب')))
     .toBeVisible({ timeout: 90_000 });
   await seeded.page.addInitScript(() => {

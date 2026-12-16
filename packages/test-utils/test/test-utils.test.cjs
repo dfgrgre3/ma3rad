@@ -20,7 +20,7 @@ test('removeDbFiles removes db, wal and shm', () => {
 });
 
 test('startTestServer + api round-trip JSON, token and errors', async (t) => {
-  const app = http.createServer((req, res) => {
+  const handler = (req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -31,8 +31,8 @@ test('startTestServer + api round-trip JSON, token and errors', async (t) => {
         res.writeHead(418); res.end('teapot');
       } else { res.writeHead(404); res.end('{}'); }
     });
-  });
-  const handle = await startTestServer(app);
+  };
+  const handle = await startTestServer(handler);
   t.after(() => handle.close());
 
   const ok = await api(handle.base, '/echo', { method: 'POST', token: 'tok', body: { a: 1 } });

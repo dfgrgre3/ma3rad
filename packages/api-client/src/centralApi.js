@@ -11,10 +11,12 @@ function normalizeOrigin(value, allowLocalHttp) {
   return null;
 }
 
+const TRACE_ID_PATTERN = /^[a-zA-Z0-9._:-]{8,120}$/;
+
 /** @returns {Record<string, string>} */
 function sanitizeCentralHeaders(headers = {}) {
   if (!headers || typeof headers !== 'object' || Array.isArray(headers)) throw new Error('Invalid central API headers.');
-  const allowed = new Set(['content-type', 'x-device-id', 'authorization']);
+  const allowed = new Set(['content-type', 'x-device-id', 'authorization', 'x-request-id']);
   /** @type {Record<string, string>} */
   const safe = {};
   for (const [key, value] of Object.entries(headers)) {
@@ -25,6 +27,10 @@ function sanitizeCentralHeaders(headers = {}) {
     if (normalized === 'content-type') safe['Content-Type'] = value;
     else if (normalized === 'x-device-id') safe['X-Device-Id'] = value;
     else if (normalized === 'authorization') safe['Authorization'] = value;
+    else if (normalized === 'x-request-id') {
+      if (!TRACE_ID_PATTERN.test(value)) throw new Error('Central API trace id is invalid.');
+      safe['X-Request-Id'] = value;
+    }
   }
   return safe;
 }
@@ -116,4 +122,5 @@ module.exports = {
   createCentralApiClient,
   normalizeOrigin,
   sanitizeCentralHeaders,
+  TRACE_ID_PATTERN,
 };

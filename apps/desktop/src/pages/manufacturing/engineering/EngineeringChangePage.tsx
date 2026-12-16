@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, FileText, Send, Check, X, PlayCircle, Ban, Eye, Pencil, RotateCcw } from 'lucide-react';
+import { Plus, FileText, Send, Check, X, PlayCircle, Ban, Eye, Pencil, Printer, RotateCcw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Button } from '../../../components/ui/Button';
 import { Card, CardHeader, StatCard } from '../../../components/ui/Card';
@@ -11,6 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/Sta
 import { useToast } from '../../../components/ui/Toast';
 import { createRoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { AuthService } from '../../../services/domains/auth/AuthService';
+import { printEngineeringChange } from '../../../utils/manufacturing/printProductionDocs';
 import {
   ECN_STATUSES,
   ECN_STATUS_LABELS,
@@ -377,6 +378,9 @@ export const EngineeringChangePage: React.FC = () => {
       header: 'إجراءات',
       render: (row) => (
         <div className="flex flex-wrap gap-1">
+          <button type="button" onClick={() => printEngineeringChange(row)} className="text-muted hover:text-primary" title="طباعة إشعار التغيير">
+            <Printer className="h-4 w-4" />
+          </button>
           <button type="button" onClick={() => openDetail(row.id)} className="text-muted hover:text-primary" title="عرض">
             <Eye className="h-4 w-4" />
           </button>

@@ -85,6 +85,19 @@ export const RestaurantChainHqPage: React.FC = () => {
     }
   };
 
+  const publishWallet = () => {
+    if (!window.confirm('سيتم نشر محفظة الولاء وبطاقات الهدايا الموحدة (الشرائح والأرصدة والحركات وبطاقات الهدايا وحركاتها) إلى جميع الفروع عبر الخادم المركزي، فتكون قابلة للاستخدام لحظيًا بين الفروع أثناء الاتصال. متابعة؟')) return;
+    setBusy(true);
+    try {
+      const result = service.publishUnifiedWallet();
+      const started = service.runSyncNow();
+      toast.success(`نُشرت المحفظة الموحدة: ${result.total} سجلًا${started ? ' — بدأت المزامنة الآن' : ''}`);
+      load();
+    } catch (e) {
+      toast.error('تعذر نشر المحفظة الموحدة', e instanceof Error ? e.message : undefined);
+    } finally { setBusy(false); }
+  };
+
   const syncNow = () => {
     try {
       const started = service.runSyncNow();
@@ -179,6 +192,9 @@ export const RestaurantChainHqPage: React.FC = () => {
           <Button variant="primary" leadingIcon={<UploadCloud size={14} />} onClick={publish} disabled={busy || !canManage || !status?.configured || !status?.isHeadOffice}>
             نشر بيانات المنيو إلى الفروع
           </Button>
+          <Button variant="secondary" leadingIcon={<UploadCloud size={14} />} onClick={publishWallet} disabled={busy || !canManage || !status?.configured}>
+            نشر المحفظة الموحدة (ولاء وبطاقات هدايا)
+          </Button>
           <Button variant="secondary" leadingIcon={<RefreshCw size={14} />} onClick={syncNow} disabled={busy || !status?.configured}>
             مزامنة الآن
           </Button>
@@ -203,7 +219,10 @@ export const RestaurantChainHqPage: React.FC = () => {
           <Network size={14} className="mt-0.5 shrink-0" />
           <span>
             النشر يرسل الصورة الحالية الكاملة (فئات، أصناف، إضافات ووصفاتها، محطات، أحجام، قنوات بيع، أسعار فروع،
-            ظهور بالفروع، قوائم أسعار) والمنتجات المرتبطة بها. تعديلات الفرع المحلية على بيانات المقرّ تصلها
+            ظهور بالفروع، قوائم أسعار) والمنتجات المرتبطة بها. كما تُزامن المحفظة الموحدة عبر السلسلة:
+            شرائح الولاء وأرصدة نقاط العملاء وحركاتها وبطاقات الهدايا وحركاتها، فتكون البطاقة/الرصيد قابلين
+            للاستخدام في أي فرع فور اكتمال المزامنة أثناء الاتصال بالمركزي، وتُحفظ الأحداث في الطابور وتُرسل
+            عند عودة الاتصال دون فقدان. تعديلات الفرع المحلية على بيانات المقرّ تصلها
             التحديثات المنشورة تلقائيًا عند اكتمال المزامنة. بوابة السلسلة (زر الفتح أعلاه) للعرض عن بُعد:
             ادخل إليها بمفتاح API الخاص بالمنشأة (pk_…) المُنشأ من ملف العميل ← تبويب «API العميل» في لوحة المنصة.
           </span>

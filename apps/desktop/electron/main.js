@@ -29,6 +29,7 @@ const { isAllowedAppUrl, isAllowedIpcSender, openExternalUrl } = require('./secu
 const { installGracefulClose } = require('./gracefulShutdown');
 const { createHttpSyncClient, createSyncRelay } = require('./syncRelay');
 const { resolveCentralRequest, sanitizeCentralHeaders } = require('./centralApi');
+const { createConnectivityTraceStore, normalizeTraceId } = require('./connectivityTraces');
 const {
   loadSyncClientConfig,
   registerSyncClientConfigHandlers,
@@ -129,6 +130,9 @@ const logger = createFileLogger({
 logger.installConsole();
 logger.write('info', 'Application diagnostics initialized');
 registerProcessErrorHandlers(process, app, logger);
+// Outbound request outcomes (central API + branch sync) keyed by trace id.
+// Read synchronously by the renderer's alert scan through diagnostics IPC.
+const connectivityTraces = createConnectivityTraceStore();
 const DATA_DIR = path.join(APP_DATA_DIR, 'data');
 const BACKUP_DIR = path.join(APP_DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'ceramisys.sqlite');
@@ -175,6 +179,15 @@ ipcMain.handle('diagnostics:renderer-error', (event, report) => {
   const stack = typeof report.stack === 'string' ? report.stack.slice(0, 12000) : '';
   logger.write('error', `[renderer:${kind}] ${message}`, stack);
   return { ok: true };
+});
+
+ipcMain.on('diagnostics:connectivity-traces-sync', (event) => {
+  try {
+    validateIpcSender(event);
+    event.returnValue = connectivityTraces.list();
+  } catch {
+    event.returnValue = [];
+  }
 });
 
 ipcMain.handle('app:set-branding', (event, payload) => {
@@ -603,8 +616,8 @@ const licenseGuard = registerLicenseHandlers({
 
 const { FileIntegrityChecker } = require('./security/fileIntegrity');
 const integrityChecker = new FileIntegrityChecker(path.join(__dirname, '..'));
-const PRELOAD_INTEGRITY_SHA256 = '36c2411655f1667e85d87ef9560e36bc7a4b67e85d98abb299cb82ddc2e0934c';
-const ENTRY_SOURCE_INTEGRITY_SHA256 = '3b1873352455d5a2d2132b3d677fb41df810410c9467a7e0b5477023148b134e';
+const PRELOAD_INTEGRITY_SHA256 = '7e04a9291d7d1015c68f6843f057d2470280a44eb5ac815c3b78191515ce27f0';
+const ENTRY_SOURCE_INTEGRITY_SHA256 = '687d9e1ef1ebdbce799d1d7ac372bf793d5722f52401f33faa7ab08f63977c8d';
 const SECURITY_SOURCE_INTEGRITY_SHA256 = '0010fb4c0e6c72bc45ab67fd8a9e10254720794afcd624643608757bdd795f0b';
 const SECURITY_PACKAGED_LOADER_INTEGRITY_SHA256 = 'a9c3529f826ef81f74b6f8638af4ca9595f18d3663c3c03999e68ad13605c463';
 const BYTECODE_INTEGRITY = app.isPackaged
@@ -685,17 +698,18 @@ async function initializeSync() {
     path,
     safeStorage,
   });
+  const recordSyncTrace = (entry) => connectivityTraces.record({ ...entry, kind: 'SYNC' });
   if (storedConfig) {
     activeSyncClientConfig = storedConfig;
     syncClientConfigSource = 'secure-storage';
-    syncClient = createHttpSyncClient(activeSyncClientConfig);
+    syncClient = createHttpSyncClient({ ...activeSyncClientConfig, onTrace: recordSyncTrace });
   } else if (configuredClientFields > 0) {
     if (configuredClientFields !== requiredClientConfig.length) {
       throw new Error('All CERAMISYS_SYNC_* client settings must be provided together.');
     }
     activeSyncClientConfig = environmentConfig;
     syncClientConfigSource = 'environment';
-    syncClient = createHttpSyncClient(activeSyncClientConfig);
+    syncClient = createHttpSyncClient({ ...activeSyncClientConfig, onTrace: recordSyncTrace });
   }
 
   const configuredClients = getEnv().CERAMISYS_SYNC_CLIENTS;
@@ -922,6 +936,8 @@ ipcMain.handle('central:request', async (event, request) => {
   const method = String(request.method || 'GET').toUpperCase();
   /** @type {Record<string, string>} */
   const headers = sanitizeCentralHeaders(request.headers);
+  const traceId = normalizeTraceId(headers['X-Request-Id'] || request.traceId);
+  headers['X-Request-Id'] = traceId;
   if (method === 'GET' && request.body !== undefined) throw new Error('GET requests cannot include a body.');
   if (request.body !== undefined && (typeof request.body !== 'string' || Buffer.byteLength(request.body, 'utf8') > 256 * 1024)) {
     throw new Error('Central API request body is invalid or too large.');
@@ -964,7 +980,10 @@ ipcMain.handle('central:request', async (event, request) => {
     headers['X-Device-Credential'] = credential;
   }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
+  const timeoutMs = 10_000;
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
+  const targetPath = target.pathname;
   try {
     const response = await fetch(target, {
       method,
@@ -980,7 +999,7 @@ ipcMain.handle('central:request', async (event, request) => {
       try { body = JSON.parse(text); }
       catch { throw new Error('Central API returned a malformed JSON response.'); }
     }
-    if (targetPathname === '/api/v1/licensing/activate' && response.ok) {
+    if (targetPath === '/api/v1/licensing/activate' && response.ok) {
       // The central server wraps /api/v1 payloads in the unified envelope
       // { success, data, ... }; tolerate bare payloads from older deployments.
       const payload = body && typeof body === 'object' && !Array.isArray(body)
@@ -993,7 +1012,32 @@ ipcMain.handle('central:request', async (event, request) => {
       delete publicPayload.deviceCredential;
       body = { ...publicPayload, credentialStored: true };
     }
-    return { ok: response.ok, status: response.status, body };
+    const durationMs = Date.now() - startedAt;
+    connectivityTraces.record({
+      traceId, kind: 'CENTRAL', method, target: targetPath,
+      status: response.status >= 500 ? 'ERROR' : 'OK',
+      httpStatus: response.status, durationMs,
+    });
+    return {
+      ok: response.ok,
+      status: response.status,
+      body,
+      traceId: response.headers.get('x-request-id') || traceId,
+      durationMs,
+    };
+  } catch (error) {
+    const durationMs = Date.now() - startedAt;
+    const timedOut = controller.signal.aborted;
+    const detail = timedOut
+      ? `Central API request timed out after ${timeoutMs}ms`
+      : `Central API request failed`;
+    const message = `${detail} [trace ${traceId}]${timedOut ? '' : `: ${error instanceof Error ? error.message : String(error)}`}`;
+    connectivityTraces.record({
+      traceId, kind: 'CENTRAL', method, target: targetPath,
+      status: timedOut ? 'TIMEOUT' : 'ERROR', durationMs, error: message,
+    });
+    console.error(message);
+    throw new Error(message);
   } finally {
     clearTimeout(timeout);
   }

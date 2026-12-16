@@ -206,6 +206,7 @@ export interface ProductionOrder {
   branchName?: string | null;
   companyId?: string | null;
   siteId?: string | null;
+  operationShiftId?: string | null;
   projectId?: string | null;
   costCenterId?: string | null;
   warehouseId: string | null;

@@ -22,6 +22,7 @@ function mapErrorRow(row) {
     tenantId: row.tenant_id ?? null,
     tenantName: row.tenant_name ?? null,
     deviceId: row.device_id ?? null,
+    traceId: row.trace_id ?? null,
     fingerprint: row.fingerprint,
     title: row.title,
     description: row.description ?? null,
@@ -49,7 +50,7 @@ router.get(
   async (req, res, next) => {
     try {
       const db = getDb();
-      const { status = '', severity = '', tenantId = '', q = '' } = req.query;
+      const { status = '', severity = '', tenantId = '', q = '', traceId = '' } = req.query;
       const clauses = [];
       const params = [];
       const scoped = await getScopedTenantIds(req);
@@ -73,9 +74,10 @@ router.get(
       }
       if (status) { clauses.push('e.status = ?'); params.push(status); }
       if (severity) { clauses.push('e.severity = ?'); params.push(severity); }
+      if (traceId) { clauses.push('e.trace_id = ?'); params.push(String(traceId)); }
       if (q) {
-        clauses.push('(e.title LIKE ? OR e.description LIKE ? OR e.device_id LIKE ?)');
-        params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+        clauses.push('(e.title LIKE ? OR e.description LIKE ? OR e.device_id LIKE ? OR e.trace_id LIKE ?)');
+        params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
       }
       const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
       const rows = await db.all(

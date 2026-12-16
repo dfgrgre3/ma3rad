@@ -89,12 +89,12 @@ export class HseModule {
     );
   }
 
-  public createHseIncident(input: {
+  public async createHseIncident(input: {
     incidentDate: string; incidentType?: string; severity?: string; description: string;
     location?: string; workCenterId?: string; productionOrderId?: string;
     injuredEmployeeId?: string; lostTimeHours?: number; correctiveAction?: string;
     branchId?: string;
-  }): HseIncident {
+  }): Promise<HseIncident> {
     this.ctx.guardWrites();
     const actor = this.requireManage();
     if (!input.description?.trim()) throw new Error('وصف الحادث مطلوب.');
@@ -107,35 +107,39 @@ export class HseModule {
     const id = `hsi_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const now = new Date().toISOString();
     const siteId = this.ctx.siteIdForWorkCenter(input.workCenterId) || this.ctx.siteIdForBranch(branchId);
-    this.ctx.db.run(
-      `INSERT INTO hse_incidents
-        (id, branch_id, site_id, incident_date, incident_type, severity, description, location,
-         work_center_id, production_order_id, injured_employee_id, lost_time_hours,
-         corrective_action, status, reported_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
-      [
-        id, branchId, siteId, input.incidentDate, incidentType, severity, input.description.trim(),
-        input.location?.trim() || null, input.workCenterId || null, input.productionOrderId || null,
-        input.injuredEmployeeId || null, Number(input.lostTimeHours) || 0,
-        input.correctiveAction?.trim() || null, actor.id, now, now,
-      ]
-    );
-    this.ctx.audit('تسجيل حادث سلامة', id, { incidentType, severity });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `INSERT INTO hse_incidents
+          (id, branch_id, site_id, incident_date, incident_type, severity, description, location,
+           work_center_id, production_order_id, injured_employee_id, lost_time_hours,
+           corrective_action, status, reported_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
+        [
+          id, branchId, siteId, input.incidentDate, incidentType, severity, input.description.trim(),
+          input.location?.trim() || null, input.workCenterId || null, input.productionOrderId || null,
+          input.injuredEmployeeId || null, Number(input.lostTimeHours) || 0,
+          input.correctiveAction?.trim() || null, actor.id, now, now,
+        ]
+      );
+      this.ctx.audit('تسجيل حادث سلامة', id, { incidentType, severity });
+    });
     return this.getHseIncidents().find((row) => row.id === id)!;
   }
 
-  public updateHseIncidentStatus(id: string, status: 'OPEN' | 'INVESTIGATING' | 'CLOSED', correctiveAction?: string): HseIncident {
+  public async updateHseIncidentStatus(id: string, status: 'OPEN' | 'INVESTIGATING' | 'CLOSED', correctiveAction?: string): Promise<HseIncident> {
     this.ctx.guardWrites();
     const actor = this.requireManage();
     const row = this.ctx.db.query<any>(`SELECT * FROM hse_incidents WHERE id = ?`, [id])[0];
     if (!row) throw new Error('الحادث غير موجود.');
     if (row.branch_id) this.ctx.branchAccess.requireBranchAccess(row.branch_id, actor);
     if (!['OPEN', 'INVESTIGATING', 'CLOSED'].includes(status)) throw new Error('حالة الحادث غير صالحة.');
-    this.ctx.db.run(
-      `UPDATE hse_incidents SET status = ?, corrective_action = COALESCE(?, corrective_action), updated_at = ? WHERE id = ?`,
-      [status, correctiveAction?.trim() || null, new Date().toISOString(), id]
-    );
-    this.ctx.audit('تحديث حالة حادث سلامة', id, { status });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `UPDATE hse_incidents SET status = ?, corrective_action = COALESCE(?, corrective_action), updated_at = ? WHERE id = ?`,
+        [status, correctiveAction?.trim() || null, new Date().toISOString(), id]
+      );
+      this.ctx.audit('تحديث حالة حادث سلامة', id, { status });
+    });
     return this.getHseIncidents().find((item) => item.id === id)!;
   }
 
@@ -156,10 +160,10 @@ export class HseModule {
     );
   }
 
-  public createHsePermit(input: {
+  public async createHsePermit(input: {
     permitType?: string; title: string; location?: string; workCenterId?: string;
     validFrom: string; validTo: string; conditions?: string; branchId?: string;
-  }): HsePermit {
+  }): Promise<HsePermit> {
     this.ctx.guardWrites();
     const actor = this.requireManage();
     if (!input.title?.trim()) throw new Error('عنوان التصريح مطلوب.');
@@ -175,23 +179,25 @@ export class HseModule {
       `SELECT COUNT(*) AS c FROM hse_permits WHERE branch_id = ?`, [branchId]
     )[0]?.c || 0 + 1).padStart(4, '0')}`;
     const now = new Date().toISOString();
-    this.ctx.db.run(
-      `INSERT INTO hse_permits
-        (id, branch_id, site_id, permit_number, permit_type, title, location, work_center_id,
-         valid_from, valid_to, status, requested_by, conditions, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?, ?, ?, ?)`,
-      [
-        id, branchId, siteId, permitNumber, permitType, input.title.trim(),
-        input.location?.trim() || null, input.workCenterId || null,
-        input.validFrom, input.validTo, actor.id,
-        input.conditions?.trim() || null, now, now,
-      ]
-    );
-    this.ctx.audit('طلب تصريح عمل خطرة', id, { permitType });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `INSERT INTO hse_permits
+          (id, branch_id, site_id, permit_number, permit_type, title, location, work_center_id,
+           valid_from, valid_to, status, requested_by, conditions, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?, ?, ?, ?)`,
+        [
+          id, branchId, siteId, permitNumber, permitType, input.title.trim(),
+          input.location?.trim() || null, input.workCenterId || null,
+          input.validFrom, input.validTo, actor.id,
+          input.conditions?.trim() || null, now, now,
+        ]
+      );
+      this.ctx.audit('طلب تصريح عمل خطرة', id, { permitType });
+    });
     return this.getHsePermits().find((row) => row.id === id)!;
   }
 
-  public approveHsePermit(id: string, conditions?: string): HsePermit {
+  public async approveHsePermit(id: string, conditions?: string): Promise<HsePermit> {
     this.ctx.guardWrites();
     const actor = this.requireManage();
     const row = this.ctx.db.query<any>(`SELECT * FROM hse_permits WHERE id = ?`, [id])[0];
@@ -199,27 +205,31 @@ export class HseModule {
     this.ctx.branchAccess.requireBranchAccess(row.branch_id, actor);
     if (row.status !== 'REQUESTED') throw new Error('لا يمكن اعتماد تصريح ليس في حالة طلب.');
     const now = new Date().toISOString();
-    this.ctx.db.run(
-      `UPDATE hse_permits SET status = 'ACTIVE', approved_by = ?, approved_at = ?,
-        conditions = COALESCE(?, conditions), updated_at = ? WHERE id = ?`,
-      [actor.id, now, conditions?.trim() || null, now, id]
-    );
-    this.ctx.audit('اعتماد تصريح عمل خطرة', id, {});
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `UPDATE hse_permits SET status = 'ACTIVE', approved_by = ?, approved_at = ?,
+          conditions = COALESCE(?, conditions), updated_at = ? WHERE id = ?`,
+        [actor.id, now, conditions?.trim() || null, now, id]
+      );
+      this.ctx.audit('اعتماد تصريح عمل خطرة', id, {});
+    });
     return this.getHsePermits().find((item) => item.id === id)!;
   }
 
-  public cancelHsePermit(id: string): HsePermit {
+  public async cancelHsePermit(id: string): Promise<HsePermit> {
     this.ctx.guardWrites();
     const actor = this.requireManage();
     const row = this.ctx.db.query<any>(`SELECT * FROM hse_permits WHERE id = ?`, [id])[0];
     if (!row) throw new Error('التصريح غير موجود.');
     this.ctx.branchAccess.requireBranchAccess(row.branch_id, actor);
     if (['CLOSED', 'CANCELLED'].includes(row.status)) throw new Error('التصريح مغلق أو ملغى بالفعل.');
-    this.ctx.db.run(
-      `UPDATE hse_permits SET status = 'CANCELLED', updated_at = ? WHERE id = ?`,
-      [new Date().toISOString(), id]
-    );
-    this.ctx.audit('إلغاء تصريح عمل خطرة', id, {});
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `UPDATE hse_permits SET status = 'CANCELLED', updated_at = ? WHERE id = ?`,
+        [new Date().toISOString(), id]
+      );
+      this.ctx.audit('إلغاء تصريح عمل خطرة', id, {});
+    });
     return this.getHsePermits().find((item) => item.id === id)!;
   }
 
@@ -267,11 +277,11 @@ export class HseModule {
     );
   }
 
-  public createHseInspection(input: {
+  public async createHseInspection(input: {
     inspectionDate: string; area: string; inspectionType?: string; result?: string;
     findings?: string; correctiveAction?: string; inspectorId?: string;
     workCenterId?: string; branchId?: string;
-  }): HseInspection {
+  }): Promise<HseInspection> {
     this.ctx.guardWrites();
     const actor = this.requireManage();
     if (!input.area?.trim()) throw new Error('منطقة الفحص مطلوبة.');
@@ -283,18 +293,20 @@ export class HseModule {
     const branchId = this.branchOrDefault(actor, input.branchId);
     const id = `hse_i_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const siteId = this.ctx.siteIdForWorkCenter(input.workCenterId) || this.ctx.siteIdForBranch(branchId);
-    this.ctx.db.run(
-      `INSERT INTO hse_inspections
-        (id, branch_id, site_id, inspection_date, area, inspection_type, result, findings,
-         corrective_action, inspector_id, work_center_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id, branchId, siteId, input.inspectionDate, input.area.trim(), inspectionType, result,
-        input.findings?.trim() || null, input.correctiveAction?.trim() || null,
-        input.inspectorId || null, input.workCenterId || null, new Date().toISOString(),
-      ]
-    );
-    this.ctx.audit('تسجيل فحص سلامة', id, { result });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `INSERT INTO hse_inspections
+          (id, branch_id, site_id, inspection_date, area, inspection_type, result, findings,
+           corrective_action, inspector_id, work_center_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, branchId, siteId, input.inspectionDate, input.area.trim(), inspectionType, result,
+          input.findings?.trim() || null, input.correctiveAction?.trim() || null,
+          input.inspectorId || null, input.workCenterId || null, new Date().toISOString(),
+        ]
+      );
+      this.ctx.audit('تسجيل فحص سلامة', id, { result });
+    });
     return this.getHseInspections().find((row) => row.id === id)!;
   }
 
@@ -324,10 +336,10 @@ export class HseModule {
     );
   }
 
-  public createHseTraining(input: {
+  public async createHseTraining(input: {
     employeeId: string; trainingName: string; provider?: string; trainingDate: string;
     expiryDate?: string; certificateRef?: string; status?: string; notes?: string; branchId?: string;
-  }): HseTraining {
+  }): Promise<HseTraining> {
     this.ctx.guardWrites();
     const actor = this.requireManage();
     if (!input.trainingName?.trim()) throw new Error('اسم التدريب مطلوب.');
@@ -340,19 +352,21 @@ export class HseModule {
     const branchId = this.branchOrDefault(actor, input.branchId);
     const id = `hst_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
     const siteId = this.ctx.siteIdForBranch(branchId);
-    this.ctx.db.run(
-      `INSERT INTO hse_trainings
-        (id, branch_id, site_id, employee_id, training_name, provider, training_date,
-         expiry_date, certificate_ref, status, notes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id, branchId, siteId, input.employeeId, input.trainingName.trim(),
-        input.provider?.trim() || null, input.trainingDate,
-        input.expiryDate || null, input.certificateRef?.trim() || null,
-        status, input.notes?.trim() || null, new Date().toISOString(),
-      ]
-    );
-    this.ctx.audit('تسجيل تدريب سلامة', id, { trainingName: input.trainingName });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run(
+        `INSERT INTO hse_trainings
+          (id, branch_id, site_id, employee_id, training_name, provider, training_date,
+           expiry_date, certificate_ref, status, notes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, branchId, siteId, input.employeeId, input.trainingName.trim(),
+          input.provider?.trim() || null, input.trainingDate,
+          input.expiryDate || null, input.certificateRef?.trim() || null,
+          status, input.notes?.trim() || null, new Date().toISOString(),
+        ]
+      );
+      this.ctx.audit('تسجيل تدريب سلامة', id, { trainingName: input.trainingName });
+    });
     return this.getHseTrainings().find((row) => row.id === id)!;
   }
 }

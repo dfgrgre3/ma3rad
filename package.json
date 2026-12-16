@@ -39,6 +39,8 @@
     "electron:dist:modules:x64": "npm run electron:dist:modules:x64 --workspace=ceramisys-erp",
     "test": "npm run test --workspace=ceramisys-erp",
     "test:p0": "npm run test:p0 --workspace=ceramisys-erp",
+    "test:performance": "npm run test:performance --workspace=ceramisys-erp",
+    "perf:report": "npm run perf:report --workspace=ceramisys-erp",
     "test:security": "npm run test:security --workspace=ceramisys-erp",
     "test:restaurant-hardening": "npm run test:restaurant-hardening --workspace=ceramisys-erp",
     "test:ia32": "npm run test:ia32 --workspace=ceramisys-erp",

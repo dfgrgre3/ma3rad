@@ -4,13 +4,14 @@ import { DataTable } from '../../../../components/ui/DataTable';
 import { Modal } from '../../../../components/ui/Modal';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import type { TabProps } from './OverviewTab';
+import type { DowntimeReasonCode, DowntimeRecord, DowntimeType } from '../../../../services/domains/manufacturing/ManufacturingService/types';
 
 interface DowntimeForm {
   workCenterId: string;
   productionOrderId: string;
   minutes: string;
   reason: string;
-  downtimeType: string;
+  downtimeType: DowntimeType;
   reasonCodeId: string;
   startedAt: string;
   endedAt: string;
@@ -18,7 +19,7 @@ interface DowntimeForm {
 
 const EMPTY_FORM: DowntimeForm = { workCenterId: '', productionOrderId: '', minutes: '', reason: '', downtimeType: 'OTHER', reasonCodeId: '', startedAt: '', endedAt: '' };
 
-const DOWNTIME_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
+const DOWNTIME_TYPE_OPTIONS: Array<{ value: DowntimeType; label: string }> = [
   { value: 'BREAKDOWN', label: 'عطل' },
   { value: 'PLANNED_MAINTENANCE', label: 'صيانة مجدولة' },
   { value: 'CHANGEOVER', label: 'تغيير/تجهيز' },
@@ -47,15 +48,19 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
   const [form, setForm] = useState<DowntimeForm | null>(null);
   const [busy, setBusy] = useState(false);
   const reasonCodes = useMemo(() => {
-    try { return service.getDowntimeReasonCodes() as any[]; } catch { return [] as any[]; }
-  }, [service, data.downtime]);
+    try { return service.getDowntimeReasonCodes(); }
+    catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تحميل أكواد أسباب التوقف.');
+      return [] as DowntimeReasonCode[];
+    }
+  }, [service, data.downtime, toast]);
   const reasonOptions = useMemo(() => {
-    const byParent = new Map<string, any[]>();
+    const byParent = new Map<string, DowntimeReasonCode[]>();
     for (const c of reasonCodes) {
       const k = c.parentId || '';
       byParent.set(k, [...(byParent.get(k) || []), c]);
     }
-    const out: Array<{ code: any; depth: number }> = [];
+    const out: Array<{ code: DowntimeReasonCode; depth: number }> = [];
     const walk = (parent: string, depth: number) => {
       for (const c of byParent.get(parent) || []) { out.push({ code: c, depth }); walk(c.id, depth + 1); }
     };
@@ -64,7 +69,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
   }, [reasonCodes]);
 
   const rows = useMemo(() => {
-    const list = (data.downtime || []).filter((row: any) => {
+    const list = data.downtime.filter((row) => {
       if (wcFilter && row.workCenterId !== wcFilter) return false;
       const day = String(row.createdAt || '').slice(0, 10);
       if (from && day < from) return false;
@@ -75,12 +80,12 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
       }
       return true;
     });
-    return [...list].sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return [...list].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   }, [data.downtime, from, to, wcFilter, search]);
 
   const stats = useMemo(() => {
-    const totalMinutes = rows.reduce((sum: number, row: any) => sum + (Number(row.minutes) || 0), 0);
-    const centers = new Set(rows.map((row: any) => row.workCenterId).filter(Boolean));
+    const totalMinutes = rows.reduce((sum, row) => sum + (Number(row.minutes) || 0), 0);
+    const centers = new Set(rows.map((row) => row.workCenterId).filter(Boolean));
     const byReason = new Map<string, number>();
     for (const row of rows) {
       const key = row.reason?.trim() || 'بدون سبب';
@@ -107,7 +112,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
         productionOrderId: form.productionOrderId || undefined,
         minutes,
         reason: form.reason || undefined,
-        downtimeType: (form.downtimeType || 'OTHER') as any,
+        downtimeType: form.downtimeType || 'OTHER',
         reasonCodeId: form.reasonCodeId || undefined,
         startedAt: form.startedAt ? new Date(form.startedAt).toISOString() : undefined,
         endedAt: form.endedAt ? new Date(form.endedAt).toISOString() : undefined,
@@ -115,14 +120,14 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
       toast.success('تم تسجيل التوقف.');
       setForm(null);
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر تسجيل التوقف.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تسجيل التوقف.');
     } finally {
       setBusy(false);
     }
   };
 
-  const requestMaintenance = async (row: any) => {
+  const requestMaintenance = async (row: DowntimeRecord) => {
     try {
       await service.createMaintenance({
         workCenterId: row.workCenterId || undefined,
@@ -132,12 +137,12 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
       });
       toast.success('تم إرسال طلب الصيانة.');
       reload();
-    } catch (error: any) {
-      toast.error(error?.message || 'تعذر إرسال طلب الصيانة.');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر إرسال طلب الصيانة.');
     }
   };
 
-  const activeOrders = (data.orders || []).filter((o: any) => ['RELEASED', 'IN_PROGRESS'].includes(o.status));
+  const activeOrders = data.orders.filter((order) => ['RELEASED', 'IN_PROGRESS'].includes(order.status));
 
   return (
     <div className="space-y-4">
@@ -191,7 +196,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="rounded-lg border border-line px-2 py-1.5 text-xs" title="إلى تاريخ" />
           <select value={wcFilter} onChange={(e) => setWcFilter(e.target.value)} className="rounded-lg border border-line px-2 py-1.5 text-xs">
             <option value="">كل مراكز العمل</option>
-            {(data.workCenters || []).map((wc: any) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
+            {data.workCenters.map((wc) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
           </select>
           {canRecord && (
             <button className="flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white" onClick={openForm}>
@@ -202,18 +207,18 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
         <DataTable
           ariaLabel="سجل التوقفات"
           rows={rows}
-          rowKey={(row: any) => row.id}
+          rowKey={(row) => row.id}
           dense
           columns={[
-            { key: 'date', header: 'التاريخ', render: (row: any) => <span className="font-mono text-xs">{String(row.createdAt || '').slice(0, 16).replace('T', ' ')}</span> },
-            { key: 'wc', header: 'مركز العمل', render: (row: any) => row.workCenterName || '—' },
-            { key: 'order', header: 'أمر الإنتاج', render: (row: any) => row.orderNumber ? <span className="font-mono text-xs">{row.orderNumber}</span> : '—' },
-            { key: 'minutes', header: 'المدة', render: (row: any) => <span className="font-bold text-danger">{fmtMinutes(Number(row.minutes) || 0)}</span> },
-            { key: 'window', header: 'الفترة', render: (row: any) => row.startedAt ? `${String(row.startedAt).slice(11, 16)} ← ${row.endedAt ? String(row.endedAt).slice(11, 16) : '—'}` : '—' },
-            { key: 'reason', header: 'السبب', render: (row: any) => <span className="text-xs">{row.reason || '—'}</span> },
+            { key: 'date', header: 'التاريخ', render: (row) => <span className="font-mono text-xs">{String(row.createdAt || '').slice(0, 16).replace('T', ' ')}</span> },
+            { key: 'wc', header: 'مركز العمل', render: (row) => row.workCenterName || '—' },
+            { key: 'order', header: 'أمر الإنتاج', render: (row) => row.orderNumber ? <span className="font-mono text-xs">{row.orderNumber}</span> : '—' },
+            { key: 'minutes', header: 'المدة', render: (row) => <span className="font-bold text-danger">{fmtMinutes(Number(row.minutes) || 0)}</span> },
+            { key: 'window', header: 'الفترة', render: (row) => row.startedAt ? `${String(row.startedAt).slice(11, 16)} ← ${row.endedAt ? String(row.endedAt).slice(11, 16) : '—'}` : '—' },
+            { key: 'reason', header: 'السبب', render: (row) => <span className="text-xs">{row.reason || '—'}</span> },
             {
               key: 'type', header: 'النوع',
-              render: (row: any) => {
+              render: (row) => {
                 const label = DOWNTIME_TYPE_LABEL[row.downtimeType] || 'أخرى';
                 const tone = row.downtimeType === 'BREAKDOWN' ? 'bg-danger-soft text-danger'
                   : row.downtimeType === 'PLANNED_MAINTENANCE' ? 'bg-accent-soft text-primary'
@@ -223,7 +228,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
             },
             {
               key: 'action', header: 'إجراء',
-              render: (row: any) => canRecord && row.workCenterId ? (
+              render: (row) => canRecord && row.workCenterId ? (
                 <button className="flex items-center gap-1 rounded bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-primary" onClick={() => requestMaintenance(row)}>
                   <Wrench className="h-3 w-3" /> طلب صيانة
                 </button>
@@ -242,14 +247,14 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
                 <span className="mb-1 block text-xs font-bold text-ink-secondary">مركز العمل</span>
                 <select value={form.workCenterId} onChange={(e) => setForm({ ...form, workCenterId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-sm">
                   <option value="">— بدون —</option>
-                  {(data.workCenters || []).map((wc: any) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
+                  {data.workCenters.map((wc) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
                 </select>
               </label>
               <label className="block">
                 <span className="mb-1 block text-xs font-bold text-ink-secondary">أمر الإنتاج (اختياري)</span>
                 <select value={form.productionOrderId} onChange={(e) => setForm({ ...form, productionOrderId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-sm">
                   <option value="">— بدون —</option>
-                  {activeOrders.map((o: any) => <option key={o.id} value={o.id}>{o.orderNumber} — {o.productName}</option>)}
+                  {activeOrders.map((order) => <option key={order.id} value={order.id}>{order.orderNumber} — {order.productName}</option>)}
                 </select>
               </label>
             </div>
@@ -273,7 +278,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
                 <select
                   value={form.reasonCodeId}
                   onChange={(e) => {
-                    const picked = reasonCodes.find((c: any) => c.id === e.target.value);
+                    const picked = reasonCodes.find((code) => code.id === e.target.value);
                     setForm({
                       ...form,
                       reasonCodeId: e.target.value,

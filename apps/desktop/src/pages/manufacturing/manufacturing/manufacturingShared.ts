@@ -1,43 +1,49 @@
 import type { ScrapReworkReport, DailyProductionSnapshot, ProductionReceiptRow, OeeAnalyticsResult } from '../../../services/domains/manufacturing/ManufacturingService';
+import type { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
+import type { ProductService } from '../../../services/domains/products/ProductService';
+import type { BranchService } from '../../../services/domains/organization/BranchService';
+import type { InventoryService } from '../../../services/domains/inventory/InventoryService';
+import type { EmployeeService } from '../../../services/domains/hr/EmployeeService';
+import type { SupplierService } from '../../../services/domains/suppliers/SupplierService';
 
 export interface ManufacturingData {
-  workCenters: any[];
-  boms: any[];
-  orders: any[];
-  products: any[];
-  branches: any[];
-  warehouses: any[];
-  qualityChecks: any[];
-  maintenance: any[];
-  wip: { orders: any[]; totalMaterialCost: number; totalQuantity: number };
-  costReport: { orders: any[]; totalMaterialCost: number; totalLaborCost: number; totalCost: number; totalQuantity: number; maintenanceCost?: number; maintenanceByWorkCenter?: any[] };
-  capacityPlan: any[];
-  salesCandidates: any[];
-  analytics: { workCenterEfficiency: any[]; orderVariance: any[]; monthlyOutput: any[] };
-  maintenanceAlerts: { overdue: any[]; dueSoon: any[] };
-  materialShortages: any[];
-  purchaseSuggestions: any[];
-  productionFloor: any[];
-  bomStockAlerts: any[];
-  productionSchedule: any[];
-  mrp: { plannedProduction: any[]; materialNeeds: any[] };
-  mpsEntries: any[];
-  timePhasedMrp: { weeks: number; buckets: any[]; mpsEntries: any[] };
-  downtime: any[];
-  employees: any[];
-  defectCodes: any[];
+  workCenters: ReturnType<ManufacturingService['getWorkCenters']>;
+  boms: ReturnType<ManufacturingService['getBoms']>;
+  orders: ReturnType<ManufacturingService['getProductionOrders']>;
+  products: ReturnType<ProductService['getAllProducts']>;
+  branches: ReturnType<BranchService['getAllBranches']>;
+  warehouses: ReturnType<InventoryService['getAllWarehouses']>;
+  qualityChecks: ReturnType<ManufacturingService['getQualityChecks']>;
+  maintenance: ReturnType<ManufacturingService['getMaintenanceRecords']>;
+  wip: ReturnType<ManufacturingService['getWipValuation']>;
+  costReport: ReturnType<ManufacturingService['getProductionCostReport']>;
+  capacityPlan: ReturnType<ManufacturingService['getCapacityPlan']>;
+  salesCandidates: ReturnType<ManufacturingService['getSalesOrderProductionCandidates']>;
+  analytics: ReturnType<ManufacturingService['getManufacturingAnalytics']>;
+  maintenanceAlerts: ReturnType<ManufacturingService['getMaintenanceAlerts']>;
+  materialShortages: ReturnType<ManufacturingService['getMaterialShortages']>;
+  purchaseSuggestions: ReturnType<ManufacturingService['getPurchaseSuggestions']>;
+  productionFloor: ReturnType<ManufacturingService['getProductionFloor']>;
+  bomStockAlerts: ReturnType<ManufacturingService['getBomStockAlerts']>;
+  productionSchedule: ReturnType<ManufacturingService['getProductionSchedule']>;
+  mrp: ReturnType<ManufacturingService['getMrpPlan']>;
+  mpsEntries: ReturnType<ManufacturingService['getMpsEntries']>;
+  timePhasedMrp: ReturnType<ManufacturingService['getTimePhasedMrp']>;
+  downtime: ReturnType<ManufacturingService['getDowntimeRecords']>;
+  employees: ReturnType<typeof EmployeeService.getAll>;
+  defectCodes: ReturnType<ManufacturingService['getDefectCodes']>;
   oee: OeeAnalyticsResult;
-  operatorLabor: any[];
-  operatorLaborDaily: any[];
-  suppliers: any[];
-  goodsReceipts: any[];
-  purchases: any[];
-  hseIncidents: any[];
-  hsePermits: any[];
-  hseInspections: any[];
-  hseTrainings: any[];
-  hsePermitAlerts: { expiring: any[]; expired: any[] };
-  productionLines: any[];
+  operatorLabor: ReturnType<ManufacturingService['getOperatorLaborSummary']>;
+  operatorLaborDaily: ReturnType<ManufacturingService['getOperatorLaborDaily']>;
+  suppliers: ReturnType<SupplierService['getAllSuppliers']>;
+  goodsReceipts: Array<{ id: string; receiptNumber?: string | null; grnNumber?: string | null }>;
+  purchases: Array<{ id: string; invoiceNumber?: string | null; purchaseOrderNumber?: string | null }>;
+  hseIncidents: ReturnType<ManufacturingService['getHseIncidents']>;
+  hsePermits: ReturnType<ManufacturingService['getHsePermits']>;
+  hseInspections: ReturnType<ManufacturingService['getHseInspections']>;
+  hseTrainings: ReturnType<ManufacturingService['getHseTrainings']>;
+  hsePermitAlerts: ReturnType<ManufacturingService['getHsePermitAlerts']>;
+  productionLines: ReturnType<ManufacturingService['getProductionLines']>;
   scrapRework: ScrapReworkReport;
   dailySnapshot: DailyProductionSnapshot;
   receipts: ProductionReceiptRow[];
@@ -47,9 +53,15 @@ export const EMPTY_DATA: ManufacturingData = {
   workCenters: [], boms: [], orders: [], products: [], branches: [], warehouses: [],
   qualityChecks: [], maintenance: [],
   wip: { orders: [], totalMaterialCost: 0, totalQuantity: 0 },
-  costReport: { orders: [], totalMaterialCost: 0, totalLaborCost: 0, totalCost: 0, totalQuantity: 0 },
+  costReport: {
+    orders: [], totalMaterialCost: 0, totalLaborCost: 0, totalCost: 0, totalQuantity: 0,
+    maintenanceCost: 0, maintenanceByWorkCenter: [],
+  },
   capacityPlan: [], salesCandidates: [],
-  analytics: { workCenterEfficiency: [], orderVariance: [], monthlyOutput: [] },
+  analytics: {
+    workCenterEfficiency: [], orderVariance: [], monthlyOutput: [],
+    quality: { inspections: 0, inspectedQty: 0, acceptedQty: 0, rejectedQty: 0, yieldPercent: null },
+  },
   maintenanceAlerts: { overdue: [], dueSoon: [] },
   materialShortages: [],
   purchaseSuggestions: [],

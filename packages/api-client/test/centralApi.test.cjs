@@ -35,6 +35,10 @@ test('rejects credential-bearing origins and unapproved headers', () => {
   assert.throws(() => sanitizeCentralHeaders({ Authorization: 'Bearer x\r\nInjected: 1' }), /header is not allowed/i);
   assert.deepEqual(sanitizeCentralHeaders({ 'X-Device-Id': 'device', Authorization: 'Bearer token' }),
     { 'X-Device-Id': 'device', Authorization: 'Bearer token' });
+  assert.deepEqual(sanitizeCentralHeaders({ 'x-request-id': 'trc_0123456789ab' }),
+    { 'X-Request-Id': 'trc_0123456789ab' });
+  assert.throws(() => sanitizeCentralHeaders({ 'x-request-id': 'bad id with spaces' }), /trace id is invalid/i);
+  assert.throws(() => sanitizeCentralHeaders({ 'x-request-id': 'short' }), /trace id is invalid/i);
 });
 
 test('plain HTTP accepted only on loopback when allowed', () => {

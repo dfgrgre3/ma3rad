@@ -793,7 +793,7 @@ test('MPS entries feed the weekly time-phased MRP', async () => {
   });
   service.activateBom(bom.id);
 
-  const entry = service.createMpsEntry({
+  const entry = await service.createMpsEntry({
     productId: product,
     quantity: 5,
     needDate: '2099-06-15',
@@ -815,7 +815,7 @@ test('MPS entries feed the weekly time-phased MRP', async () => {
   assert.equal(needBuckets.length, 1);
   assert.equal(needBuckets[0].materialNeeds.find((row: any) => row.componentProductId === component)?.suggestedQty, 20);
 
-  service.cancelMpsEntry(entry.id);
+  await service.cancelMpsEntry(entry.id);
   assert.equal(service.getMpsEntries().find((row) => row.id === entry.id)?.status, 'CANCELLED');
   const after = service.getTimePhasedMrp(8);
   assert.ok(!after.buckets.some((bucket) => bucket.mpsPlanned.some((row: any) => row.entryId === entry.id)));
@@ -881,38 +881,38 @@ test('HSE module records incidents, permits and inspections with branch scoping'
   await boot();
   const service = new ManufacturingService();
 
-  const incident = service.createHseIncident({
+  const incident = await service.createHseIncident({
     incidentDate: '2026-02-01', incidentType: 'INJURY', severity: 'MODERATE',
     description: 'جرح في خط القص', lostTimeHours: 4,
   });
   assert.equal(incident.status, 'OPEN');
   assert.ok(service.getHseIncidents().some((row) => row.id === incident.id));
-  const investigated = service.updateHseIncidentStatus(incident.id, 'INVESTIGATING', 'تحقق السلامة');
+  const investigated = await service.updateHseIncidentStatus(incident.id, 'INVESTIGATING', 'تحقق السلامة');
   assert.equal(investigated.status, 'INVESTIGATING');
 
   const day = (offset: number) => {
     const d = new Date(); d.setDate(d.getDate() + offset); return d.toISOString().slice(0, 10);
   };
-  const permit = service.createHsePermit({
+  const permit = await service.createHsePermit({
     title: 'لحام خزان', permitType: 'HOT_WORK',
     validFrom: day(1), validTo: day(5),
   });
   assert.equal(permit.status, 'REQUESTED');
   assert.ok(permit.permitNumber.startsWith('HSE-'));
-  const active = service.approveHsePermit(permit.id, 'معدات إطفاء جاهزة');
+  const active = await service.approveHsePermit(permit.id, 'معدات إطفاء جاهزة');
   assert.equal(active.status, 'ACTIVE');
   const alerts = service.getHsePermitAlerts(30);
   assert.ok(alerts.expiring.some((row) => row.id === permit.id));
-  service.cancelHsePermit(permit.id);
+  await service.cancelHsePermit(permit.id);
   assert.equal(service.getHsePermits().find((row) => row.id === permit.id)?.status, 'CANCELLED');
 
-  const inspection = service.createHseInspection({
+  const inspection = await service.createHseInspection({
     inspectionDate: '2026-02-05', area: 'المستودع الرئيسي', inspectionType: 'FIRE', result: 'PASS',
   });
   assert.equal(inspection.result, 'PASS');
   assert.ok(service.getHseInspections().some((row) => row.id === inspection.id));
 
-  assert.throws(() => service.createHsePermit({ title: 'x', validFrom: '2026-03-01', validTo: '2026-02-01' }), /بعد البداية/);
+  await assert.rejects(service.createHsePermit({ title: 'x', validFrom: '2026-03-01', validTo: '2026-02-01' }), /بعد البداية/);
 });
 
 test('production lines group work centers within the same branch', async () => {

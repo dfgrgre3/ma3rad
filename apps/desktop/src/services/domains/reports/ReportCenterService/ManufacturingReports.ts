@@ -41,12 +41,16 @@ export function ManufacturingReports<TBase extends Constructor<ReportCenterConte
         if (orderIds.length > 0) {
           const placeholders = orderIds.map(() => '?').join(',');
           const costRows = await this.db.queryAsync<any>(`
-            SELECT m.order_id AS orderId,
-                   COALESCE(SUM(m.consumed_qty * pr.cost_price / 100.0), 0) AS materialCost
-            FROM production_order_materials m
-            JOIN products pr ON pr.id = m.product_id
-            WHERE m.order_id IN (${placeholders})
-            GROUP BY m.order_id`,
+            SELECT reference_id AS orderId,
+                   COALESCE(SUM(CASE
+                     WHEN reference_type = 'PRODUCTION_ORDER' AND type = 'ADJUSTMENT_SUB' THEN total_cost
+                     WHEN reference_type = 'PRODUCTION_MATERIAL_RETURN' THEN -total_cost
+                     ELSE 0
+                   END), 0) / 100.0 AS materialCost
+            FROM inventory_transactions
+            WHERE reference_id IN (${placeholders})
+              AND reference_type IN ('PRODUCTION_ORDER', 'PRODUCTION_MATERIAL_RETURN')
+            GROUP BY reference_id`,
             orderIds
           );
           const laborRows = await this.db.queryAsync<any>(`
@@ -133,11 +137,22 @@ export function ManufacturingReports<TBase extends Constructor<ReportCenterConte
                  o.quantity, o.produced_qty AS producedQty, o.status, o.priority,
                  o.due_date AS dueDate, br.name AS branchName,
                  COALESCE(SUM(m.planned_qty * pr.cost_price / 100.0), 0) AS plannedMaterialCost,
-                 COALESCE(SUM(m.consumed_qty * pr.cost_price / 100.0), 0) AS consumedMaterialCost
+                 COALESCE(MAX(actual.materialCost), 0) AS consumedMaterialCost
           FROM production_orders o
           JOIN products p ON p.id = o.product_id
           LEFT JOIN production_order_materials m ON m.order_id = o.id
           LEFT JOIN products pr ON pr.id = m.product_id
+          LEFT JOIN (
+            SELECT reference_id AS orderId,
+                   SUM(CASE
+                     WHEN reference_type = 'PRODUCTION_ORDER' AND type = 'ADJUSTMENT_SUB' THEN total_cost
+                     WHEN reference_type = 'PRODUCTION_MATERIAL_RETURN' THEN -total_cost
+                     ELSE 0
+                   END) / 100.0 AS materialCost
+            FROM inventory_transactions
+            WHERE reference_type IN ('PRODUCTION_ORDER', 'PRODUCTION_MATERIAL_RETURN')
+            GROUP BY reference_id
+          ) actual ON actual.orderId = o.id
           LEFT JOIN branches br ON br.id = o.branch_id
           WHERE o.status IN ('PLANNED', 'RELEASED', 'IN_PROGRESS')
             AND ${scope.clause}

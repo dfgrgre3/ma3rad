@@ -98,6 +98,7 @@ contextBridge.exposeInMainWorld('ceramisys', {
   },
   diagnostics: {
     reportError: (report) => ipcRenderer.invoke('diagnostics:renderer-error', report),
+    connectivityTracesSync: () => ipcRenderer.sendSync('diagnostics:connectivity-traces-sync'),
   },
   platform: {
     commandResult: (commandId, ok, error) =>

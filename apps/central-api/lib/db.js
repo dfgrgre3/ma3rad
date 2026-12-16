@@ -132,6 +132,12 @@ async function migratePlatformIdentityTables() {
     const deviceColumns = (await db.all(`PRAGMA table_info('platform_devices')`)).map((col) => col.name);
     await addColumnIfMissing('platform_devices', deviceColumns, 'credential_hash', `credential_hash TEXT`);
   }
+
+  if (await tableExists('platform_error_reports')) {
+    const errorColumns = (await db.all(`PRAGMA table_info('platform_error_reports')`)).map((col) => col.name);
+    await addColumnIfMissing('platform_error_reports', errorColumns, 'trace_id', `trace_id TEXT`);
+    await db.exec('CREATE INDEX IF NOT EXISTS idx_platform_error_reports_trace ON platform_error_reports(trace_id)');
+  }
 }
 
 async function createTables() {
@@ -747,6 +753,7 @@ async function createTables() {
       id TEXT PRIMARY KEY,
       tenant_id TEXT,
       device_id TEXT,
+      trace_id TEXT,
       fingerprint TEXT NOT NULL,
       title TEXT NOT NULL,
       description TEXT,
@@ -770,6 +777,7 @@ async function createTables() {
     );
     CREATE INDEX IF NOT EXISTS idx_platform_error_reports_status ON platform_error_reports(status, last_seen_at);
     CREATE INDEX IF NOT EXISTS idx_platform_error_reports_tenant ON platform_error_reports(tenant_id);
+    CREATE INDEX IF NOT EXISTS idx_platform_error_reports_trace ON platform_error_reports(trace_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_error_reports_fingerprint ON platform_error_reports(fingerprint);
 
     CREATE TABLE IF NOT EXISTS platform_support_tickets (

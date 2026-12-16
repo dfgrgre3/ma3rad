@@ -358,7 +358,7 @@ export class DemandForecastService {
    * Quantity = forecast − confirmed order demand in the same month (forecast
    * consumption), so sales orders keep priority and nothing is double counted.
    */
-  public convertToMps(id: string): ConvertResult {
+  public async convertToMps(id: string): Promise<ConvertResult> {
     this.manageActor();
     const f = this.getForecast(id);
     if (!f) throw new Error('التنبؤ غير موجود.');
@@ -367,24 +367,26 @@ export class DemandForecastService {
     const current = currentPeriod();
     const today = new Date().toISOString().slice(0, 10);
     const result: ConvertResult = { created: [], skipped: [] };
-    for (const l of f.lines) {
-      if (l.period < current) { result.skipped.push({ productId: l.productId, period: l.period, reason: 'فترة منتهية' }); continue; }
-      if (l.mpsEntryId) { result.skipped.push({ productId: l.productId, period: l.period, reason: 'محوّل مسبقًا' }); continue; }
-      const net = round3(l.qty - this.committedDemand(l.productId, l.period));
-      if (net <= 0) { result.skipped.push({ productId: l.productId, period: l.period, reason: 'مغطى بالطلبات المؤكدة' }); continue; }
-      const first = `${l.period}-01`;
-      try {
-        const entry = mfg.createMpsEntry({
-          productId: l.productId, quantity: net, needDate: first < today ? today : first,
-          notes: `من التنبؤ ${f.code} (v${f.version}) — ${l.period}`,
-        });
-        this.ctx.db.run(`UPDATE demand_forecast_lines SET mps_entry_id = ? WHERE id = ?`, [entry.id, l.id]);
-        result.created.push({ productId: l.productId, period: l.period, quantity: net, mpsEntryId: entry.id });
-      } catch (e: any) {
-        result.skipped.push({ productId: l.productId, period: l.period, reason: e?.message || 'تعذر الإنشاء' });
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      for (const l of f.lines) {
+        if (l.period < current) { result.skipped.push({ productId: l.productId, period: l.period, reason: 'فترة منتهية' }); continue; }
+        if (l.mpsEntryId) { result.skipped.push({ productId: l.productId, period: l.period, reason: 'محوّل مسبقًا' }); continue; }
+        const net = round3(l.qty - this.committedDemand(l.productId, l.period));
+        if (net <= 0) { result.skipped.push({ productId: l.productId, period: l.period, reason: 'مغطى بالطلبات المؤكدة' }); continue; }
+        const first = `${l.period}-01`;
+        try {
+          const entry = await mfg.createMpsEntry({
+            productId: l.productId, quantity: net, needDate: first < today ? today : first,
+            notes: `من التنبؤ ${f.code} (v${f.version}) — ${l.period}`,
+          });
+          db.run(`UPDATE demand_forecast_lines SET mps_entry_id = ? WHERE id = ?`, [entry.id, l.id]);
+          result.created.push({ productId: l.productId, period: l.period, quantity: net, mpsEntryId: entry.id });
+        } catch (e: any) {
+          result.skipped.push({ productId: l.productId, period: l.period, reason: e?.message || 'تعذر الإنشاء' });
+        }
       }
-    }
-    this.ctx.audit('FORECAST_CONVERTED_TO_MPS', id, { created: result.created.length, skipped: result.skipped.length });
+      this.ctx.audit('FORECAST_CONVERTED_TO_MPS', id, { created: result.created.length, skipped: result.skipped.length });
+    });
     return result;
   }
 }

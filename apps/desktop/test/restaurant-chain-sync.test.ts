@@ -345,7 +345,7 @@ test('chain HQ service: status reflects configuration and publishMenu records an
     const status = hq.getStatus();
     assert.equal(status.configured, true);
     assert.equal(status.isHeadOffice, true);
-    assert.equal(status.entities.length, 19);
+    assert.equal(status.entities.length, 24);
     const itemStatus = status.entities.find((e) => e.entityType === 'restaurant_menu_item');
     assert.ok(itemStatus && itemStatus.localCount >= 1);
     assert.equal(itemStatus?.enabled, true);

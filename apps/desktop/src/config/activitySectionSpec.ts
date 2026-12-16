@@ -139,7 +139,7 @@ const SALES_SECTION_SPECS: Record<ActivityDashboardKind, ActivitySectionSpec> = 
     },
     actions: [
       { id: 'new-order', label: 'أمر إنتاج', detail: 'تسجيل أمر تصنيع', to: '/manufacturing/orders' },
-      { id: 'new-delivery', label: 'أمر تسليم', detail: 'جدولة التسليم', to: '/manufacturing/deliveries' },
+      { id: 'new-delivery', label: 'أمر تسليم', detail: 'جدولة التسليم', to: '/deliveries' },
     ],
     defaultTab: 'orders',
     fieldLabels: {

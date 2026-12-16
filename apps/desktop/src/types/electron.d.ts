@@ -152,7 +152,8 @@ declare global {
           method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
           headers?: Record<string, string>;
           body?: string;
-        }) => Promise<{ ok: boolean; status: number; body: unknown }>;
+          traceId?: string;
+        }) => Promise<{ ok: boolean; status: number; body: unknown; traceId?: string; durationMs?: number }>;
       };
       /** API key collected by the NSIS installer's custom page (first-run activation prefill). */
       activation?: {
@@ -301,6 +302,18 @@ declare global {
       };
       diagnostics?: {
         reportError?: (report: { kind: string; message: string; stack?: string }) => Promise<{ ok: boolean }>;
+        /** Outbound central/sync request outcomes recorded by the main process (sync read). */
+        connectivityTracesSync?: () => Array<{
+          traceId: string;
+          kind: 'CENTRAL' | 'SYNC';
+          method: string;
+          target: string;
+          status: 'OK' | 'TIMEOUT' | 'ERROR';
+          httpStatus: number | null;
+          durationMs: number;
+          error: string | null;
+          at: string;
+        }>;
       };
       platform?: {
         commandResult?: (commandId: string, ok: boolean, error?: string) => Promise<unknown>;

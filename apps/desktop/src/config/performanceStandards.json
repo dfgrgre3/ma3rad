@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-16",
+  "scale": {
+    "insertBatch": 500,
+    "catalogueProducts": 10000,
+    "catalogueInvoices": 5000,
+    "catalogueCustomers": 1200,
+    "catalogueSuppliers": 1200
+  },
+  "budgetsMs": {
+    "bulkInsert": 30000,
+    "bulkLookup": 5000,
+    "seedCatalogue": 120000,
+    "productList": 5000,
+    "productOptions": 5000,
+    "customerOptions": 3000,
+    "supplierOptions": 3000,
+    "productSearch": 5000,
+    "annualReport": 3000,
+    "customerAging": 15000,
+    "invoiceList": 10000
+  },
+  "runtimeThresholds": {
+    "maxDbAccessTimeMs": 500,
+    "maxDbSizeMB": 500,
+    "maxMemoryMB": 2048,
+    "maxLegacyBuildMemoryMB": 256,
+    "maxErrorRatePercent": 5,
+    "slowQueryMs": 250,
+    "longTaskMs": 300,
+    "slowRenderMs": 250,
+    "diagnosticsQueryMs": 250
+  }
+}

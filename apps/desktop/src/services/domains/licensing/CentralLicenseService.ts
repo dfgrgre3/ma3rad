@@ -5,6 +5,7 @@
 import { authSession } from '../auth/session';
 import { PermissionService } from '../auth/PermissionService';
 import { APP_VERSION } from '../../../config/appVersion';
+import { createTraceId } from '../../../utils/shared/trace';
 import {
   readCachedCentralConfig,
   getCachedHiddenMenus,
@@ -85,10 +86,11 @@ export class CentralLicenseService {
   ): Promise<{ ok: boolean; status: number; json: () => Promise<any> }> {
     const bridge = typeof window !== 'undefined' ? window.ceramisys?.central?.request : undefined;
     if (!bridge) throw new Error('Central API is available only through the secured Electron bridge.');
+    const traceId = createTraceId('trc');
     const result = await bridge({
       path,
       method: init.method || 'GET',
-      headers: init.headers,
+      headers: { ...(init.headers ?? {}), 'x-request-id': traceId },
       body: init.body,
     });
     return { ok: result.ok, status: result.status, json: async () => result.body };
