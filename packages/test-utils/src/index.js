@@ -34,6 +34,8 @@ async function startTestServer(app) {
     server,
     base: `http://127.0.0.1:${port}`,
     async close() {
+      // fetch() keep-alive sockets would otherwise stall server.close().
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     },
   };
