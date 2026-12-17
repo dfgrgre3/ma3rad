@@ -67,12 +67,10 @@ export interface StandardCostSnapshot {
   lines?: StandardCostLine[];
 }
 
-let schemaReady = false;
-
 /**
  * Variance decomposition, multi-level standard-cost rollup and frozen
  * standard snapshots. Kept separate from costing.ts so scheduling code there
- * is untouched. Snapshot tables are created on first use (IF NOT EXISTS).
+ * is untouched. Snapshot tables are installed by a versioned migration.
  */
 export class CostingVarianceModule {
   private readonly ctx: ManufacturingContext;
@@ -83,43 +81,6 @@ export class CostingVarianceModule {
     const boms = new BomsModule(ctx);
     const orders = new ProductionOrdersModule(ctx, boms);
     this.costing = new CostingModule(ctx, orders, new EnergyModule(ctx));
-  }
-
-  private ensureSchema(): void {
-    if (schemaReady) return;
-    this.ctx.db.run(`CREATE TABLE IF NOT EXISTS manufacturing_standard_costs (
-      id TEXT PRIMARY KEY,
-      product_id TEXT NOT NULL,
-      bom_id TEXT,
-      version INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'FROZEN',
-      material_cost REAL NOT NULL DEFAULT 0,
-      labor_cost REAL NOT NULL DEFAULT 0,
-      overhead_cost REAL NOT NULL DEFAULT 0,
-      scrap_allowance_cost REAL NOT NULL DEFAULT 0,
-      total_cost REAL NOT NULL DEFAULT 0,
-      frozen_by TEXT,
-      frozen_at TEXT DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE(product_id, version)
-    )`);
-    this.ctx.db.run(`CREATE TABLE IF NOT EXISTS manufacturing_standard_cost_lines (
-      id TEXT PRIMARY KEY,
-      standard_cost_id TEXT NOT NULL,
-      line_type TEXT NOT NULL,
-      level INTEGER NOT NULL DEFAULT 1,
-      product_id TEXT,
-      work_center_id TEXT,
-      name TEXT,
-      qty_per_unit REAL NOT NULL DEFAULT 0,
-      unit_cost REAL NOT NULL DEFAULT 0,
-      overhead_unit_cost REAL NOT NULL DEFAULT 0,
-      cost REAL NOT NULL DEFAULT 0,
-      scrap_allowance_cost REAL NOT NULL DEFAULT 0,
-      FOREIGN KEY (standard_cost_id) REFERENCES manufacturing_standard_costs(id) ON DELETE CASCADE
-    )`);
-    this.ctx.db.run('CREATE INDEX IF NOT EXISTS idx_mfg_std_cost_product ON manufacturing_standard_costs(product_id, version)');
-    this.ctx.db.run('CREATE INDEX IF NOT EXISTS idx_mfg_std_cost_lines ON manufacturing_standard_cost_lines(standard_cost_id)');
-    schemaReady = true;
   }
 
   private readPerm() {
@@ -218,8 +179,7 @@ export class CostingVarianceModule {
   /** Roll up and persist a new frozen version; the previous one becomes SUPERSEDED. */
   public freezeStandardCost(productId: string): StandardCostSnapshot {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.boms.manage']);
-    this.ensureSchema();
+    const actor = this.ctx.requireAny(['manufacturing.costing.freeze']);
     const roll = this.computeRollup(productId);
     const last = this.ctx.db.query<{ v: number }>(
       'SELECT COALESCE(MAX(version), 0) AS v FROM manufacturing_standard_costs WHERE product_id = ?', [productId]
@@ -252,7 +212,6 @@ export class CostingVarianceModule {
 
   public getFrozenStandard(productId: string, withLines = false): StandardCostSnapshot | null {
     this.readPerm();
-    this.ensureSchema();
     const row = this.ctx.db.query<any>(
       `SELECT s.id, s.product_id AS productId, p.name AS productName, s.bom_id AS bomId, s.version, s.status,
               s.material_cost AS materialCost, s.labor_cost AS laborCost, s.overhead_cost AS overheadCost,
@@ -277,7 +236,6 @@ export class CostingVarianceModule {
   /** All frozen versions (latest first) for the history table. */
   public listStandardCosts(): StandardCostSnapshot[] {
     this.readPerm();
-    this.ensureSchema();
     return this.ctx.db.query<StandardCostSnapshot>(
       `SELECT s.id, s.product_id AS productId, p.name AS productName, s.bom_id AS bomId, s.version, s.status,
               s.material_cost AS materialCost, s.labor_cost AS laborCost, s.overhead_cost AS overheadCost,
@@ -292,7 +250,6 @@ export class CostingVarianceModule {
 
   public getVarianceDecomposition(siteId?: string): OrderVarianceDecomposition[] {
     this.readPerm();
-    this.ensureSchema();
     const report = this.costing.getProductionCostReport(siteId);
     return report.orders.map((cost) => this.decompose(cost));
   }

@@ -1,6 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { ManufacturingContext } from './context';
 import { localDateString, nowIso } from '../../../../utils/shared/date';
+import { MANUFACTURING_ACTION_PERMISSIONS as MFG_PERM } from './manufacturingPermissions';
+import { decryptSecret, encryptSecret, isEncryptedSecret } from '../../security/secretBox';
 
 /**
  * Live machine monitoring (متابعة الماكينات اللحظية).
@@ -188,7 +190,45 @@ const GATEWAY_TOKEN_KEY = 'machine_gateway.token';
 const GATEWAY_ENABLED_KEY = 'machine_gateway.enabled';
 const GATEWAY_CURSOR_KEY = 'machine_gateway.cursor';
 const GATEWAY_LAST_KEY = 'machine_gateway.last_poll';
+const GATEWAY_TOKEN_MIN_LENGTH = 16;
+const LEGACY_GATEWAY_TOKEN = 'ceramisys-gateway';
+const LOOPBACK_GATEWAY_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const EVENT_TYPES = ['STATUS', 'PRODUCTION', 'DOWNTIME', 'HEARTBEAT', 'ALARM'];
+
+function isLoopbackGatewayHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return LOOPBACK_GATEWAY_HOSTS.has(host) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+/**
+ * Normalise and validate the gateway URL. TLS is mandatory for every
+ * non-loopback host so the Bearer token never crosses the LAN in clear text.
+ */
+function validateGatewayUrl(raw: string): string {
+  const url = raw.trim().replace(/\/+$/, '');
+  if (!url) return '';
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error('رابط البوابة غير صالح.'); }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('رابط البوابة يجب أن يبدأ بـ http:// أو https://');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('لا تُضمّن بيانات اعتماد داخل رابط البوابة — استخدم رمز الوصول (Bearer token).');
+  }
+  if (parsed.protocol === 'http:' && !isLoopbackGatewayHost(parsed.hostname)) {
+    throw new Error('رابط البوابة يجب أن يستخدم https:// على الشبكة المحلية (http مسموح فقط على localhost). شغّل البوابة مع --cert/--key.');
+  }
+  return url;
+}
+
+function assertStrongGatewayToken(token: string): void {
+  if (token.length < GATEWAY_TOKEN_MIN_LENGTH) {
+    throw new Error(`رمز بوابة الماكينات يجب أن يتكوّن من ${GATEWAY_TOKEN_MIN_LENGTH} حرفاً على الأقل.`);
+  }
+  if (token === LEGACY_GATEWAY_TOKEN) {
+    throw new Error('رمز بوابة الماكينات الافتراضي القديم غير مسموح — اختر رمزاً سرياً فريداً.');
+  }
+}
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const num = (value: unknown): number => {
@@ -378,7 +418,10 @@ export class MachineMonitorModule {
       }
     }
     if (ingested > 0) {
-      this.ctx.audit('استيعاب بيانات ماكينات', 'machine_telemetry', { ingested, unresolved });
+      this.ctx.audit('استيعاب بيانات ماكينات', 'machine_telemetry', { ingested, unresolved }, {
+        entityType: 'MACHINE_TELEMETRY',
+        source: 'DEVICE',
+      });
     }
     return { ingested, duplicates, unresolved, errors };
   }
@@ -496,11 +539,16 @@ export class MachineMonitorModule {
 
   public setWorkCenterControllerRef(workCenterId: string, controllerRef: string | null): void {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
-    const center = this.ctx.db.query<{ id: string; branchId: string }>(
-      'SELECT id, branch_id AS branchId FROM work_centers WHERE id = ?', [workCenterId]
+    const center = this.ctx.db.query<{ id: string; branchId: string; siteId: string | null }>(
+      'SELECT id, branch_id AS branchId, site_id AS siteId FROM work_centers WHERE id = ?', [workCenterId]
     )[0];
     if (!center) throw new Error('مركز العمل غير موجود.');
+    const asset = this.ctx.db.query<{ id: string }>(
+      'SELECT id FROM cmms_assets WHERE work_center_id = ? ORDER BY code LIMIT 1', [workCenterId]
+    )[0];
+    const actor = asset
+      ? this.ctx.requireAssetAction(MFG_PERM.ot, asset.id, center.siteId, center.branchId)
+      : this.ctx.requireAction(MFG_PERM.ot);
     this.ctx.branchAccess.requireBranchAccess(center.branchId, actor);
     const ref = controllerRef?.trim() || null;
     if (ref) {
@@ -524,7 +572,12 @@ export class MachineMonitorModule {
   }
 
   private setSetting(key: string, value: string): void {
-    this.ctx.db.run('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)', [key, value]);
+    // Idempotent upsert: system_settings is keyed by `key` (key, value only),
+    // so a repeated save or poll replay never creates a duplicate row.
+    this.ctx.db.run(
+      'INSERT INTO system_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [key, value]
+    );
   }
 
   public getGatewayConfig(): MachineGatewayConfig {
@@ -550,26 +603,53 @@ export class MachineMonitorModule {
     };
   }
 
-  public saveGatewayConfig(input: {
+  public async saveGatewayConfig(input: {
     enabled?: boolean;
     url?: string;
     token?: string;
     pollSeconds?: number;
-  }): MachineGatewayConfig {
+  }): Promise<MachineGatewayConfig> {
     this.ctx.guardWrites();
-    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.bom.manage']);
-    if (input.enabled !== undefined) this.setSetting(GATEWAY_ENABLED_KEY, input.enabled ? '1' : '0');
-    if (input.url !== undefined) {
-      const url = input.url.trim().replace(/\/+$/, '');
-      if (url && !/^https?:\/\//i.test(url)) throw new Error('رابط البوابة يجب أن يبدأ بـ http:// أو https://');
-      this.setSetting(GATEWAY_URL_KEY, url);
+    this.ctx.requireAction(MFG_PERM.ot);
+
+    // Validate the complete resulting configuration before writing anything,
+    // so a rejected save never leaves a half-applied insecure setting.
+    const nextEnabled = input.enabled !== undefined
+      ? input.enabled
+      : this.getSetting(GATEWAY_ENABLED_KEY) === '1';
+    const currentUrl = this.getSetting(GATEWAY_URL_KEY) || '';
+    const nextUrl = input.url !== undefined
+      ? validateGatewayUrl(input.url)
+      : (nextEnabled ? validateGatewayUrl(currentUrl) : currentUrl);
+    // The token is kept encrypted at rest; legacy plaintext rows are read and
+    // re-sealed on the next save, never written back in clear text.
+    const storedToken = this.getSetting(GATEWAY_TOKEN_KEY) || '';
+    const currentToken = storedToken ? await decryptSecret(storedToken) : '';
+    const nextToken = input.token !== undefined ? input.token.trim() : currentToken;
+    if (nextEnabled) {
+      if (!nextUrl) throw new Error('أدخل رابط بوابة الماكينات قبل تفعيل السحب التلقائي.');
+      if (!nextToken) throw new Error('أدخل رمز وصول بوابة الماكينات قبل التفعيل.');
+      assertStrongGatewayToken(nextToken);
+    } else if (input.token !== undefined && nextToken) {
+      assertStrongGatewayToken(nextToken);
     }
-    if (input.token !== undefined) this.setSetting(GATEWAY_TOKEN_KEY, input.token.trim());
+
+    if (input.enabled !== undefined) this.setSetting(GATEWAY_ENABLED_KEY, input.enabled ? '1' : '0');
+    if (input.url !== undefined) this.setSetting(GATEWAY_URL_KEY, nextUrl);
+    if (input.token !== undefined) {
+      this.setSetting(GATEWAY_TOKEN_KEY, nextToken ? await encryptSecret(nextToken) : '');
+    } else if (storedToken && !isEncryptedSecret(storedToken)) {
+      this.setSetting(GATEWAY_TOKEN_KEY, await encryptSecret(currentToken));
+    }
     if (input.pollSeconds !== undefined) {
       const seconds = Math.min(300, Math.max(2, Math.round(num(input.pollSeconds)) || 5));
       this.setSetting('machine_gateway.poll_seconds', String(seconds));
     }
-    this.ctx.audit('تحديث بوابة بيانات الماكينات', GATEWAY_URL_KEY, { enabled: input.enabled, url: input.url });
+    this.ctx.audit('تحديث بوابة بيانات الماكينات', GATEWAY_URL_KEY, { enabled: input.enabled, url: input.url }, {
+      entityType: 'MACHINE_GATEWAY',
+      source: 'USER',
+      reason: 'تحديث إعدادات الاتصال الصناعي OT',
+    });
     return this.getGatewayConfig();
   }
 
@@ -577,17 +657,23 @@ export class MachineMonitorModule {
    * Pull pending telemetry events from the local machine gateway, ingest them,
    * then advance the stored cursor. Safe to call on an interval.
    */
-  public async pollMachineGateway(): Promise<{ polled: boolean; ingested: number; error: string | null }> {
+  public async pollMachineGateway(): Promise<{ polled: boolean; ingested: number; duplicates: number; unresolved: number; error: string | null }> {
     const config = this.getGatewayConfig();
-    if (!config.enabled || !config.url) return { polled: false, ingested: 0, error: null };
-    const token = this.getSetting(GATEWAY_TOKEN_KEY);
+    if (!config.enabled || !config.url) return { polled: false, ingested: 0, duplicates: 0, unresolved: 0, error: null };
+    const token = await decryptSecret(this.getSetting(GATEWAY_TOKEN_KEY) || '');
     const at = nowIso();
     try {
-      const response = await fetch(`${config.url}/telemetry/pending?after=${config.cursor}&limit=500`, {
+      // Re-validate stored settings too: legacy rows may still hold a plain
+      // HTTP LAN URL or a weak/default token from before hardening.
+      const url = validateGatewayUrl(config.url);
+      if (!url) throw new Error('رابط بوابة الماكينات غير مضبوط.');
+      assertStrongGatewayToken(token || '');
+      const response = await fetch(`${url}/telemetry/pending?after=${config.cursor}&limit=500`, {
         headers: {
           accept: 'application/json',
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          authorization: `Bearer ${token}`,
         },
+        signal: AbortSignal.timeout(15000),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const body = await response.json();
@@ -597,16 +683,34 @@ export class MachineMonitorModule {
         ? this.ingestTelemetry(events.map((event: any) => ({
             ...event,
             source: event.source || 'gateway',
+            // A stable per-gateway identity makes replays idempotent even when
+            // the device did not send its own externalId.
             externalId: event.externalId ?? (event.seq != null ? `seq_${event.seq}` : null),
           })))
-        : { ingested: 0 };
-      this.setSetting(GATEWAY_CURSOR_KEY, String(Number.isFinite(nextCursor) ? nextCursor : config.cursor));
+        : { ingested: 0, duplicates: 0, unresolved: 0, errors: [] as string[] };
+      if (result.errors?.length) {
+        // Never advance the cursor past events that were not durably stored:
+        // the gateway keeps them and the next poll retries (duplicates are
+        // deduplicated by externalId).
+        throw new Error(`تعذر حفظ ${result.errors.length} حدثًا من البوابة: ${result.errors.slice(0, 2).join(' | ')}`);
+      }
+      const cursor = Number.isFinite(nextCursor) ? Math.max(Number(config.cursor) || 0, nextCursor) : config.cursor;
+      this.setSetting(GATEWAY_CURSOR_KEY, String(cursor));
       this.setSetting(GATEWAY_LAST_KEY, JSON.stringify({ at, error: null }));
-      return { polled: true, ingested: result.ingested, error: null };
+      // Store-and-forward cleanup: the gateway may compact acknowledged events.
+      try {
+        await fetch(`${url}/telemetry/ack`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ after: cursor }),
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch { /* ack is best-effort; the cursor is already persisted locally */ }
+      return { polled: true, ingested: result.ingested, duplicates: result.duplicates ?? 0, unresolved: result.unresolved ?? 0, error: null };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.setSetting(GATEWAY_LAST_KEY, JSON.stringify({ at, error: message }));
-      return { polled: true, ingested: 0, error: message };
+      return { polled: true, ingested: 0, duplicates: 0, unresolved: 0, error: message };
     }
   }
 

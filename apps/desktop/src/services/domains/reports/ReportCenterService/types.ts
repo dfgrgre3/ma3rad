@@ -37,4 +37,12 @@ export interface ReportParams {
   paymentMethod?: string;
   compareBranchId?: string;
   dimension?: string;
+  /** المصنع (sites.id) — تُطبَّق على تقارير التصنيع. */
+  siteId?: string;
+  /** خط الإنتاج (production_lines.id). */
+  lineId?: string;
+  /** الوردية: معرف الوردية في التقارير المرتبطة بالأوامر، أو اسم الوردية في تقارير التوقفات. */
+  shift?: string;
+  /** مركز عمل محدد. */
+  workCenterId?: string;
 }

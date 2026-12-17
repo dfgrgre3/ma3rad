@@ -2,18 +2,23 @@ import React from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { exportToExcel } from '../../../../utils/export/export';
 import { Coins, Download, FlaskConical, Wrench, Zap } from 'lucide-react';
-import { ManufacturingService, type EnergyConsumptionReport, type ProductEnergyReport } from '../../../../services/domains/manufacturing/ManufacturingService';
-import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
-import { CostingVarianceModule, type OrderVarianceDecomposition, type StandardCostSnapshot } from '../../../../services/domains/manufacturing/ManufacturingService/costingVariance';
+import type { EnergyConsumptionReport, ProductEnergyReport } from '../../../../services/domains/manufacturing/ManufacturingService';
+import { createRoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
+import type { OrderVarianceDecomposition, StandardCostSnapshot } from '../../../../services/domains/manufacturing/ManufacturingService/costingVariance';
+import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import type { TabProps } from './OverviewTab';
 import { statusBadge } from './OverviewTab';
+import { CostingCockpitPanel } from './costing/CostingCockpitPanel';
+import { SourceGate } from '../ManufacturingSource';
 
 const STATUS_LABEL: Record<string, string> = {
   PLANNED: 'مخطط', RELEASED: 'صادر', IN_PROGRESS: 'قيد التنفيذ', COMPLETED: 'مكتمل', CANCELLED: 'ملغى',
 };
 
-export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
+export const CostingTab: React.FC<TabProps> = ({ data, siteId, toast, reload, canManage, loadState }) => {
   const report = data.costReport;
+  const can = usePermission();
+  const canFreeze = can('manufacturing.costing.freeze');
   const service = React.useMemo(() => createRoutedManufacturingService(), []);
   const [simOrderId, setSimOrderId] = React.useState('');
   const [simScale, setSimScale] = React.useState('1');
@@ -23,16 +28,18 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
   const [energyReport, setEnergyReport] = React.useState<EnergyConsumptionReport | null>(null);
   const [energyProducts, setEnergyProducts] = React.useState<ProductEnergyReport | null>(null);
 
-  const varianceSvc = React.useMemo(() => new CostingVarianceModule(), []);
   const [varRows, setVarRows] = React.useState<OrderVarianceDecomposition[] | null>(null);
   const [stdHistory, setStdHistory] = React.useState<StandardCostSnapshot[]>([]);
   const [freezeProductId, setFreezeProductId] = React.useState('');
   const [freezeMsg, setFreezeMsg] = React.useState<string | null>(null);
 
+  // All standard-cost operations go through the routed manufacturing service:
+  // freezeStandardCost is a LAN op, so on a client it runs on the Host
+  // (idempotently, as the cashier) instead of writing the local replica.
   const loadVariance = () => {
     try {
-      setVarRows(varianceSvc.getVarianceDecomposition(siteId || undefined));
-      setStdHistory(varianceSvc.listStandardCosts());
+      setVarRows(service.getVarianceDecomposition(siteId || undefined));
+      setStdHistory(service.listStandardCosts());
     } catch (e) { setFreezeMsg((e as Error).message); }
   };
   const productOptions = React.useMemo(() => {
@@ -40,15 +47,15 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
     for (const o of report.orders) seen.set(o.productId, o.productName);
     return [...seen.entries()];
   }, [report.orders]);
-  const runFreeze = (freeze: boolean) => {
+  const runFreeze = async (freeze: boolean) => {
     if (!freezeProductId) { setFreezeMsg('اختر المنتج أولاً.'); return; }
     try {
       if (freeze) {
-        const snap = varianceSvc.freezeStandardCost(freezeProductId);
+        const snap = await service.freezeStandardCost(freezeProductId);
         setFreezeMsg(`تم تجميد التكلفة المعيارية — الإصدار ${snap.version}: ${snap.totalCost.toLocaleString()} للوحدة.`);
         loadVariance();
       } else {
-        const r = varianceSvc.rollupStandardCost(freezeProductId);
+        const r = service.rollupStandardCost(freezeProductId);
         setFreezeMsg(`تجميع التكلفة (معاينة): مواد ${r.materialCost.toLocaleString()} + عمالة ${r.laborCost.toLocaleString()} + تكاليف صناعية ${r.overheadCost.toLocaleString()} = ${r.totalCost.toLocaleString()} (منها هالك مسموح ${r.scrapAllowanceCost.toLocaleString()}).`);
       }
     } catch (e) { setFreezeMsg((e as Error).message); }
@@ -136,6 +143,8 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
         ))}
       </div>
 
+      <CostingCockpitPanel service={service} data={data} reload={reload} canManage={canManage} toast={toast} siteId={siteId} />
+
       <div className="rounded-xl border border-line bg-surface p-3">
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -146,6 +155,7 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
             <Download className="h-3.5 w-3.5" /> تصدير
           </button>
         </div>
+        <SourceGate loadState={loadState} sources={['costReport']} compact>
         <DataTable
           ariaLabel="تكلفة أوامر الإنتاج"
           rows={report.orders}
@@ -163,8 +173,8 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
             {
               key: 'variance', header: 'الانحراف عن المعياري',
               render: (row) => row.standardCost == null ? '—' : (
-                <span className={`text-xs font-bold ${row.costVariance > 0 ? 'text-danger' : row.costVariance < 0 ? 'text-success' : 'text-muted'}`}>
-                  {row.costVariance > 0 ? '+' : ''}{row.costVariance?.toLocaleString()}
+                <span className={`text-xs font-bold ${(row.costVariance ?? 0) > 0 ? 'text-danger' : (row.costVariance ?? 0) < 0 ? 'text-success' : 'text-muted'}`}>
+                  {(row.costVariance ?? 0) > 0 ? '+' : ''}{(row.costVariance ?? 0).toLocaleString()}
                   {row.variancePercent != null && <span className="mr-1 text-[10px]">({row.variancePercent > 0 ? '+' : ''}{row.variancePercent}%)</span>}
                 </span>
               ),
@@ -172,6 +182,7 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
           ]}
           emptyTitle="لا توجد أوامر إنتاج."
         />
+        </SourceGate>
       </div>
 
       <div className="rounded-xl border border-line bg-surface p-3">
@@ -185,8 +196,8 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
             <option value="">— اختر المنتج —</option>
             {productOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
-          <button type="button" onClick={() => runFreeze(false)} className="rounded-lg bg-surface-sunken px-3 py-1.5 text-xs font-bold">تجميع التكلفة (معاينة)</button>
-          <button type="button" onClick={() => runFreeze(true)} className="rounded-lg bg-warning-soft px-3 py-1.5 text-xs font-bold text-warning">تجميد المعيار</button>
+          <button type="button" onClick={() => void runFreeze(false)} className="rounded-lg bg-surface-sunken px-3 py-1.5 text-xs font-bold">تجميع التكلفة (معاينة)</button>
+          <button type="button" onClick={() => void runFreeze(true)} disabled={!canFreeze} title={canFreeze ? undefined : 'يتطلب صلاحية تجميد التكلفة المعيارية'} className="rounded-lg bg-warning-soft px-3 py-1.5 text-xs font-bold text-warning disabled:opacity-40">تجميد المعيار</button>
         </div>
         {freezeMsg && <p className="mb-2 text-[11px] font-bold text-ink-secondary">{freezeMsg}</p>}
         {varRows && (
@@ -261,6 +272,7 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
 
       <div className="rounded-xl border border-line bg-surface p-3">
         <h3 className="mb-2 text-sm font-black text-ink">خطة السعة — مراكز العمل</h3>
+        <SourceGate loadState={loadState} sources={['capacityPlan']} compact>
         <DataTable
           ariaLabel="خطة السعة"
           rows={data.capacityPlan}
@@ -282,6 +294,7 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId }) => {
           ]}
           emptyTitle="لا توجد مراكز عمل."
         />
+        </SourceGate>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-3">

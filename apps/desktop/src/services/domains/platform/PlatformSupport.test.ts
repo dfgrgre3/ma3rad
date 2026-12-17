@@ -7,6 +7,7 @@ import type {
   PlatformRemoteSession,
   PlatformSupportTicketDetails,
 } from './platformTypes';
+import { mapCentralTicket, mapCentralMessage, mapPriorityToCentral } from '../../../pages/platform/PlatformSupportPage/mappers';
 
 test('should model support ticket with SLA, ratings, and remote access duration', () => {
   const ticket: PlatformSupportTicket = {
@@ -99,6 +100,52 @@ test('should model remote access session logs with duration and status', () => {
   assert.strictEqual(session.status, 'COMPLETED');
   assert.strictEqual(session.durationMinutes, 40);
   assert.ok(session.actionsSummary);
+});
+
+test('central ticket mapper preserves remote-access duration/expiry and requester/approver', () => {
+  const mapped = mapCentralTicket({
+    id: 'tkt_002',
+    tenantId: 'tenant_abc',
+    subject: 'Central mapping',
+    category: 'TECHNICAL',
+    priority: 'NORMAL',
+    status: 'IN_PROGRESS',
+    remoteAccessRequested: true,
+    remoteAccessApproved: true,
+    remoteAccessDurationMinutes: 45,
+    remoteAccessExpiresAt: '2026-12-17T10:00:00Z',
+    remoteAccessRequestedBy: 'staff_1',
+    remoteAccessApprovedBy: 'staff_2',
+    lastMessageAt: '2026-12-17T08:00:00Z',
+    createdAt: '2026-12-17T07:00:00Z',
+    updatedAt: '2026-12-17T08:00:00Z',
+  });
+
+  assert.strictEqual(mapped.priority, 'MEDIUM', 'NORMAL maps to the UI MEDIUM priority');
+  assert.strictEqual(mapPriorityToCentral('MEDIUM'), 'NORMAL');
+  assert.strictEqual(mapped.remoteAccessDurationMinutes, 45);
+  assert.strictEqual(mapped.remoteAccessExpiresAt, '2026-12-17T10:00:00Z');
+  assert.strictEqual(mapped.remoteAccessRequestedBy, 'staff_1');
+  assert.strictEqual(mapped.remoteAccessApprovedBy, 'staff_2');
+  assert.strictEqual(mapped.lastMessageAt, '2026-12-17T08:00:00Z');
+});
+
+test('central message mapper keeps internal notes distinguishable', () => {
+  const internal = mapCentralMessage({
+    id: 'msg_10', ticket_id: 'tkt_002', author_type: 'STAFF',
+    author_name: 'Support', body: 'internal note', internal: true,
+    created_at: '2026-12-17T08:05:00Z',
+  });
+  assert.strictEqual(internal.isInternal, true);
+  assert.strictEqual(internal.authorRole, 'SUPPORT');
+
+  const customer = mapCentralMessage({
+    id: 'msg_11', ticketId: 'tkt_002', authorType: 'TENANT',
+    authorName: 'Client', body: 'public reply', isInternal: false,
+    createdAt: '2026-12-17T08:06:00Z',
+  });
+  assert.strictEqual(customer.isInternal, false);
+  assert.strictEqual(customer.authorRole, 'CUSTOMER');
 });
 
 test('should aggregate complete ticket details structure', () => {

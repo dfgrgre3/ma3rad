@@ -21,6 +21,7 @@ export const TraceTab: React.FC<Props> = ({ services }) => {
   const [recallOpen, setRecallOpen] = useState(false);
   const [recallReason, setRecallReason] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const search = (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,13 +38,15 @@ export const TraceTab: React.FC<Props> = ({ services }) => {
       const refId = result.matchedOrderId || result.matchedGrnId || result.matchedBatchIds?.[0] || query;
       const r = await qms.startRecall({ scope: scope as any, refId, reason: recallReason });
       setRecallOpen(false); setRecallReason('');
-      alert(`تم بدء السحب — ${r.affectedBatches} تشغيلة محجوزة.`);
+      setNotice(`تم بدء السحب — ${r.affectedBatches} تشغيلة محجوزة.`);
+      setError('');
     } catch (err: any) { setError(err?.message || 'تعذر بدء السحب'); }
   };
 
   return (
     <div className="space-y-4">
       {error && <div className="rounded border border-danger/30 bg-danger-soft px-3 py-2 text-xs font-bold text-danger">{error}</div>}
+      {notice && <div role="status" className="rounded border border-success/30 bg-success-soft px-3 py-2 text-xs font-bold text-success">{notice}</div>}
 
       <form onSubmit={search} className="flex gap-2">
         <div className="relative flex-1">

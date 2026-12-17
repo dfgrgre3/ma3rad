@@ -41,6 +41,9 @@ import {
   type FactoryTrendPoint,
 } from '../../../services/domains/operations/FactoryOperationsService';
 import { localDateString } from '../../../utils/shared/date';
+import { FactoryProfileService, type FactoryProfileExtras } from '../../../services/domains/organization/FactoryProfileService';
+import { PermissionService } from '../../../services/domains/auth/PermissionService';
+import { AuthService } from '../../../services/domains/auth/AuthService';
 
 /* ------------------------------------------------------------------ *
  *  التنسيقات والأرقام — عربية بالكامل
@@ -414,7 +417,10 @@ const AlertRow: React.FC<{ alert: FactoryAlert }> = ({ alert }) => {
  *  التبويبات
  * ------------------------------------------------------------------ */
 
-type TabKey = 'overview' | 'centers' | 'lines' | 'machines' | 'shifts' | 'orders' | 'alerts';
+type TabKey =
+  | 'overview' | 'profile' | 'structure' | 'centers' | 'lines' | 'machines' | 'capacity'
+  | 'shifts' | 'workforce' | 'orders' | 'maintenance' | 'materials' | 'utilities'
+  | 'safety' | 'costs' | 'history' | 'alerts';
 
 interface TabDef {
   key: TabKey;
@@ -433,9 +439,11 @@ export const PlantProfilePage: React.FC = () => {
   const { siteId } = useParams<{ siteId: string }>();
   const navigate = useNavigate();
   const svc = useMemo(() => new FactoryOperationsService(), []);
+  const profileSvc = useMemo(() => new FactoryProfileService(), []);
 
   const [days, setDays] = useState(30);
   const [profile, setProfile] = useState<FactoryPlantProfile | null>(null);
+  const [extras, setExtras] = useState<FactoryProfileExtras | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -458,6 +466,9 @@ export const PlantProfilePage: React.FC = () => {
       }
       const next = svc.getPlantProfile(siteId, { days });
       if (!cancelled) setProfile(next ?? null);
+      let extrasNext: FactoryProfileExtras | null = null;
+      try { extrasNext = profileSvc.getProfileExtras(siteId, days); } catch { extrasNext = null; }
+      if (!cancelled) setExtras(extrasNext);
     } catch (e) {
       if (!cancelled) {
         setProfile(null);
@@ -478,11 +489,21 @@ export const PlantProfilePage: React.FC = () => {
   const tabs: TabDef[] = profile
     ? [
         { key: 'overview', label: 'نظرة عامة', icon: <BarChart3 className="h-3.5 w-3.5" /> },
+        { key: 'profile', label: 'الملف التعريفي', icon: <Building2 className="h-3.5 w-3.5" /> },
+        { key: 'structure', label: 'الهيكل والأصول', icon: <GitBranch className="h-3.5 w-3.5" />, count: extras?.structure?.totals.machines },
         { key: 'centers', label: 'مراكز العمل', icon: <Cog className="h-3.5 w-3.5" />, count: profile.workCenters.length },
         { key: 'lines', label: 'خطوط الإنتاج', icon: <Layers className="h-3.5 w-3.5" />, count: profile.productionLines.length },
         { key: 'machines', label: 'الماكينات', icon: <Wrench className="h-3.5 w-3.5" />, count: profile.machines.length },
+        { key: 'capacity', label: 'الطاقة', icon: <Gauge className="h-3.5 w-3.5" />, count: extras?.capacity?.rows.length },
         { key: 'shifts', label: 'الورديات', icon: <CalendarClock className="h-3.5 w-3.5" />, count: profile.shifts.length },
+        { key: 'workforce', label: 'الحضور والمهارات', icon: <Users className="h-3.5 w-3.5" /> },
         { key: 'orders', label: 'الأوامر المفتوحة', icon: <ListChecks className="h-3.5 w-3.5" />, count: profile.openOrders.length },
+        { key: 'maintenance', label: 'الصيانة', icon: <Wrench className="h-3.5 w-3.5" />, count: extras?.maintenance?.openBreakdowns },
+        { key: 'materials', label: 'المواد والنواقص', icon: <Boxes className="h-3.5 w-3.5" />, count: extras?.materials?.shortageRows.length },
+        { key: 'utilities', label: 'المرافق والطاقة', icon: <Warehouse className="h-3.5 w-3.5" /> },
+        { key: 'safety', label: 'السلامة', icon: <ShieldAlert className="h-3.5 w-3.5" />, count: extras?.safety?.openIncidents },
+        { key: 'costs', label: 'التكاليف والإنتاجية', icon: <Package className="h-3.5 w-3.5" /> },
+        { key: 'history', label: 'السجل التاريخي', icon: <RefreshCw className="h-3.5 w-3.5" /> },
         { key: 'alerts', label: 'التنبيهات', icon: <BellRing className="h-3.5 w-3.5" />, count: profile.alerts.length },
       ]
     : [];
@@ -880,8 +901,353 @@ export const PlantProfilePage: React.FC = () => {
     );
   };
 
+  /* ---------------- التبويبات الموسّعة (الملف التعريفي والهيكل والطاقة…) ---------------- */
+
+  const SimpleTable: React.FC<{ headers: string[]; rows: React.ReactNode[][]; empty?: string }> = ({ headers, rows, empty = 'لا توجد بيانات في النطاق المحدد.' }) =>
+    rows.length === 0 ? (
+      <p className="p-4 text-center text-xs text-muted">{empty}</p>
+    ) : (
+      <div className="overflow-x-auto">
+        <table className="w-full text-right text-xs">
+          <thead className="border-b border-line bg-surface-sunken text-[11px] text-ink-secondary">
+            <tr>{headers.map((h) => <th key={h} className="px-3 py-2 font-bold">{h}</th>)}</tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.map((row, index) => (
+              <tr key={index} className="hover:bg-surface-sunken/40">
+                {row.map((cell, cellIndex) => <td key={cellIndex} className="px-3 py-2">{cell}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+
+  const ManagerScopePanel: React.FC = () => {
+    const user = AuthService.getCurrentUser();
+    const checks: Array<[string, string]> = [
+      ['تعديل بيانات المصنع', 'ui.branches.sites.update'],
+      ['إدارة إعدادات المصنع (الحالة/التقويم/القوالب/الحذف)', 'ui.branches.factories.manage'],
+      ['إدارة الحوادث وSLA (مركز القيادة)', 'ui.branches.factory_command_center.manage'],
+      ['إنشاء أوامر إنتاج', 'manufacturing.orders.create'],
+      ['عرض شاشات التصنيع', 'manufacturing.view'],
+      ['اعتماد الإجازات/الانصراف', 'attendance.approve'],
+    ];
+    return (
+      <Panel title="صلاحياتك على هذا المصنع" subtitle="تُطبَّق داخل نطاق موقعك فقط" icon={<ShieldAlert className="h-4 w-4 text-primary" />}>
+        <ul className="grid gap-1 p-3 sm:grid-cols-2">
+          {checks.map(([label, key]) => {
+            const allowed = PermissionService.can(user, key);
+            return (
+              <li key={key} className="flex items-center justify-between rounded-lg border border-line px-2 py-1.5 text-[11px]">
+                <span className="font-bold text-ink">{label}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${allowed ? 'bg-success-soft text-success' : 'bg-surface-sunken text-muted'}`}>
+                  {allowed ? 'مسموح' : 'غير مسموح'}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="border-t border-line px-3 py-2 text-[10px] text-muted">الوصول للمصنع نفسه محكوم بنطاق الفرع/الشركة: لا يظهر أو يُدار هنا إلا مصنع داخل حدود صلاحيتك.</p>
+      </Panel>
+    );
+  };
+
+  const renderProfile = () => {
+    const identity = extras?.identity;
+    if (!identity) return <EmptyState title="تعذر تحميل بيانات المصنع" description="لم تُرجع الخدمة الملف التعريفي." icon={Factory} />;
+    const field = (label: string, value: React.ReactNode) => (
+      <div key={label}>
+        <p className="text-[10px] font-bold text-muted">{label}</p>
+        <p className="text-xs font-bold text-ink">{value || '—'}</p>
+      </div>
+    );
+    return (
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Panel className="xl:col-span-2" title="الملف التعريفي والإدارة" icon={<Building2 className="h-4 w-4 text-primary" />}>
+          <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            {field('اسم المصنع', identity.name)}
+            {field('الكود', identity.code)}
+            {field('الحالة', identity.status)}
+            {field('الشركة', identity.companyName)}
+            {field('الفرع', identity.branchName)}
+            {field('مدير المصنع', identity.managerName)}
+            {field('الهاتف', identity.phone)}
+            {field('المدينة', identity.city)}
+            {field('العنوان', identity.address)}
+            {field('المنطقة', identity.zone)}
+            {field('نوع المصنع', identity.plantType)}
+            {field('الموقع الأب', identity.parentSiteName)}
+            {field('أيام العمل', identity.workingDays ? identity.workingDays.map((d) => ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'][d]).join('، ') : null)}
+            {field('السعة اليومية', identity.capacityHoursPerDay !== null ? `${identity.capacityHoursPerDay} ساعة` : null)}
+            {field('عدد الورديات/يوم', identity.shiftsPerDay)}
+            {field('الربط المحاسبي', identity.accountingLink)}
+            {field('مركز التكلفة الافتراضي', identity.defaultCostCenterId)}
+            {field('المخزن الافتراضي', identity.defaultWarehouseId)}
+          </div>
+        </Panel>
+        <ManagerScopePanel />
+      </div>
+    );
+  };
+
+  const renderStructure = () => {
+    const structure = extras?.structure;
+    if (!structure) return <EmptyState title="تعذر تحميل الهيكل" description="لم تُرجع الخدمة شجرة الأصول." icon={GitBranch} />;
+    const AssetNode: React.FC<{ name: string; code?: string | null; children?: React.ReactNode }> = ({ name, code, children }) => (
+      <li className="border-r border-line pr-3">
+        <p className="text-[11px] font-bold text-ink">{name}{code ? <span className="mr-1 font-mono text-[9px] text-muted">({code})</span> : null}</p>
+        {children ? <ul className="mt-1 space-y-1">{children}</ul> : null}
+      </li>
+    );
+    return (
+      <div className="space-y-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat label="أقسام" value={fmtNum(structure.totals.departments)} icon={<GitBranch className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="خطوط إنتاج" value={fmtNum(structure.totals.lines)} icon={<Layers className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="مراكز عمل" value={fmtNum(structure.totals.centers)} icon={<Cog className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="ماكينات/أصول" value={fmtNum(structure.totals.machines)} icon={<Wrench className="h-3.5 w-3.5 text-primary" />} />
+        </section>
+        <Panel title="شجرة الأصول والمعدات" subtitle={`${structure.factory.name}${structure.factory.zone ? ' · ' + structure.factory.zone : ''}`} icon={<GitBranch className="h-4 w-4 text-primary" />}>
+          <ul className="space-y-3 p-4">
+            <AssetNode name={structure.company.name}>
+              {structure.branch && <AssetNode name={structure.branch.name}>
+                {structure.lines.map((line: any) => (
+                  <AssetNode key={line.id} name={line.name} code={line.code}>
+                    {line.centers.map((center: any) => (
+                      <AssetNode key={center.id} name={center.name} code={center.code}>
+                        {center.machines.map((m: any) => (
+                          <li key={m.id} className="border-r border-line pr-3 text-[10px] text-ink-secondary">{m.name}{m.code ? ` (${m.code})` : ''}</li>
+                        ))}
+                      </AssetNode>
+                    ))}
+                  </AssetNode>
+                ))}
+              </AssetNode>}
+            </AssetNode>
+          </ul>
+          {structure.unlinkedCenters.length > 0 && (
+            <div className="border-t border-line p-3">
+              <p className="mb-1 text-[11px] font-bold text-warning">مراكز عمل غير مرتبطة بخط ({structure.unlinkedCenters.length})</p>
+              <ul className="space-y-1">{structure.unlinkedCenters.map((c: any) => <li key={c.id} className="text-[10px] text-ink-secondary">{c.name}{c.code ? ` (${c.code})` : ''} · ماكينات: {c.machines.length}</li>)}</ul>
+            </div>
+          )}
+        </Panel>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Panel title="الأقسام" icon={<GitBranch className="h-4 w-4 text-primary" />}>
+            <SimpleTable headers={['القسم', 'الكود', 'المدير']} rows={structure.departments.map((d: any) => [d.name, d.code ?? '—', d.managerName ?? '—'])} />
+          </Panel>
+          <Panel title="المخازن ومراكز التكلفة" icon={<Warehouse className="h-4 w-4 text-primary" />}>
+            <SimpleTable headers={['النوع', 'الاسم', 'الكود']} rows={[
+              ...structure.warehouses.map((w: any) => ['مخزن', w.name, w.code ?? '—']),
+              ...structure.costCenters.map((c: any) => ['مركز تكلفة', c.name, c.code ?? '—']),
+            ]} />
+          </Panel>
+        </div>
+      </div>
+    );
+  };
+
+  const renderCapacity = () => {
+    const capacity = extras?.capacity;
+    if (!capacity) return <EmptyState title="تعذر تحميل الطاقة" description="لم تُرجع الخدمة بيانات السعات." icon={Gauge} />;
+    return (
+      <div className="space-y-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+          <MiniStat label="السعة المتاحة" value={fmtMinutes(capacity.totals.availableMinutes)} icon={<Gauge className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="المحجوز (المجدول)" value={fmtMinutes(capacity.totals.reservedMinutes)} icon={<Layers className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="الإجمالي المخطط" value={fmtMinutes(capacity.totals.capacityMinutes)} icon={<Cog className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="توقفات" value={fmtMinutes(capacity.totals.downtimeMinutes)} icon={<Timer className="h-3.5 w-3.5 text-warning" />} tone={capacity.totals.downtimeMinutes > 0 ? 'warning' : 'default'} />
+          <MiniStat label="الاستخدام" value={fmtPct(capacity.totals.utilizationPercent)} icon={<Activity className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="مراكز فوق الطاقة" value={fmtNum(capacity.totals.overbookedCenters)} icon={<AlertTriangle className="h-3.5 w-3.5 text-danger" />} tone={capacity.totals.overbookedCenters > 0 ? 'danger' : 'default'} />
+        </section>
+        <Panel title="الطاقة لكل مركز عمل" subtitle={`${capacity.period.from} – ${capacity.period.to}`} icon={<Gauge className="h-4 w-4 text-primary" />}>
+          <SimpleTable
+            headers={['المركز', 'الكود', 'السعة/يوم', 'السعة المتاحة', 'المحجوز', 'المنفذ', 'توقف', 'الاستخدام']}
+            rows={capacity.rows.map((row) => [
+              <span className="font-bold text-ink">{row.name}</span>, row.code ?? '—', fmtNum(row.capacityPerDay),
+              fmtMinutes(row.availableMinutes), fmtMinutes(row.reservedMinutes), fmtMinutes(row.actualMinutes),
+              fmtMinutes(row.downtimeMinutes), <UtilizationBar value={row.utilizationPercent} />,
+            ])}
+          />
+        </Panel>
+      </div>
+    );
+  };
+
+  const renderWorkforce = () => {
+    const workforce = extras?.workforce;
+    if (!workforce) return <EmptyState title="تعذر تحميل القوى العاملة" icon={Users} />;
+    return (
+      <div className="space-y-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat label="العاملون بالفرع" value={fmtNum(workforce.staffCount)} icon={<Users className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="حاضر اليوم" value={workforce.attendanceToday ? fmtNum(workforce.attendanceToday.present) : '—'} icon={<CheckCircle2 className="h-3.5 w-3.5 text-success" />} />
+          <MiniStat label="متأخر" value={workforce.attendanceToday ? fmtNum(workforce.attendanceToday.late) : '—'} icon={<Timer className="h-3.5 w-3.5 text-warning" />} />
+          <MiniStat label="غائب" value={workforce.attendanceToday ? fmtNum(workforce.attendanceToday.absent) : '—'} icon={<AlertTriangle className="h-3.5 w-3.5 text-danger" />} />
+        </section>
+        <Panel title="الورديات والتغطية" icon={<CalendarClock className="h-4 w-4 text-primary" />} subtitle="المعينون الفعليون مقابل الحد الأدنى">
+          <SimpleTable headers={['الوردية', 'البداية', 'النهاية', 'المعينون', 'الحد الأدنى', 'التغطية']} rows={workforce.shifts.map((s) => [
+            <span className="font-bold text-ink">{s.name}</span>, fmtTime(s.startTime), fmtTime(s.endTime), fmtNum(s.assigned), fmtNum(s.minStaff),
+            <span className={s.shortStaffed ? 'font-bold text-danger' : 'text-success'}>{s.shortStaffed ? 'نقص عمالة' : 'مغطاة'}</span>,
+          ])} />
+        </Panel>
+        <Panel title="المهارات المطلوبة والمتاحة" icon={<Users className="h-4 w-4 text-primary" />} subtitle="حاملو المهارة وانتهاء شهاداتها خلال 30 يومًا">
+          <SimpleTable headers={['المهارة', 'حاملون', 'شهادات تنتهي قريبًا']} rows={workforce.skills.map((s) => [
+            s.name, fmtNum(s.holders), <span className={s.expiring > 0 ? 'font-bold text-warning' : 'text-muted'}>{fmtNum(s.expiring)}</span>,
+          ])} />
+        </Panel>
+      </div>
+    );
+  };
+
+  const renderMaintenance = () => {
+    const maintenance = extras?.maintenance;
+    if (!maintenance) return <EmptyState title="تعذر تحميل الصيانة" icon={Wrench} />;
+    return (
+      <div className="space-y-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat label="أعطال مفتوحة" value={fmtNum(maintenance.openBreakdowns)} icon={<AlertTriangle className="h-3.5 w-3.5 text-danger" />} tone={maintenance.openBreakdowns > 0 ? 'danger' : 'default'} />
+          <MiniStat label="صيانة وقائية مستحقة" value={fmtNum(maintenance.preventiveDue)} icon={<Wrench className="h-3.5 w-3.5 text-warning" />} tone={maintenance.preventiveDue > 0 ? 'warning' : 'default'} />
+          <MiniStat label="MTTR" value={maintenance.mttrHours !== null ? `${fmtDec(maintenance.mttrHours)} س` : '—'} icon={<Timer className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="MTBF" value={maintenance.mtbfHours !== null ? `${fmtDec(maintenance.mtbfHours)} س` : '—'} icon={<Activity className="h-3.5 w-3.5 text-primary" />} />
+        </section>
+        <Panel title="الأعطال (تصحيحية)" icon={<Wrench className="h-4 w-4 text-primary" />}>
+          <SimpleTable headers={['التقرير', 'الماكينة/المركز', 'الخطورة', 'الحالة', 'التاريخ']} rows={maintenance.breakdowns.map((b: any) => [
+            <span className="font-mono text-[10px] font-bold">{b.reportNumber}</span>, b.assetName || b.centerName || '—', b.severity, b.status, fmtDate(b.reportedAt),
+          ])} />
+        </Panel>
+        <Panel title="الصيانة الوقائية المستحقة" icon={<CalendarClock className="h-4 w-4 text-warning" />}>
+          <SimpleTable headers={['المهمة', 'الخطة', 'الاستحقاق']} rows={maintenance.preventive.map((t: any) => [t.name, t.planName ?? '—', fmtDate(t.nextDueAt)])} />
+        </Panel>
+      </div>
+    );
+  };
+
+  const renderMaterials = () => {
+    const materials = extras?.materials;
+    if (!materials) return <EmptyState title="تعذر تحميل المواد" icon={Boxes} />;
+    return (
+      <div className="space-y-4">
+        <Panel title="نواقص الخامات" subtitle={`${materials.shortageRows.length} نقص · ${materials.pendingRows.length} قيد الانتظار`} icon={<AlertTriangle className="h-4 w-4 text-danger" />}>
+          <SimpleTable headers={['الخامة', 'SKU', 'أمر الإنتاج', 'المخطط', 'المستهلك', 'الحالة']} rows={[...materials.shortageRows, ...materials.pendingRows].map((m: any) => [
+            m.productName ?? '—', m.sku ?? '—', m.orderNumber ?? '—', fmtNum(m.plannedQty), fmtNum(m.consumedQty),
+            <span className={m.status === 'SHORTAGE' ? 'font-bold text-danger' : 'text-muted'}>{m.status}</span>,
+          ])} />
+        </Panel>
+        <Panel title="المتاح في مخازن المصنع" subtitle={`${materials.warehouses.length} مخزن`} icon={<Warehouse className="h-4 w-4 text-primary" />}>
+          <SimpleTable headers={['المنتج', 'الكمية', 'الحد الأدنى', 'تحت الحد']} rows={materials.stock.map((s: any) => [
+            s.productName, fmtNum(s.qty), fmtNum(s.minStock), <span className={s.belowMin ? 'font-bold text-danger' : 'text-muted'}>{s.belowMin ? 'نعم' : 'لا'}</span>,
+          ])} />
+        </Panel>
+      </div>
+    );
+  };
+
+  const renderUtilities = () => {
+    const utilities = extras?.utilities;
+    if (!utilities) return <EmptyState title="تعذر تحميل المرافق" icon={Warehouse} />;
+    return (
+      <div className="space-y-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat label="إجمالي الاستهلاك" value={fmtDec(utilities.totals.consumption)} icon={<Activity className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="إجمالي التكلفة" value={fmtMoney(utilities.totals.cost)} icon={<Package className="h-3.5 w-3.5 text-primary" />} />
+        </section>
+        <Panel title="عدادات الكهرباء والطاقة والمرافق" icon={<Warehouse className="h-4 w-4 text-primary" />}>
+          <SimpleTable headers={['النوع', 'العداد', 'الاسم', 'الاستهلاك', 'التكلفة']} rows={utilities.rows.map((r) => [
+            r.utilityType, r.meterCode ?? '—', r.name ?? '—', fmtDec(r.consumption), fmtMoney(r.cost),
+          ])} />
+        </Panel>
+      </div>
+    );
+  };
+
+  const renderSafety = () => {
+    const safety = extras?.safety;
+    if (!safety) return <EmptyState title="تعذر تحميل السلامة" icon={ShieldAlert} />;
+    return (
+      <div className="space-y-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat label="حوادث مفتوحة" value={fmtNum(safety.openIncidents)} icon={<ShieldAlert className="h-3.5 w-3.5 text-danger" />} tone={safety.openIncidents > 0 ? 'danger' : 'default'} />
+          <MiniStat label="تصاريح منتهية" value={fmtNum(safety.expiredPermits)} icon={<AlertTriangle className="h-3.5 w-3.5 text-danger" />} tone={safety.expiredPermits > 0 ? 'danger' : 'default'} />
+          <MiniStat label="تصاريح تنتهي قريبًا" value={fmtNum(safety.expiringPermits)} icon={<CalendarClock className="h-3.5 w-3.5 text-warning" />} tone={safety.expiringPermits > 0 ? 'warning' : 'default'} />
+          <MiniStat label="إجمالي التصاريح" value={fmtNum(safety.permits.length)} icon={<CheckCircle2 className="h-3.5 w-3.5 text-success" />} />
+        </section>
+        <Panel title="الحوادث والمخاطر" icon={<ShieldAlert className="h-4 w-4 text-danger" />}>
+          <SimpleTable headers={['التاريخ', 'النوع', 'الخطورة', 'الحالة', 'الوصف']} rows={safety.incidents.map((i: any) => [fmtDate(i.incidentDate), i.incidentType, i.severity, i.status, i.description])} />
+        </Panel>
+        <Panel title="تصاريح العمل" icon={<CheckCircle2 className="h-4 w-4 text-primary" />}>
+          <SimpleTable headers={['الرقم', 'النوع', 'العنوان', 'الحالة', 'ينتهي في']} rows={safety.permits.map((p: any) => [p.permitNumber, p.permitType, p.title, p.status, fmtDate(p.validTo)])} />
+        </Panel>
+      </div>
+    );
+  };
+
+  const renderCosts = () => {
+    const costs = extras?.costs;
+    if (!costs) return <EmptyState title="تعذر تحميل التكاليف" icon={Package} />;
+    return (
+      <div className="space-y-4">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+          <MiniStat label="أوامر الفترة" value={fmtNum(costs.orders)} icon={<ListChecks className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="مخطط" value={fmtNum(costs.plannedQty)} icon={<Layers className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="مكتمل" value={fmtNum(costs.completedQty)} icon={<CheckCircle2 className="h-3.5 w-3.5 text-success" />} />
+          <MiniStat label="تكلفة الإنتاج" value={fmtMoney(costs.completedCost)} icon={<Package className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="تكلفة الوحدة" value={costs.unitCost !== null ? fmtMoney(costs.unitCost) : '—'} icon={<Activity className="h-3.5 w-3.5 text-primary" />} tone="primary" />
+          <MiniStat label="ساعات عمل" value={fmtDec(costs.laborHours)} icon={<Timer className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="إنتاجية/عامل" value={fmtDec(costs.productivityPerWorker)} icon={<Users className="h-3.5 w-3.5 text-primary" />} />
+          <MiniStat label="تكلفة/ساعة عمل" value={costs.costPerLaborHour !== null ? fmtMoney(costs.costPerLaborHour) : '—'} icon={<Gauge className="h-3.5 w-3.5 text-primary" />} />
+        </section>
+        <p className="rounded-xl border border-line bg-surface p-3 text-[11px] text-muted">
+          الفترة: {costs.period.from} – {costs.period.to} · العمالة بالفرع: {fmtNum(costs.staffCount)} ·
+          المصدر: production_orders / production_order_materials × products.cost_price.
+        </p>
+      </div>
+    );
+  };
+
+  const renderHistory = () => {
+    const history = extras?.history;
+    if (!history) return <EmptyState title="تعذر تحميل السجل" icon={RefreshCw} />;
+    return (
+      <div className="space-y-4">
+        <Panel title="الأداء الشهري للمصنع" icon={<BarChart3 className="h-4 w-4 text-primary" />} subtitle="آخر الأشهر من أوامر الإنتاج">
+          <SimpleTable headers={['الشهر', 'أوامر', 'مخطط', 'مكتمل', 'توقف (د)', 'نسبة التنفيذ']} rows={history.monthly.map((m) => [
+            <span className="font-mono font-bold">{m.month}</span>, fmtNum(m.orders), fmtNum(m.plannedQty), fmtNum(m.completedQty),
+            fmtNum(m.downtimeMinutes), fmtPct(m.attainmentPercent),
+          ])} />
+        </Panel>
+        <Panel title="سجل تغييرات إعدادات المصنع" icon={<RefreshCw className="h-4 w-4 text-primary" />} subtitle={`${history.changes.length} تغييرًا`}>
+          <SimpleTable headers={['الحقل', 'من', 'إلى', 'بواسطة', 'التاريخ']} rows={history.changes.map((c) => [
+            <span className="font-bold">{c.field}</span>, c.oldValue ?? '—', c.newValue ?? '—', c.changedByName ?? c.changedBy ?? '—', c.createdAt,
+          ])} />
+        </Panel>
+      </div>
+    );
+  };
+
   const renderTabBody = () => {
     switch (tab) {
+      case 'profile':
+        return renderProfile();
+      case 'structure':
+        return renderStructure();
+      case 'capacity':
+        return renderCapacity();
+      case 'workforce':
+        return renderWorkforce();
+      case 'maintenance':
+        return renderMaintenance();
+      case 'materials':
+        return renderMaterials();
+      case 'utilities':
+        return renderUtilities();
+      case 'safety':
+        return renderSafety();
+      case 'costs':
+        return renderCosts();
+      case 'history':
+        return renderHistory();
       case 'centers':
         return renderCenters();
       case 'lines':

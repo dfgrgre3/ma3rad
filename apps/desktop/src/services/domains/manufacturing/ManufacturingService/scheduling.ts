@@ -27,6 +27,8 @@ export interface SchedulePlanSummary {
   minutesScale: number;
   totalOperations: number;
   bottleneckCount: number;
+  reasonCode?: string | null;
+  frozenDays?: number;
   notes: string | null;
   createdBy: string | null;
   createdByName: string | null;
@@ -72,12 +74,46 @@ export interface SchedulePlan extends SchedulePlanSummary {
 
 /** مدخلات إنشاء خطة جدولة (لقطة من محاكاة APS). */
 export interface CreateSchedulePlanDTO {
+  /** Stable key for a submit attempt: retries return the same plan instead of duplicating it. */
+  idempotencyKey?: string;
   name: string;
   siteId?: string;
   horizonFrom: string;
   horizonTo: string;
   minutesScale?: number;
   notes?: string;
+  /** APS نظري (افتراضي) أو APS محدود السعة مع تهيئة المنتجات. */
+  algorithm?: 'APS' | 'FINITE_APS';
+  /** قاعدة المفاضلة المستخدمة عند توليد الجدول المحدود. */
+  dispatchRule?: 'DUE_DATE' | 'PRIORITY' | 'SPT';
+  /** عدد الأيام المجمّدة من بداية الأفق: تُثبّت بنود الخطة المنشورة خلالها. */
+  frozenDays?: number;
+  /** سبب (إعادة) الجدولة — محفوظ للتدقيق. */
+  reasonCode?: string;
+  /** صفوف محرك APS المحدود الجاهزة (معاينة الصفحة) بدل إعادة الحساب. */
+  entries?: ProductionScheduleRow[];
+}
+
+/** سبب تغيير الخطة — قيم معروفة تُحفظ في manufacturing_schedule_plans.reason_code. */
+export const SCHEDULE_REASON_CODES = ['NEW_ORDERS', 'BREAKDOWN', 'OVERLOAD', 'CHANGEOVER', 'MATERIAL_DELAY', 'MANUAL', 'OTHER'] as const;
+export type ScheduleReasonCode = (typeof SCHEDULE_REASON_CODES)[number];
+
+export interface ScheduleScenarioComparison {
+  planA: { id: string; planNumber: string; name: string; status: string; algorithm: string };
+  planB: { id: string; planNumber: string; name: string; status: string; algorithm: string };
+  totals: {
+    operationsA: number; operationsB: number;
+    minutesA: number; minutesB: number;
+    bottlenecksA: number; bottlenecksB: number;
+    lateOperationsA: number; lateOperationsB: number;
+    makespanMinutesA: number; makespanMinutesB: number;
+  };
+  centers: Array<{
+    workCenterId: string; workCenterName: string | null;
+    minutesA: number; minutesB: number; deltaMinutes: number;
+    operationsA: number; operationsB: number;
+    bottleneckA: boolean; bottleneckB: boolean;
+  }>;
 }
 
 /** سطر مقارنة مخطط/فعلي لعملية داخل خطة. */
@@ -120,6 +156,8 @@ interface PlanRow {
   minutesScale: number;
   totalOperations: number;
   bottleneckCount: number;
+  reasonCode: string | null;
+  frozenDays: number;
   notes: string | null;
   createdBy: string | null;
   createdByName: string | null;
@@ -180,6 +218,7 @@ const PLAN_SELECT = `
          p.horizon_from AS horizonFrom, p.horizon_to AS horizonTo, p.status,
          p.algorithm, p.minutes_scale AS minutesScale,
          p.total_operations AS totalOperations, p.bottleneck_count AS bottleneckCount,
+         p.reason_code AS reasonCode, COALESCE(p.frozen_days, 0) AS frozenDays,
          p.notes, p.created_by AS createdBy, u.full_name AS createdByName,
          p.approved_by AS approvedBy, au.full_name AS approvedByName,
          p.approved_at AS approvedAt, p.published_at AS publishedAt,
@@ -236,6 +275,8 @@ export class ManufacturingSchedulingModule {
       minutesScale: Number(row.minutesScale) || 1,
       totalOperations: Number(row.totalOperations) || 0,
       bottleneckCount: Number(row.bottleneckCount) || 0,
+      reasonCode: row.reasonCode ?? null,
+      frozenDays: Number(row.frozenDays) || 0,
       version: Number(row.version) || 1,
     };
   }
@@ -350,6 +391,11 @@ export class ManufacturingSchedulingModule {
   public async createSchedulePlan(input: CreateSchedulePlanDTO): Promise<SchedulePlan> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(MANAGE_PERMISSIONS);
+    const prior = this.ctx.idempotentPrior('SCHEDULE_PLAN_CREATE', input.idempotencyKey);
+    if (prior) {
+      const existing = this.getSchedulePlan(prior);
+      if (existing) return existing;
+    }
     const name = input.name?.trim();
     if (!name) throw new Error('اسم خطة الجدولة مطلوب.');
     assertDate(input.horizonFrom, 'تاريخ بداية الأفق');
@@ -381,12 +427,62 @@ export class ManufacturingSchedulingModule {
       )[0]?.companyId ?? null;
     }
 
-    // لقطة APS: نفس محاكاة الشاشة لكن مثبتة على المصنع ومعامل الدقائق.
-    const snapshot: ProductionScheduleRow[] = this.costing.getProductionSchedule({
-      aps: true,
-      siteId: siteId ?? undefined,
-      minutesScale,
-    });
+    // محرك APS: يُقبل جدول محدود السعة جاهز من الواجهة (بعد التحقق منه)، وإلا تُحسب اللقطة النظرية.
+    const algorithm = input.algorithm === 'FINITE_APS' ? 'FINITE_APS' : 'APS';
+    const reasonCode = input.reasonCode?.trim() || null;
+    if (reasonCode && !SCHEDULE_REASON_CODES.includes(reasonCode as ScheduleReasonCode)) {
+      throw new Error('سبب تغيير الخطة غير معروف.');
+    }
+    const frozenDays = Math.max(0, Math.min(90, Math.floor(Number(input.frozenDays) || 0)));
+    let snapshot: ProductionScheduleRow[];
+    if (input.entries && input.entries.length > 0) {
+      // تحقق من أن كل عملية تنتمي لفرع الخطة قبل حفظ أي لقطة من الواجهة.
+      for (const row of input.entries) {
+        if (!row.operationId || !row.workCenterId) throw new Error('صف جدولة غير مكتمل (عملية أو مركز عمل مفقود).');
+        if (!Number.isFinite(Number(row.plannedMinutes)) || Number(row.plannedMinutes) < 0) throw new Error('دقائق صف الجدولة غير صالحة.');
+      }
+      const opIds = [...new Set(input.entries.map((row) => row.operationId))];
+      const owned = this.ctx.db.query<{ id: string }>(
+        `SELECT op.id FROM production_order_operations op JOIN production_orders o ON o.id = op.order_id
+         WHERE o.branch_id = ? AND op.id IN (${opIds.map(() => '?').join(',')})`,
+        [branchId, ...opIds]
+      );
+      if (owned.length !== opIds.length) throw new Error('بعض عمليات الجدول المقترح لا تتبع فرع الخطة.');
+      // صفوف المحرك المحدود تحمل تاريخ/دقيقة البدء بدل الإزاحة — نوحّدها هنا.
+      snapshot = input.entries.map((row) => {
+        const anyRow = row as any;
+        const explicit = Number(anyRow.startOffsetMinutes);
+        if (Number.isFinite(explicit) && explicit > 0) return row;
+        const dayOffset = anyRow.startDate
+          ? Math.max(0, Math.round((Date.parse(`${String(anyRow.startDate).slice(0, 10)}T00:00:00Z`) - Date.parse(`${input.horizonFrom.slice(0, 10)}T00:00:00Z`)) / 86_400_000))
+          : 0;
+        const start = dayOffset * 1440 + (Number(anyRow.startMinute) || 0);
+        return { ...row, startOffsetMinutes: start } as ProductionScheduleRow;
+      });
+    } else {
+      snapshot = this.costing.getProductionSchedule({
+        aps: true,
+        siteId: siteId ?? undefined,
+        minutesScale,
+      });
+    }
+    // الأفق المجمد: عمليات الخطة المنشورة داخل أول frozenDays أيام تبقى مثبتة كما هي.
+    const frozenEntries: ScheduleEntry[] = [];
+    if (frozenDays > 0) {
+      const published = this.ctx.db.query<{ id: string }>(
+        `SELECT id FROM manufacturing_schedule_plans
+         WHERE status = 'PUBLISHED' AND branch_id = ? ${siteId ? 'AND (site_id = ? OR site_id IS NULL)' : ''}
+         ORDER BY published_at DESC, created_at DESC LIMIT 1`,
+        siteId ? [branchId, siteId] : [branchId],
+      )[0];
+      if (published) {
+        frozenEntries.push(...this.loadEntries(published.id).filter((entry) => entry.plannedStartMinutes < frozenDays * 1440));
+      }
+      if (frozenEntries.length > 0) {
+        const frozenOpIds = new Set(frozenEntries.map((entry) => entry.operationId));
+        snapshot = snapshot.filter((row) => !frozenOpIds.has(row.operationId));
+      }
+    }
 
     const centerIds = [...new Set(snapshot.map((row) => row.workCenterId))];
     const capacityByCenter = new Map<string, number>(
@@ -405,8 +501,21 @@ export class ManufacturingSchedulingModule {
     const days = horizonDays(input.horizonFrom, input.horizonTo);
     const utilizationByCenter = new Map<string, number>();
     for (const [centerId, minutes] of loadByCenter) {
-      const dailyMinutes = Math.max(1, (capacityByCenter.get(centerId) || 0) * 60) || 480;
+      const capacityPerDay = capacityByCenter.get(centerId) || 0;
+      const dailyMinutes = Math.max(1, capacityPerDay * 60) || 480;
       utilizationByCenter.set(centerId, round2((minutes / (dailyMinutes * days)) * 100));
+      // A defined capacity is a hard ceiling: never persist a plan that
+      // allocates more minutes than the center can physically run.
+      if (capacityPerDay > 0) {
+        const availableMinutes = round2(capacityPerDay * 60 * days);
+        if (minutes > availableMinutes + 0.5) {
+          const name = this.ctx.db.query<{ name: string }>(
+            'SELECT name FROM work_centers WHERE id = ?', [centerId])[0]?.name || centerId;
+          throw new Error(
+            `لا يمكن اعتماد الخطة: مركز العمل «${name}» مخصص له ${round2(minutes)} دقيقة مقابل طاقة متاحة ${availableMinutes} دقيقة في الأفق المحدد.`,
+          );
+        }
+      }
     }
     const bottleneckCount = [...utilizationByCenter.values()].filter((value) => value > 100).length;
 
@@ -419,17 +528,35 @@ export class ManufacturingSchedulingModule {
         `INSERT INTO manufacturing_schedule_plans
           (id, plan_number, name, site_id, branch_id, company_id, horizon_from, horizon_to,
            status, algorithm, minutes_scale, total_operations, bottleneck_count, notes,
-           created_by, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'APS', ?, ?, ?, ?, ?, 1, ?, ?)`,
+           reason_code, frozen_days, created_by, version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
         [
           id, planNumber, name, siteId, branchId, companyId,
-          input.horizonFrom, input.horizonTo, minutesScale,
-          snapshot.length, bottleneckCount, input.notes?.trim() || null,
-          actor.id, now, now,
+          input.horizonFrom, input.horizonTo, algorithm, minutesScale,
+          snapshot.length + frozenEntries.length, bottleneckCount, input.notes?.trim() || null,
+          reasonCode, frozenDays, actor.id, now, now,
         ]
       );
+      // البنود المجمّدة تُنسخ أولاً كما اعتمدها مدير التخطيط سابقًا.
+      for (const entry of frozenEntries) {
+        db.run(
+          `INSERT INTO manufacturing_schedule_entries
+            (id, plan_id, order_id, operation_id, work_center_id, sequence, priority, due_date,
+             planned_minutes, planned_start_minutes, planned_end_minutes, capacity_per_day,
+             utilization_percent, is_bottleneck, alternative_center_id, note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+          [
+            `sce_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, entry.orderId, entry.operationId,
+            entry.workCenterId, entry.sequence, entry.priority ?? null, entry.dueDate ?? null,
+            entry.plannedMinutes, entry.plannedStartMinutes, entry.plannedEndMinutes,
+            entry.capacityPerDay, entry.utilizationPercent, entry.isBottleneck,
+            'مجمّد — ضمن الأفق المجمد (Frozen Horizon)', now,
+          ]
+        );
+      }
       for (const row of snapshot) {
-        const planned = Math.max(0, Number(row.plannedMinutes) || 0);
+        const setup = Math.max(0, Number((row as any).setupMinutes) || 0);
+        const planned = Math.max(0, Number(row.plannedMinutes) || 0) + setup;
         const start = Math.max(0, Number(row.startOffsetMinutes) || 0);
         const utilization = utilizationByCenter.get(row.workCenterId) ?? null;
         db.run(
@@ -437,26 +564,119 @@ export class ManufacturingSchedulingModule {
             (id, plan_id, order_id, operation_id, work_center_id, sequence, priority, due_date,
              planned_minutes, planned_start_minutes, planned_end_minutes, capacity_per_day,
              utilization_percent, is_bottleneck, alternative_center_id, note, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             `sce_${uuidv4().replace(/-/g, '').slice(0, 12)}`, id, row.orderId, row.operationId,
             row.workCenterId, Number(row.sequence) || 0, row.priority ?? null, row.dueDate ?? null,
             planned, start, round2(start + planned),
             capacityByCenter.get(row.workCenterId) || 0, utilization,
             utilization !== null && utilization > 100 ? 1 : 0,
-            row.apsAlternatives?.[0]?.workCenterId ?? null, now,
+            row.apsAlternatives?.[0]?.workCenterId ?? null,
+            setup > 0 ? `تشمل تهيئة تغيير المنتج ${round2(setup)} د` : null, now,
           ]
         );
       }
+      this.ctx.rememberIdempotent('SCHEDULE_PLAN_CREATE', input.idempotencyKey, id);
     });
     this.ctx.audit('إنشاء خطة جدولة إنتاج', id, {
-      planNumber, name, siteId,
+      planNumber, name, siteId, algorithm, reasonCode, frozenDays,
       horizonFrom: input.horizonFrom, horizonTo: input.horizonTo,
-      entries: snapshot.length, bottlenecks: bottleneckCount, minutesScale,
+      entries: snapshot.length + frozenEntries.length, frozen: frozenEntries.length,
+      bottlenecks: bottleneckCount, minutesScale,
     });
     const created = this.getSchedulePlan(id);
     if (!created) throw new Error('تعذر تحميل خطة الجدولة بعد إنشائها.');
     return created;
+  }
+
+  // ── Setup Matrix (تغيير القوالب بين المنتجات) ──────────────────────────────
+
+  public getSetupMatrix(): Array<{ id: string; fromProductId: string; fromProductName: string | null; toProductId: string; toProductName: string | null; setupMinutes: number; notes: string | null; updatedAt: string }> {
+    this.ctx.requireAny(VIEW_PERMISSIONS);
+    return this.ctx.db.query<any>(
+      `SELECT m.id, m.from_product_id AS fromProductId, fp.name AS fromProductName,
+              m.to_product_id AS toProductId, tp.name AS toProductName,
+              m.setup_minutes AS setupMinutes, m.notes, m.updated_at AS updatedAt
+       FROM manufacturing_setup_matrix m
+       LEFT JOIN products fp ON fp.id = m.from_product_id
+       LEFT JOIN products tp ON tp.id = m.to_product_id
+       ORDER BY fp.name, tp.name`,
+    ).map((row) => ({ ...row, setupMinutes: Number(row.setupMinutes) || 0 }));
+  }
+
+  public saveSetupMatrixEntry(input: { fromProductId: string; toProductId: string; setupMinutes: number; notes?: string }): void {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(MANAGE_PERMISSIONS);
+    const from = input.fromProductId?.trim();
+    const to = input.toProductId?.trim();
+    if (!from || !to) throw new Error('اختر المنتج المصدر والمنتج الهدف.');
+    if (from === to) throw new Error('لا معنى لتهيئة تغيير المنتج إلى نفسه.');
+    const minutes = Number(input.setupMinutes);
+    if (!Number.isFinite(minutes) || minutes < 0 || minutes > 1440) throw new Error('دقائق التهيئة يجب أن تكون بين 0 و1440.');
+    for (const productId of [from, to]) {
+      if (!this.ctx.db.query<{ id: string }>('SELECT id FROM products WHERE id = ?', [productId])[0]) {
+        throw new Error('المنتج المحدد غير موجود.');
+      }
+    }
+    this.ctx.db.run(
+      `INSERT INTO manufacturing_setup_matrix (id, from_product_id, to_product_id, setup_minutes, notes, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(from_product_id, to_product_id) DO UPDATE SET
+         setup_minutes = excluded.setup_minutes, notes = excluded.notes,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      [`smx_${uuidv4().replace(/-/g, '').slice(0, 12)}`, from, to, minutes, input.notes?.trim() || null, actor.id, new Date().toISOString()],
+    );
+    this.ctx.audit('حفظ تهيئة تغيير منتج', `${from}->${to}`, { setupMinutes: minutes });
+  }
+
+  public deleteSetupMatrixEntry(id: string): void {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(MANAGE_PERMISSIONS);
+    const row = this.ctx.db.query<{ id: string }>('SELECT id FROM manufacturing_setup_matrix WHERE id = ?', [id])[0];
+    if (!row) throw new Error('سطر مصفوفة التهيئة غير موجود.');
+    this.ctx.db.run('DELETE FROM manufacturing_setup_matrix WHERE id = ?', [id]);
+    this.ctx.audit('حذف تهيئة تغيير منتج', id);
+  }
+
+  // ── Scenario comparison ────────────────────────────────────────────────────
+
+  /** مقارنة سيناريوهين محفوظين: إجماليات + فرق لكل مركز عمل. */
+  public compareSchedulePlans(planAId: string, planBId: string): ScheduleScenarioComparison {
+    this.ctx.requireAny(VIEW_PERMISSIONS);
+    if (!planAId || !planBId) throw new Error('اختر خطتين للمقارنة.');
+    if (planAId === planBId) throw new Error('اختر خطتين مختلفتين للمقارنة.');
+    const rowA = this.loadPlanRow(planAId);
+    const rowB = this.loadPlanRow(planBId);
+    if (!rowA || !rowB) throw new Error('إحدى الخطتين غير موجودة.');
+    const entriesA = this.loadEntries(planAId);
+    const entriesB = this.loadEntries(planBId);
+    const lateCount = (entries: ScheduleEntry[], horizonFrom: string) => entries.filter((entry) => {
+      if (!entry.dueDate) return false;
+      const dueOffset = Math.round((Date.parse(`${entry.dueDate.slice(0, 10)}T00:00:00Z`) - Date.parse(`${horizonFrom.slice(0, 10)}T00:00:00Z`)) / 60_000);
+      return Number.isFinite(dueOffset) && entry.plannedEndMinutes > dueOffset;
+    }).length;
+    const centers = new Map<string, ScheduleScenarioComparison['centers'][number]>();
+    const ensure = (id: string, name: string | null) => {
+      if (!centers.has(id)) centers.set(id, { workCenterId: id, workCenterName: name, minutesA: 0, minutesB: 0, deltaMinutes: 0, operationsA: 0, operationsB: 0, bottleneckA: false, bottleneckB: false });
+      return centers.get(id)!;
+    };
+    for (const entry of entriesA) { const c = ensure(entry.workCenterId, entry.workCenterName ?? null); c.minutesA += entry.plannedMinutes; c.operationsA += 1; c.bottleneckA ||= entry.isBottleneck; }
+    for (const entry of entriesB) { const c = ensure(entry.workCenterId, entry.workCenterName ?? null); c.minutesB += entry.plannedMinutes; c.operationsB += 1; c.bottleneckB ||= entry.isBottleneck; }
+    for (const center of centers.values()) center.deltaMinutes = round2(center.minutesB - center.minutesA);
+    const sum = (entries: ScheduleEntry[], pick: (e: ScheduleEntry) => number) => round2(entries.reduce((t, e) => t + pick(e), 0));
+    return {
+      planA: { id: rowA.id, planNumber: rowA.planNumber, name: rowA.name, status: rowA.status, algorithm: rowA.algorithm },
+      planB: { id: rowB.id, planNumber: rowB.planNumber, name: rowB.name, status: rowB.status, algorithm: rowB.algorithm },
+      totals: {
+        operationsA: entriesA.length, operationsB: entriesB.length,
+        minutesA: sum(entriesA, (e) => e.plannedMinutes), minutesB: sum(entriesB, (e) => e.plannedMinutes),
+        bottlenecksA: entriesA.filter((e) => e.isBottleneck).length, bottlenecksB: entriesB.filter((e) => e.isBottleneck).length,
+        lateOperationsA: lateCount(entriesA, rowA.horizonFrom), lateOperationsB: lateCount(entriesB, rowB.horizonFrom),
+        makespanMinutesA: entriesA.reduce((m, e) => Math.max(m, e.plannedEndMinutes), 0),
+        makespanMinutesB: entriesB.reduce((m, e) => Math.max(m, e.plannedEndMinutes), 0),
+      },
+      centers: [...centers.values()].sort((a, b) => Math.abs(b.deltaMinutes) - Math.abs(a.deltaMinutes)),
+    };
   }
 
   /** DRAFT → APPROVED. */

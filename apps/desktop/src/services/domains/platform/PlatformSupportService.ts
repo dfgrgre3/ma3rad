@@ -154,6 +154,18 @@ export class PlatformSupportService {
     return row ? this.mapTicket(row) : null;
   }
 
+  public deleteSupportTicket(id: string): { id: string; deleted: true } {
+    PlatformSupportService.requirePlatformAccess('support', 'platform.support.delete');
+
+    const ticket = this.getSupportTicket(id);
+    if (!ticket) throw new Error('التذكرة غير موجودة.');
+
+    // Messages and remote sessions cascade via their foreign keys.
+    this.db.run('DELETE FROM platform_support_tickets WHERE id = ?', [id]);
+    this.audit('حذف تذكرة دعم', 'SUPPORT_TICKET', id, { subject: ticket.subject });
+    return { id, deleted: true };
+  }
+
   public setSupportTicketStatus(id: string, status: PlatformSupportTicket['status']): PlatformSupportTicket {
     PlatformSupportService.requirePlatformAccess('support', 'platform.support.update');
 
@@ -225,8 +237,8 @@ export class PlatformSupportService {
 
     const now = nowIso();
     this.db.run(
-      'UPDATE platform_support_tickets SET rating = ?, feedback = ?, updated_at = ? WHERE id = ?',
-      [rating, feedback ?? null, now, id]
+      'UPDATE platform_support_tickets SET rating = ?, feedback = ?, rated_at = ?, updated_at = ? WHERE id = ?',
+      [rating, feedback ?? null, now, now, id]
     );
 
     this.audit('تقييم تذكرة', 'SUPPORT_TICKET', id, { rating, feedback });
@@ -243,10 +255,21 @@ export class PlatformSupportService {
     if (!ticket) throw new Error('التذكرة غير موجودة.');
 
     const now = nowIso();
-    this.db.run(
-      'UPDATE platform_support_tickets SET remote_access_requested = ?, remote_access_duration_minutes = ?, updated_at = ? WHERE id = ?',
-      [requested ? 1 : 0, requested ? durationMinutes : null, now, id]
-    );
+    const clampedDuration = Math.min(480, Math.max(1, Math.round(Number(durationMinutes) || 60)));
+    const actor = AuthService.getCurrentUser();
+    const actorId = actor ? String((actor as any).id ?? '') || null : null;
+    if (requested) {
+      this.db.run(
+        'UPDATE platform_support_tickets SET remote_access_requested = 1, remote_access_requested_at = ?, remote_access_requested_by = ?, remote_access_duration_minutes = ?, updated_at = ? WHERE id = ?',
+        [now, actorId, clampedDuration, now, id]
+      );
+    } else {
+      // Cancelling must revoke any previously granted approval (mirrors central).
+      this.db.run(
+        'UPDATE platform_support_tickets SET remote_access_requested = 0, remote_access_requested_at = ?, remote_access_requested_by = NULL, remote_access_approved = 0, remote_access_approved_at = NULL, remote_access_approved_by = NULL, remote_access_duration_minutes = NULL, updated_at = ? WHERE id = ?',
+        [now, now, id]
+      );
+    }
 
     this.audit(requested ? 'طلب وصول عن بعد' : 'إلغاء طلب وصول عن بعد', 'SUPPORT_TICKET', id, { durationMinutes });
 
@@ -260,11 +283,20 @@ export class PlatformSupportService {
 
     const ticket = this.getSupportTicket(id);
     if (!ticket) throw new Error('التذكرة غير موجودة.');
+    if (approved && !ticket.remoteAccessRequested) {
+      throw new Error('لا يمكن اعتماد الوصول عن بعد دون طلب معلّق.');
+    }
+    const actor = AuthService.getCurrentUser();
+    const actorId = actor ? String((actor as any).id ?? '') || null : null;
+    // Four-eyes (mirrors central): the requester cannot approve their own request.
+    if (approved && ticket.remoteAccessRequestedBy && actorId && ticket.remoteAccessRequestedBy === actorId) {
+      throw new Error('لا يمكنك اعتماد طلب الوصول عن بعد الخاص بك — يلزم معتمِد آخر.');
+    }
 
     const now = nowIso();
     this.db.run(
-      'UPDATE platform_support_tickets SET remote_access_approved = ?, updated_at = ? WHERE id = ?',
-      [approved ? 1 : 0, now, id]
+      'UPDATE platform_support_tickets SET remote_access_approved = ?, remote_access_approved_at = ?, remote_access_approved_by = ?, updated_at = ? WHERE id = ?',
+      [approved ? 1 : 0, approved ? now : null, approved ? actorId : null, now, id]
     );
 
     this.audit(approved ? 'الموافقة على وصول عن بعد' : 'رفض وصول عن بعد', 'SUPPORT_TICKET', id, {});
@@ -317,8 +349,13 @@ export class PlatformSupportService {
       [id, input.ticketId, authorName, authorRole, input.body.trim(), input.attachmentUrl ?? null, input.attachmentName ?? null, isInternal ? 1 : 0, now]
     );
 
-    // Update ticket timestamp
-    this.db.run('UPDATE platform_support_tickets SET updated_at = ? WHERE id = ?', [now, input.ticketId]);
+    // Bump last_message_at and reopen resolved/closed tickets (mirrors central).
+    this.db.run(
+      `UPDATE platform_support_tickets SET last_message_at = ?, updated_at = ?,
+         status = CASE WHEN status IN ('RESOLVED','CLOSED') THEN 'IN_PROGRESS' ELSE status END
+       WHERE id = ?`,
+      [now, now, input.ticketId]
+    );
 
     this.audit('إضافة رسالة دعم', 'SUPPORT_MESSAGE', id, { ticketId: input.ticketId });
 
@@ -415,10 +452,26 @@ export class PlatformSupportService {
 
     const ticket = this.getSupportTicket(input.ticketId);
     if (!ticket) throw new Error('التذكرة غير موجودة.');
-    if (!ticket.remoteAccessApproved) throw new Error('الوصول عن بعد غير مصرح به لهذه التذكرة.');
+    if (!ticket.remoteAccessRequested || !ticket.remoteAccessApproved) {
+      throw new Error('الوصول عن بعد يتطلب طلبًا معتمدًا وساريًا.');
+    }
 
     const tenantId = input.tenantId ?? ticket.tenantId;
-    const durationMinutes = input.durationMinutes ?? ticket.remoteAccessDurationMinutes ?? 60;
+    const durationMinutes = Math.min(480, Math.max(1, Math.round(
+      Number(input.durationMinutes ?? ticket.remoteAccessDurationMinutes ?? 60) || 60
+    )));
+
+    // One live session per ticket (mirrors central): expire stale rows first.
+    const startedClock = nowIso();
+    this.db.run(
+      "UPDATE platform_remote_sessions SET status = 'TERMINATED', ended_at = COALESCE(ended_at, ?) WHERE ticket_id = ? AND status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at < ?",
+      [startedClock, input.ticketId, startedClock]
+    );
+    const active = this.db.query<any>(
+      "SELECT id FROM platform_remote_sessions WHERE ticket_id = ? AND status = 'ACTIVE' LIMIT 1",
+      [input.ticketId]
+    )[0];
+    if (active) throw new Error('توجد جلسة وصول عن بعد نشطة بالفعل لهذه التذكرة.');
 
     let technicianName = input.technicianName?.trim() || '';
     if (!technicianName && input.staffId) {
@@ -431,13 +484,14 @@ export class PlatformSupportService {
     }
 
     const id = `rs_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
-    const now = nowIso();
+    const now = startedClock;
+    const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
 
     this.db.run(
       `INSERT INTO platform_remote_sessions
-        (id, ticket_id, tenant_id, technician_name, started_at, duration_minutes, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')`,
-      [id, input.ticketId, tenantId, technicianName, now, durationMinutes]
+        (id, ticket_id, tenant_id, technician_name, started_at, duration_minutes, status, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+      [id, input.ticketId, tenantId, technicianName, now, durationMinutes, expiresAt]
     );
 
     this.audit('بدء جلسة وصول عن بعد', 'REMOTE_SESSION', id, { ticketId: input.ticketId, tenantId });
@@ -492,8 +546,15 @@ export class PlatformSupportService {
       remoteAccessRequested: Boolean(row.remote_access_requested),
       remoteAccessApproved: Boolean(row.remote_access_approved),
       remoteAccessDurationMinutes: row.remote_access_duration_minutes ?? null,
+      remoteAccessExpiresAt: row.remote_access_expires_at ?? null,
+      remoteAccessRequestedBy: row.remote_access_requested_by ?? null,
+      remoteAccessApprovedBy: row.remote_access_approved_by ?? null,
+      remoteAccessRequestedAt: row.remote_access_requested_at ?? null,
+      remoteAccessApprovedAt: row.remote_access_approved_at ?? null,
+      lastMessageAt: row.last_message_at ?? null,
       rating: row.rating ?? null,
       feedback: row.feedback ?? null,
+      ratedAt: row.rated_at ?? null,
       resolvedAt: row.resolved_at ?? null,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -538,7 +599,7 @@ export class PlatformSupportService {
       status: row.status,
       startedAt: String(row.started_at),
       endedAt: row.ended_at ?? null,
-      expiresAt: null,
+      expiresAt: row.expires_at ?? null,
       durationMinutes: toNumber(row.duration_minutes, 60),
       actionsSummary: row.actions_summary ?? null,
     };

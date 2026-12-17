@@ -5,6 +5,8 @@ export type ProductionPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 export type ProductionMaterialStatus = 'PENDING' | 'ISSUED' | 'CONSUMED' | 'SHORTAGE';
 export type ProductionOperationStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED';
 
+export type WorkCenterType = 'MACHINE' | 'ASSEMBLY' | 'PACKAGING' | 'QUALITY' | 'UTILITY' | 'MANUAL';
+
 export interface WorkCenter {
   id: string;
   code: string;
@@ -14,8 +16,35 @@ export interface WorkCenter {
   overheadPerHour: number;
   capacityPerDay: number;
   branchId: string;
+  siteId?: string | null;
+  departmentId?: string | null;
   productionLineId?: string | null;
   productionLineName?: string | null;
+  /** Machine controller reference used by the telemetry gateway (work_centers.controller_ref). */
+  controllerRef?: string | null;
+  centerType?: WorkCenterType;
+  functionName?: string | null;
+  operatingHoursPerDay?: number | null;
+  shiftsCount?: number;
+  theoreticalCapacity?: number | null;
+  actualCapacity?: number | null;
+  standardRate?: number | null;
+  standardRateUnit?: string | null;
+  requiredOperators?: number;
+  skillsRequired?: string | null;
+  certificationsRequired?: string | null;
+  setupCost?: number;
+  efficiencyRate?: number | null;
+  alternativeWorkCenterId?: string | null;
+  alternativeWorkCenterName?: string | null;
+  toolsRequired?: string | null;
+  usageConstraints?: string | null;
+  lastCapacityReviewAt?: string | null;
+  /** Live capacity figures (computed from open production operations). */
+  reservedMinutes?: number;
+  availableMinutes?: number;
+  utilizationPercent?: number;
+  isBottleneck?: boolean;
   isActive: number;
   createdAt: string;
   updatedAt: string;
@@ -48,6 +77,13 @@ export interface BomItem {
   substituteName?: string | null;
   /** Explicit phantom flag (1 = explode through, 0 = produced sub-assembly). Absent = phantom. */
   isPhantom?: number | boolean | null;
+  /** COMPONENT (consumed), BYPRODUCT / COPRODUCT (produced alongside) or SHARED (common material). */
+  itemType?: 'COMPONENT' | 'BYPRODUCT' | 'COPRODUCT' | 'SHARED';
+  isShared?: boolean;
+  sequence?: number | null;
+  /** Multiplier from the BOM unit to the component base unit (informational). */
+  conversionFactor?: number | null;
+  standardCost?: number | null;
   notes: string | null;
   createdAt: string;
 }
@@ -58,6 +94,17 @@ export interface BillOfMaterials {
   productName?: string;
   /** Branch this BOM applies to; NULL means the recipe is shared by every branch. */
   branchId?: string | null;
+  /** Factory/site this recipe variant belongs to (NULL = shared). */
+  siteId?: string | null;
+  bomType?: string;
+  standardMaterialCost?: number | null;
+  lastCostedAt?: string | null;
+  engineeringApprovedBy?: string | null;
+  engineeringApprovedAt?: string | null;
+  qualityApprovedBy?: string | null;
+  qualityApprovedAt?: string | null;
+  productionApprovedBy?: string | null;
+  productionApprovedAt?: string | null;
   name: string;
   version: string;
   status: BomStatus;
@@ -270,6 +317,52 @@ export interface ProductionCostReport {
   maintenanceByWorkCenter: Array<{ workCenterId: string | null; workCenterName: string; cost: number }>;
 }
 
+export interface CostingUtilityBreakdown {
+  utilityType: string; cost: number; consumption: number; unitOfMeasure: string | null; meterCount: number;
+}
+export interface CostingSummary {
+  materialCost: number; directLaborCost: number; machineCost: number; overheadCost: number; energyCost: number;
+  maintenanceCost: number; scrapCost: number; reworkCost: number; subcontractCost: number; totalCost: number;
+  utilities: CostingUtilityBreakdown[];
+}
+export interface CostDistributionRow {
+  scope: 'SITE' | 'LINE' | 'PRODUCT' | 'SHIFT' | 'COST_CENTER';
+  id: string | null; name: string;
+  materialCost: number; laborCost: number; machineCost: number; overheadCost: number; energyCost: number;
+  maintenanceCost: number; scrapCost: number; reworkCost: number; subcontractCost: number; totalCost: number;
+  quantity: number; unitCost: number; orders: number;
+}
+export interface WipAgingRow {
+  orderId: string; orderNumber: string; productName: string; status: string;
+  enteredAt: string; ageDays: number; bucket: '0-7' | '8-30' | '31-60' | '61-90' | '90+';
+  materialCost: number; laborCost: number; overheadCost: number; totalCost: number;
+}
+export interface ProductProfitabilityRow {
+  productId: string; productName: string; quantity: number; productionCost: number; unitCost: number;
+  sellingPrice: number; revenue: number; grossMargin: number; marginPercent: number | null;
+}
+export interface CostSimulationInput {
+  productId: string; bomId?: string; quantity?: number;
+  materialPriceDeltaPercent?: number; runTimeDeltaPercent?: number; energyCostDeltaPercent?: number;
+  laborRateDeltaPercent?: number; overheadDeltaPercent?: number;
+}
+export interface CostSimulationComponents {
+  materialCost: number; laborCost: number; machineCost: number; overheadCost: number; energyCost: number;
+  totalCost: number; unitCost: number;
+}
+export interface CostSimulationResult {
+  productId: string; productName: string; bomId: string | null; quantity: number;
+  base: CostSimulationComponents; simulated: CostSimulationComponents;
+  totalDelta: number; unitCostDelta: number; sellingPrice: number;
+  baseMargin: number; simulatedMargin: number; marginDelta: number; baseMarginPercent: number | null; simulatedMarginPercent: number | null;
+}
+export interface PeriodCostAdjustment {
+  from: string; to: string;
+  standardCost: number; actualCost: number; variance: number;
+  scrapCost: number; reworkCost: number; maintenanceCost: number; energyCost: number;
+  adjustmentAmount: number; orders: number;
+}
+
 export interface ProductionScheduleRow {
   operationId: string;
   orderId: string;
@@ -416,6 +509,40 @@ export interface WorkCenterLoad {
   loadPercent: number | null;
 }
 
+/** Make-to-order view of one sales order item: what was ordered, produced, converted and delivered. */
+export interface SalesOrderProductionOverviewRow {
+  orderItemId: string;
+  salesOrderId: string;
+  salesOrderNumber: string;
+  customerId: string | null;
+  customerName: string | null;
+  productId: string;
+  productName: string;
+  unit: string | null;
+  /** Ordered quantity on the sales item. */
+  orderedQty: number;
+  /** Quantity already turned into non-cancelled production orders. */
+  convertedQty: number;
+  /** Good output received from those production orders. */
+  producedQty: number;
+  /** Delivered quantity on the sales item. */
+  deliveredQty: number;
+  /** ordered − converted (may be zero). */
+  remainingQty: number;
+  salesStatus: string;
+  deliveryDate: string | null;
+  warehouseId: string | null;
+  bomId: string | null;
+  bomName: string | null;
+  routeId: string | null;
+  routeCode: string | null;
+  routeVersion: string | null;
+  /** Non-cancelled production order numbers linked to this item. */
+  productionOrderNumbers: string[];
+  /** Active (PLANNED/RELEASED/IN_PROGRESS) production orders. */
+  activeOrders: number;
+}
+
 export interface SalesOrderProductionCandidate {
   orderItemId: string;
   salesOrderId: string;
@@ -504,22 +631,41 @@ export interface OrderTraceability {
   warehouseId: string | null;
   salesOrderId: string | null;
   salesOrderNumber: string | null;
+  customerId?: string | null;
   customerName: string | null;
   producedBatches: Array<{
     id: string; batchNumber: string; quantity: number; quantityRemaining: number;
     productionDate: string | null; receivedDate: string | null;
+    expiryDate?: string | null; coaUrl?: string | null; coaResult?: string | null;
   }>;
   materials: Array<{
     componentProductId: string; componentName: string; quantity: number;
     supplierId: string | null; supplierName: string | null;
-    goodsReceiptId: string | null; purchaseId: string | null;
+    goodsReceiptId: string | null; goodsReceiptNumber?: string | null;
+    purchaseId: string | null; purchaseNumber?: string | null;
     producedBatchId: string | null; producedBatchNumber: string | null;
+    batchNumber?: string | null; expiryDate?: string | null;
+    coaUrl?: string | null; coaResult?: string | null;
   }>;
+  operations?: Array<{
+    id: string; sequence: number; operationName: string | null; workCenterId: string | null;
+    workCenterName: string | null; machineId?: string | null; status: string;
+    operatorName: string | null; plannedMinutes: number; actualMinutes: number;
+    startedAt: string | null; completedAt: string | null;
+  }>;
+  serials?: Array<{ id: string; serialNumber: string; productName: string; status: string; producedAt: string | null }>;
+  packaging?: Array<{
+    unitId: string; code: string; sscc: string; unitType: string; parentId: string | null;
+    lotRef: string | null; quantity: number; expiryDate: string | null; status: string;
+  }>;
+  shipments?: Array<{ shipmentNumber: string; status: string; customerName: string | null; deliveredAt: string | null }>;
   operators: Array<{ employeeId: string; name: string; minutes: number }>;
   qualityChecks: Array<{
     id: string; inspectionType: string; result: string;
     quantityInspected: number; quantityAccepted: number; quantityRejected: number;
     disposition: string; dispositionQty: number;
+    /** Routing operation this check inspected (when linked). */
+    operationId: string | null;
   }>;
   reworkOrders: Array<{ id: string; orderNumber: string; quantity: number; status: string }>;
 }
@@ -535,7 +681,127 @@ export interface MaterialTraceability {
     batchId: string; batchNumber: string; productName: string;
     orderId: string; orderNumber: string; customerName: string | null;
     quantity: number; producedDate: string | null;
+    expiryDate?: string | null; coaUrl?: string | null; shipmentNumber?: string | null;
   }>;
+}
+
+export interface TraceabilitySearchHit {
+  kind: 'LOT' | 'SERIAL' | 'ORDER' | 'GOODS_RECEIPT' | 'PURCHASE';
+  id: string;
+  label: string;
+  detail?: string | null;
+}
+
+export interface GenealogyMapNode {
+  id: string;
+  kind: 'SUPPLIER' | 'GOODS_RECEIPT' | 'MATERIAL_BATCH' | 'PRODUCTION_ORDER' | 'PRODUCT_BATCH' | 'SERIAL' | 'PACKAGE' | 'SHIPMENT' | 'CUSTOMER';
+  label: string;
+  meta?: string | null;
+}
+export interface GenealogyMapEdge { from: string; to: string; label?: string | null }
+export interface GenealogyMap { rootId: string; nodes: GenealogyMapNode[]; edges: GenealogyMapEdge[] }
+
+export type RecallSourceType = 'MATERIAL_BATCH' | 'SERIAL' | 'ORDER' | 'PRODUCT_BATCH';
+export interface RecallSourceInput { sourceType: RecallSourceType; sourceId: string }
+export interface RecallAffectedItem {
+  itemKind: 'PRODUCT' | 'CUSTOMER' | 'SITE' | 'SHIPMENT';
+  productId?: string | null; productName?: string | null;
+  batchId?: string | null; batchNumber?: string | null;
+  orderId?: string | null; orderNumber?: string | null;
+  customerId?: string | null; customerName?: string | null;
+  siteId?: string | null; siteName?: string | null;
+  shipmentNumber?: string | null;
+  quantity: number; unit?: string | null; notes?: string | null;
+}
+export interface RecallSimulation {
+  sourceType: RecallSourceType;
+  sourceId: string;
+  sourceLabel: string;
+  affectedOrders: number;
+  affectedProducts: number;
+  affectedCustomers: number;
+  affectedSites: number;
+  totalQuantity: number;
+  shipments: string[];
+  items: RecallAffectedItem[];
+  orders: Array<{ orderId: string; orderNumber: string; productName: string; customerName: string | null; siteId: string | null; quantity: number }>;
+}
+export interface RecallRecord {
+  id: string; recallNumber: string; sourceType: RecallSourceType; sourceId: string; sourceLabel: string | null;
+  status: 'DRAFT' | 'INVESTIGATING' | 'CONFIRMED' | 'CLOSED' | 'CANCELLED';
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  reason: string | null; affectedOrders: number; affectedProducts: number; affectedCustomers: number;
+  affectedSites: number; totalQuantity: number; summaryJson: string | null; notes: string | null;
+  createdBy: string | null; createdAt: string; updatedAt: string;
+  confirmedBy: string | null; confirmedAt: string | null; closedBy: string | null; closedAt: string | null;
+  items: RecallAffectedItem[];
+}
+export interface CreateRecallDTO extends RecallSourceInput {
+  reason: string; severity?: RecallRecord['severity']; notes?: string;
+  /** Stable key for a submit attempt: retries return the same recall instead of duplicating it. */
+  idempotencyKey?: string;
+}
+
+/** Seed selector for a unified genealogy investigation. */
+export interface GenealogyInvestigationInput {
+  orderId?: string;
+  batchId?: string;
+  serialNumber?: string;
+  productBatchId?: string;
+}
+
+/** One manufacturing batch record of the investigated order. */
+export interface GenealogyBatchNode {
+  id: string;
+  batchNumber: string;
+  status: string;
+  expectedYield: number;
+  actualYield: number;
+  readings: number;
+  deviationsOpen: number;
+  deviationsAccepted: number;
+}
+
+/** A batch outside the investigated order that consumed the same component lot. */
+export interface GenealogyAffectedBatch {
+  batchId: string;
+  batchNumber: string;
+  orderId: string;
+  orderNumber: string;
+  productName: string;
+  status: string;
+  sharedComponentProductId: string;
+  sharedComponentName: string;
+  sharedComponentBatchId: string | null;
+}
+
+export interface GenealogyInvestigation {
+  seed: { kind: 'ORDER' | 'BATCH' | 'SERIAL' | 'PRODUCT_BATCH'; id: string; label: string };
+  order: {
+    id: string; orderNumber: string; status: string; productName: string;
+    quantity: number; producedQty: number; branchId: string | null;
+    salesOrderNumber: string | null; customerName: string | null;
+  };
+  /** Batch records of the order (including the seed batch); siblings share the order. */
+  batches: GenealogyBatchNode[];
+  serials: Array<{ id: string; serialNumber: string; status: string; components: number }>;
+  quality: Array<{ id: string; inspectionType: string; result: string; disposition: string; quantityRejected: number }>;
+  deviations: { open: number; accepted: number; rejected: number };
+  components: Array<{
+    componentProductId: string; componentName: string; componentBatchId: string | null;
+    quantity: number; source: 'GENEALOGY' | 'ISSUE';
+  }>;
+  /** Other batches that consumed the same component lots (cross-contamination candidates). */
+  affectedBatches: GenealogyAffectedBatch[];
+  /** QMS nonconformances linked to the order or its product. */
+  nonconformances: Array<{ id: string; code: string; itemName: string; severity: string; status: string; batchRef: string | null; createdAt: string }>;
+  /** Quality holds on the lots produced by the order (HELD blocks sale/issue). */
+  batchHolds: Array<{ id: string; batchId: string | null; quantity: number; reason: string; status: string; createdAt: string }>;
+  /** Open complaints of the customer linked to the order's sales order. */
+  complaints: Array<{ id: string; subject: string; severity: string; status: string; createdAt: string }>;
+  producedLots: Array<{ id: string; batchNumber: string; quantity: number; quantityRemaining: number }>;
+  /** Human-readable conclusions the investigator must act on. */
+  findings: string[];
 }
 
 export interface CreateMpsEntryDTO {
@@ -590,6 +856,29 @@ export interface QualityCheck {
   notes: string | null;
   inspectorId: string | null;
   branchId: string | null;
+  inspectionStage?: 'ROUTINE' | 'FIRST_ARTICLE';
+  checkMode?: 'MANUAL' | 'AUTO';
+  machineId?: string | null;
+  machineName?: string | null;
+  operatorId?: string | null;
+  operatorName?: string | null;
+  productBatchId?: string | null;
+  controlPlanId?: string | null;
+  samplingPlanId?: string | null;
+  specId?: string | null;
+  ncrId?: string | null;
+  certificateId?: string | null;
+  spcStatus?: string | null;
+  scrapCost?: number;
+  reworkCost?: number;
+  repairability?: 'REPAIRABLE' | 'UNREPAIRABLE' | 'RETURNABLE' | null;
+  useAsIsQty?: number;
+  scrapApprovedBy?: string | null;
+  scrapApprovedAt?: string | null;
+  shiftName?: string | null;
+  capaId?: string | null;
+  reworkFollowupStatus?: string | null;
+  reworkFollowupNotes?: string | null;
   defects: QualityCheckDefect[];
   createdAt: string;
   updatedAt: string;
@@ -611,6 +900,8 @@ export interface QualityCheckDefectInput {
 
 export interface CreateQualityCheckDTO {
   productionOrderId: string;
+  /** Stable key for a submit attempt: retries return the same check instead of duplicating it. */
+  idempotencyKey?: string;
   /** Optional routing operation this inspection covers (must belong to the order). */
   operationId?: string;
   inspectionType?: 'INCOMING' | 'IN_PROCESS' | 'FINAL';
@@ -623,6 +914,20 @@ export interface CreateQualityCheckDTO {
   rejectNumber?: number;
   notes?: string;
   defects?: QualityCheckDefectInput[];
+  inspectionStage?: 'ROUTINE' | 'FIRST_ARTICLE';
+  checkMode?: 'MANUAL' | 'AUTO';
+  machineId?: string;
+  operatorId?: string;
+  productBatchId?: string;
+  controlPlanId?: string;
+  samplingPlanId?: string;
+  specId?: string;
+  shiftName?: string;
+  scrapCost?: number;
+  reworkCost?: number;
+  repairability?: 'REPAIRABLE' | 'UNREPAIRABLE' | 'RETURNABLE';
+  useAsIsQty?: number;
+  capaId?: string;
 }
 
 export interface UpdateQualityCheckDTO {
@@ -637,6 +942,172 @@ export interface UpdateQualityCheckDTO {
   notes?: string | null;
   defects?: QualityCheckDefectInput[];
 }
+
+export type QualitySpecType = 'DIMENSIONAL' | 'WEIGHT' | 'APPEARANCE' | 'MECHANICAL' | 'CHEMICAL' | 'FUNCTIONAL';
+export interface QualitySpec {
+  id: string; productId: string | null; operationId: string | null; workCenterId: string | null;
+  parameterName: string; specType: QualitySpecType; targetValue: number | null;
+  upperLimit: number | null; lowerLimit: number | null; unit: string | null;
+  isCritical: boolean; isActive: boolean; notes: string | null; branchId: string | null;
+  createdBy: string | null; createdAt: string; updatedAt: string;
+}
+export interface SaveQualitySpecDTO {
+  id?: string; productId?: string; operationId?: string; workCenterId?: string;
+  parameterName: string; specType?: QualitySpecType; targetValue?: number; upperLimit?: number;
+  lowerLimit?: number; unit?: string; isCritical?: boolean; isActive?: boolean; notes?: string;
+}
+export interface SamplingPlan {
+  id: string; code: string; lotMin: number; lotMax: number | null; sampleSize: number;
+  acceptNumber: number; rejectNumber: number; aql: number | null; severity: string;
+  inspectionLevel: string; isActive: boolean; notes: string | null; branchId: string | null; createdAt: string;
+}
+export interface SaveSamplingPlanDTO {
+  id?: string; code: string; lotMin?: number; lotMax?: number; sampleSize: number;
+  acceptNumber?: number; rejectNumber?: number; aql?: number; severity?: string;
+  inspectionLevel?: string; isActive?: boolean; notes?: string;
+}
+export interface ControlPlan {
+  id: string; code: string; productId: string | null; bomId: string | null; operationId: string | null;
+  workCenterId: string | null; processName: string; controlItem: string; specId: string | null;
+  sampleSize: number | null; frequency: string | null; controlMethod: string;
+  reactionPlan: string | null; isMandatory: boolean; status: string;
+  approvedBy: string | null; approvedAt: string | null; branchId: string | null; siteId: string | null;
+  createdBy: string | null; createdAt: string; updatedAt: string;
+}
+export interface SaveControlPlanDTO {
+  id?: string; code?: string; productId?: string; bomId?: string; operationId?: string;
+  workCenterId?: string; processName: string; controlItem: string; specId?: string;
+  sampleSize?: number; frequency?: string; controlMethod?: 'MANUAL' | 'AUTO';
+  reactionPlan?: string; isMandatory?: boolean;
+}
+export interface QualityReading {
+  id: string; qualityCheckId: string; specId: string | null; parameterName: string;
+  readingValue: number | null; readingText: string | null; unit: string | null;
+  sampleNo: number | null; machineId: string | null; operatorId: string | null;
+  measuredAt: string; measuredBy: string | null; status: string; notes: string | null;
+}
+export interface RecordQualityReadingDTO {
+  specId?: string; parameterName: string; readingValue?: number; readingText?: string;
+  unit?: string; sampleNo?: number; machineId?: string; operatorId?: string; notes?: string;
+}
+export interface SpcAnalysis {
+  specId: string | null; parameterName: string; readings: number[];
+  upperLimit: number | null; lowerLimit: number | null; target: number | null;
+  enoughData: boolean; reasons: string[];
+  mean: number | null; stdDev: number | null;
+  cp: number | null; cpk: number | null; pp: number | null; ppk: number | null;
+  chartType: 'I-MR' | 'X-BAR/R' | 'NONE';
+  chart: {
+    centerLine: number | null; ucl: number | null; lcl: number | null;
+    points: Array<{ index: number; value: number; outOfControl: boolean }>;
+    violations: string[];
+  };
+}
+export type NcrStatus = 'OPEN' | 'INVESTIGATING' | 'ACTION_PENDING' | 'CLOSED' | 'REJECTED';
+export interface Ncr {
+  id: string; ncrNumber: string; sourceType: string; sourceCheckId: string | null;
+  productionOrderId: string | null; productId: string | null; productBatchId: string | null;
+  machineId: string | null; operationId: string | null; quantity: number; description: string;
+  severity: string; status: NcrStatus; rootCause: string | null; fiveWhys: string[];
+  containment: string | null; disposition: string | null; capaId: string | null;
+  createdBy: string | null; createdAt: string; updatedAt: string; closedBy: string | null; closedAt: string | null;
+}
+export interface CreateNcrDTO {
+  sourceType?: string; sourceCheckId?: string; productionOrderId?: string; productId?: string;
+  productBatchId?: string; machineId?: string; operationId?: string; quantity: number;
+  description: string; severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'; containment?: string;
+}
+export interface UpdateNcrDTO {
+  status?: NcrStatus; rootCause?: string; fiveWhys?: string[]; containment?: string;
+  disposition?: string; capaId?: string;
+}
+export type CapaStatus = 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'VERIFIED' | 'CANCELLED';
+export interface Capa {
+  id: string; capaNumber: string; ncrId: string | null; title: string; problem: string | null;
+  rootCause: string | null; fiveWhys: string[]; actionType: 'CORRECTIVE' | 'PREVENTIVE';
+  ownerUserId: string | null; ownerName: string | null; dueDate: string | null; status: CapaStatus;
+  correctiveAction: string | null; preventiveAction: string | null; effectivenessCheck: string | null;
+  verifiedBy: string | null; verifiedAt: string | null; createdBy: string | null;
+  createdAt: string; updatedAt: string;
+}
+export interface CreateCapaDTO {
+  ncrId?: string; title: string; problem?: string; rootCause?: string; fiveWhys?: string[];
+  actionType?: 'CORRECTIVE' | 'PREVENTIVE'; ownerUserId?: string; ownerName?: string;
+  dueDate?: string; correctiveAction?: string; preventiveAction?: string;
+}
+export interface UpdateCapaDTO {
+  status?: CapaStatus; rootCause?: string; fiveWhys?: string[]; correctiveAction?: string;
+  preventiveAction?: string; effectivenessCheck?: string; dueDate?: string; ownerName?: string;
+}
+export interface QualityCertificate {
+  id: string; certificateNumber: string; productionOrderId: string | null; productId: string | null;
+  productBatchId: string | null; conformityStatement: string | null; status: 'ISSUED' | 'REVOKED';
+  issuedBy: string | null; issuedAt: string; fileUrl: string | null; notes: string | null;
+  revokedBy: string | null; revokedAt: string | null; revokeReason: string | null;
+}
+export interface CalibrationRecord {
+  id: string; instrumentCode: string; instrumentName: string; serialNumber: string | null;
+  workCenterId: string | null; lastCalibrationAt: string | null; nextDueAt: string | null;
+  result: string; certificateRef: string | null; performedBy: string | null;
+  status: string; notes: string | null; branchId: string | null; createdBy: string | null; createdAt: string;
+}
+export interface SaveCalibrationDTO {
+  id?: string; instrumentCode: string; instrumentName: string; serialNumber?: string;
+  workCenterId?: string; lastCalibrationAt?: string; nextDueAt?: string; result?: 'PASS' | 'FAIL' | 'CONDITIONAL';
+  certificateRef?: string; performedBy?: string; status?: 'ACTIVE' | 'BLOCKED' | 'RETIRED'; notes?: string;
+}
+export interface SupplierQualityScore {
+  supplierId: string; supplierName: string;
+  lotsReceived: number; lotsRejected: number; incomingQualityRate: number | null;
+  ncrs: number; openNcrs: number; score: number;
+  rating: 'APPROVED' | 'CONDITIONAL' | 'BLOCKED';
+}
+export interface CostOfPoorQuality {
+  scrapQty: number; scrapCost: number; reworkQty: number; reworkValue: number;
+  returnQty: number; ncrCount: number; openNcrCount: number; capaOpen: number;
+  calibrationOverdue: number; totalCost: number;
+}
+export interface QualityPerformanceRow {
+  scope: 'SITE' | 'LINE' | 'PRODUCT';
+  id: string | null; name: string;
+  checks: number; passed: number; failed: number; pending: number;
+  rejectionQty: number; passRate: number | null; scrapCost: number;
+}
+export interface ScrapParetoRow {
+  defectCodeId: string | null; defectCode: string | null; defectName: string;
+  scrapQty: number; reworkQty: number; totalQty: number; minutes?: number;
+  scrapCost: number; events: number; percent: number; cumulativePercent: number;
+}
+export interface ScrapRateRow {
+  scope: 'SITE' | 'LINE' | 'PRODUCT' | 'OPERATION';
+  id: string | null; name: string;
+  inspectedQty: number; rejectedQty: number; scrapQty: number; reworkQty: number;
+  scrapPercent: number; scrapCost: number; reworkCost: number;
+}
+export interface ScrapThreshold {
+  id: string; scopeType: 'PRODUCT' | 'OPERATION' | 'LINE'; scopeId: string | null;
+  maxScrapPercent: number | null; maxCost: number | null; periodDays: number;
+  isActive: boolean; notes: string | null; branchId: string | null;
+  createdBy: string | null; createdAt: string; updatedAt: string;
+}
+export interface SaveScrapThresholdDTO {
+  id?: string; scopeType: 'PRODUCT' | 'OPERATION' | 'LINE'; scopeId?: string;
+  maxScrapPercent?: number; maxCost?: number; periodDays?: number; isActive?: boolean; notes?: string;
+}
+export interface ScrapEarlyWarning {
+  scopeType: string; scopeId: string | null; scopeName: string;
+  scrapPercent: number; thresholdPercent: number | null; cost: number; thresholdCost: number | null;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL'; message: string;
+}
+export interface ReworkFollowup {
+  id: string; qualityCheckId: string | null; reworkOrderId: string | null;
+  status: string; resultQty: number | null; notes: string | null;
+  verifiedBy: string | null; verifiedAt: string | null; createdBy: string | null; createdAt: string;
+}
+export interface SaveReworkFollowupDTO {
+  id?: string; qualityCheckId?: string; reworkOrderId?: string; status?: string;
+  resultQty?: number; notes?: string;
+}
 /** Classification of a shop-floor downtime event (OEE loss bucket). */
 export type DowntimeType =
   | 'BREAKDOWN'            // unplanned equipment failure
@@ -650,53 +1121,268 @@ export const DOWNTIME_TYPES: DowntimeType[] = [
   'BREAKDOWN', 'PLANNED_MAINTENANCE', 'CHANGEOVER', 'QUALITY', 'OPERATOR', 'OTHER',
 ];
 
+export type DowntimeStatus = 'OPEN' | 'PENDING_CLASSIFICATION' | 'CONFIRMED' | 'CANCELLED';
+export type DowntimeSource = 'MANUAL' | 'AUTO' | 'MAINTENANCE' | 'TELEMETRY';
+export type DowntimePlannedSource = 'NONE' | 'MAINTENANCE' | 'SCHEDULE';
+export type CorrectiveActionStatus = 'OPEN' | 'IN_PROGRESS' | 'DONE' | 'VERIFIED' | 'CANCELLED';
+
 export interface DowntimeRecord {
   id: string;
   workCenterId: string | null;
   workCenterName?: string;
+  productionLineId: string | null;
+  productionLineName?: string | null;
+  machineId: string | null;
+  machineName?: string | null;
   operationId: string | null;
   productionOrderId: string | null;
   orderNumber?: string;
   minutes: number;
   reason: string | null;
   downtimeType: DowntimeType;
-  /** Hierarchical reason code (downtime_reason_codes.id), when selected. */
+  /** Hierarchical main reason code (downtime_reason_codes.id), when selected. */
   reasonCodeId?: string | null;
+  reasonCodeName?: string | null;
+  subReasonCodeId?: string | null;
+  subReasonCodeName?: string | null;
   cmmsBreakdownId: string | null;
+  maintenanceId?: string | null;
+  maintenanceTitle?: string | null;
   startedAt: string | null;
   endedAt: string | null;
+  detectedAt?: string | null;
+  respondedAt?: string | null;
+  repairedAt?: string | null;
+  planned: boolean;
+  plannedSource: DowntimePlannedSource;
+  source: DowntimeSource;
+  status: DowntimeStatus;
+  responsibleUserId?: string | null;
+  responsibleName?: string | null;
+  lostQuantity?: number;
+  lostQuantityUnit?: string | null;
+  shiftName?: string | null;
+  shiftDate?: string | null;
+  classificationRequestedAt?: string | null;
+  classifiedBy?: string | null;
+  classifiedAt?: string | null;
+  notes?: string | null;
   branchId: string | null;
   createdBy: string | null;
   createdAt: string;
 }
 
 export interface CreateDowntimeDTO {
+  /** Stable key for a submit attempt: retries return the same downtime record instead of duplicating it. */
+  idempotencyKey?: string;
   workCenterId?: string;
+  productionLineId?: string;
+  machineId?: string;
   operationId?: string;
   productionOrderId?: string;
-  minutes: number;
+  minutes?: number;
   reason?: string;
   downtimeType?: DowntimeType;
   /** Optional hierarchical reason code (leaf or parent); fills reason/type when omitted. */
   reasonCodeId?: string;
+  subReasonCodeId?: string;
   /** Optional link to a CMMS breakdown report (cmms_breakdowns.id). */
   cmmsBreakdownId?: string;
+  maintenanceId?: string;
   startedAt?: string;
   endedAt?: string;
+  detectedAt?: string;
+  respondedAt?: string;
+  repairedAt?: string;
+  planned?: boolean;
+  plannedSource?: DowntimePlannedSource;
+  source?: DowntimeSource;
+  status?: DowntimeStatus;
+  responsibleUserId?: string;
+  responsibleName?: string;
+  lostQuantity?: number;
+  lostQuantityUnit?: string;
+  shiftName?: string;
+  shiftDate?: string;
+  notes?: string;
   branchId?: string;
+}
+
+export interface UpdateDowntimeDTO {
+  endedAt?: string | null;
+  minutes?: number;
+  reason?: string;
+  downtimeType?: DowntimeType;
+  responsibleUserId?: string | null;
+  responsibleName?: string | null;
+  respondedAt?: string | null;
+  repairedAt?: string | null;
+  detectedAt?: string | null;
+  lostQuantity?: number | null;
+  lostQuantityUnit?: string | null;
+  maintenanceId?: string | null;
+  cmmsBreakdownId?: string | null;
+  notes?: string | null;
+}
+
+export interface ClassifyDowntimeDTO {
+  reasonCodeId?: string;
+  subReasonCodeId?: string;
+  reason?: string;
+  downtimeType?: DowntimeType;
+  planned?: boolean;
+  plannedSource?: DowntimePlannedSource;
+  responsibleUserId?: string;
+  responsibleName?: string;
+  lostQuantity?: number;
+  lostQuantityUnit?: string;
+}
+
+export interface DowntimePartInput {
+  productId?: string;
+  partName: string;
+  quantity: number;
+  unit?: string;
+  unitCost?: number;
+  notes?: string;
+}
+
+export interface DowntimePart extends DowntimePartInput {
+  id: string;
+  downtimeId: string;
+  createdAt: string;
+}
+
+export interface DowntimeCorrectiveActionInput {
+  description: string;
+  ownerUserId?: string;
+  ownerName?: string;
+  dueDate?: string;
+  notes?: string;
+}
+
+export interface DowntimeCorrectiveAction extends DowntimeCorrectiveActionInput {
+  id: string;
+  downtimeId: string;
+  status: CorrectiveActionStatus;
+  completedAt: string | null;
+  verifiedBy: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DowntimeFilter {
+  workCenterId?: string;
+  productionLineId?: string;
+  machineId?: string;
+  productionOrderId?: string;
+  siteId?: string;
+  from?: string;
+  to?: string;
+  shiftName?: string;
+  planned?: boolean;
+  status?: DowntimeStatus;
+  source?: DowntimeSource;
+}
+
+export interface DowntimeParetoRow {
+  key: string;
+  code: string | null;
+  label: string;
+  minutes: number;
+  events: number;
+  lostQuantity: number;
+  percent: number;
+  cumulativePercent: number;
+}
+
+export interface DowntimeAnalytics {
+  totalMinutes: number;
+  plannedMinutes: number;
+  unplannedMinutes: number;
+  events: number;
+  pendingClassification: number;
+  maintenanceLinked: number;
+  lostQuantity: number;
+  mttaMinutes: number | null;
+  mttrMinutes: number | null;
+  byType: Array<{ type: string; minutes: number; events: number }>;
+  byMachine: Array<{ machineId: string | null; machineName: string; minutes: number; events: number }>;
+  byLine: Array<{ lineId: string | null; lineName: string; minutes: number; events: number }>;
+  byShift: Array<{ shift: string; minutes: number; events: number }>;
+}
+
+export interface DowntimeReportRow {
+  shiftDate: string;
+  shiftName: string;
+  productionLineId: string | null;
+  productionLineName: string;
+  machineId: string | null;
+  machineName: string;
+  workCenterId: string | null;
+  workCenterName: string;
+  events: number;
+  totalMinutes: number;
+  plannedMinutes: number;
+  unplannedMinutes: number;
+  pendingClassification: number;
+  lostQuantity: number;
+}
+
+export interface DowntimeScheduleImpact {
+  downtimeId: string;
+  productionOrderId: string;
+  orderNumber: string;
+  dueDate: string | null;
+  downtimeMinutes: number;
+  remainingPlannedMinutes: number;
+  projectedFinishDate: string;
+  delayDays: number;
+  atRisk: boolean;
+}
+
+export interface DowntimeAutoSettings {
+  enabled: boolean;
+  thresholdMinutes: number;
+  lookbackHours: number;
 }
 
 export interface MaintenanceRecord {
   id: string;
   workCenterId: string | null;
+  assetId?: string | null;
+  workOrderNumber?: string | null;
+  planId?: string | null;
   equipmentName: string;
   maintenanceType: 'PREVENTIVE' | 'CORRECTIVE' | 'PREDICTIVE';
   status: 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+  priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
   scheduledDate: string | null;
   completedDate: string | null;
   cost: number;
   notes: string | null;
   performedBy: string | null;
+  problemDescription?: string | null;
+  symptoms?: string | null;
+  cause?: string | null;
+  technicianId?: string | null;
+  technicianName?: string | null;
+  skillsRequired?: string | null;
+  toolsRequired?: string | null;
+  downtimeId?: string | null;
+  startedAt?: string | null;
+  respondedAt?: string | null;
+  repairedAt?: string | null;
+  repairMinutes?: number | null;
+  approvalStatus?: string;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  releaseToProductionBy?: string | null;
+  releaseToProductionAt?: string | null;
+  releaseCheckResult?: string | null;
+  effectivenessScore?: number | null;
+  contractId?: string | null;
   branchId: string | null;
   /** Days between occurrences for PREVENTIVE records; null = one-off. */
   recurrenceIntervalDays: number | null;
@@ -705,13 +1391,95 @@ export interface MaintenanceRecord {
 }
 
 export interface CreateMaintenanceDTO {
+  /** Stable key for a submit attempt: retries return the same maintenance record instead of duplicating it. */
+  idempotencyKey?: string;
   workCenterId?: string;
+  assetId?: string;
   equipmentName: string;
   maintenanceType?: 'PREVENTIVE' | 'CORRECTIVE' | 'PREDICTIVE';
+  priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
   scheduledDate?: string;
   notes?: string;
   branchId?: string;
   recurrenceIntervalDays?: number | null;
+  planId?: string;
+  problemDescription?: string;
+  symptoms?: string;
+  cause?: string;
+  technicianId?: string;
+  technicianName?: string;
+  skillsRequired?: string;
+  toolsRequired?: string;
+  contractId?: string;
+}
+
+export interface MaintenancePlan {
+  id: string; planNumber: string; assetId: string | null; workCenterId: string | null; name: string;
+  frequencyType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'RUNTIME_HOURS' | 'SENSOR';
+  intervalValue: number; runtimeIntervalHours: number | null; sensorId: string | null; sensorCondition: string | null;
+  tasks: string[]; priority: string; lastPerformedAt: string | null; nextDueAt: string | null;
+  nextDueHours: number | null; isActive: boolean; branchId: string | null; siteId: string | null;
+  createdBy: string | null; createdAt: string; updatedAt: string;
+}
+export interface SaveMaintenancePlanDTO {
+  id?: string; assetId?: string; workCenterId?: string; name: string;
+  frequencyType?: MaintenancePlan['frequencyType']; intervalValue?: number; runtimeIntervalHours?: number;
+  sensorId?: string; sensorCondition?: string; tasks?: string[]; priority?: string;
+  lastPerformedAt?: string; nextDueAt?: string; nextDueHours?: number; isActive?: boolean;
+}
+export interface MaintenancePart {
+  id: string; maintenanceId: string; sparePartId: string | null; productId: string | null; partName: string;
+  quantity: number; issuedQty: number; unit: string | null; status: string; requestedBy: string | null;
+  requestedAt: string | null; issuedBy: string | null; issuedAt: string | null; notes: string | null;
+}
+export interface SaveMaintenancePartDTO {
+  maintenanceId: string; sparePartId?: string; productId?: string; partName: string;
+  quantity: number; unit?: string; notes?: string;
+}
+export interface MaintenanceTechnician {
+  id: string; maintenanceId: string; employeeId: string | null; employeeName: string | null;
+  role: string | null; minutes: number;
+}
+export interface SaveMaintenanceTechnicianDTO {
+  maintenanceId: string; employeeId?: string; employeeName?: string; role?: string; minutes?: number;
+}
+export interface MaintenanceContract {
+  id: string; contractNumber: string; supplierId: string | null; supplierName: string | null; scope: string | null;
+  startDate: string | null; endDate: string | null; contractValue: number; status: string; notes: string | null;
+  branchId: string | null; createdBy: string | null; createdAt: string; updatedAt: string;
+}
+export interface SaveMaintenanceContractDTO {
+  id?: string; contractNumber: string; supplierId?: string; supplierName?: string; scope?: string;
+  startDate?: string; endDate?: string; contractValue?: number; status?: string; notes?: string;
+}
+export interface MaintenanceReliabilityRow {
+  workCenterId: string | null; assetId: string | null; name: string;
+  breakdowns: number; downtimeMinutes: number; runtimeHours: number;
+  mtbfHours: number | null; mttrMinutes: number | null; availabilityPercent: number | null;
+  maintenanceCost: number;
+}
+export interface MaintenanceCostRow {
+  scope: 'MACHINE' | 'LINE'; id: string | null; name: string;
+  orders: number; laborCost: number; partsCost: number; totalCost: number;
+}
+export interface MaintenanceRecurringFailureRow {
+  assetId: string | null; assetName: string; faultType: string; occurrences: number;
+  totalDowntimeMinutes: number; lastOccurredAt: string | null;
+}
+export interface MaintenanceRcmPriorityRow {
+  assetId: string; assetName: string; criticality: string;
+  consequenceScore: number; probabilityScore: number; rcmScore: number;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'; recommendedStrategy: string;
+}
+export interface MaintenancePlanDueRow {
+  planId: string; planName: string; assetId: string | null; assetName: string;
+  frequencyType: string; reason: 'DATE' | 'RUNTIME' | 'SENSOR';
+  dueAt: string | null; currentValue: number | null; targetValue: number | null; priority: string;
+}
+export interface MaintenanceScheduleConflictRow {
+  maintenanceId: string; workOrderNumber: string | null; workCenterId: string | null; workCenterName: string;
+  scheduledDate: string | null; productionOrderId: string | null; productionOrderNumber: string | null;
+  productName: string | null; overlapMinutes: number;
 }
 
 export interface UpdateMaintenanceDTO {
@@ -721,6 +1489,19 @@ export interface UpdateMaintenanceDTO {
   notes?: string | null;
   maintenanceType?: 'PREVENTIVE' | 'CORRECTIVE' | 'PREDICTIVE';
   recurrenceIntervalDays?: number | null;
+  priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+  problemDescription?: string | null;
+  symptoms?: string | null;
+  cause?: string | null;
+  technicianId?: string | null;
+  technicianName?: string | null;
+  skillsRequired?: string | null;
+  toolsRequired?: string | null;
+  startedAt?: string | null;
+  respondedAt?: string | null;
+  repairedAt?: string | null;
+  contractId?: string | null;
+  effectivenessScore?: number | null;
 }
 export interface ProductionFloorRow {
   orderId: string;
@@ -774,9 +1555,26 @@ export interface CreateWorkCenterDTO {
   capacityPerDay?: number;
   branchId?: string;
   siteId?: string;
+  departmentId?: string;
   productionLineId?: string;
   /** PLC/SCADA/IoT tag identifying this machine to the telemetry gateway. */
   controllerRef?: string;
+  centerType?: WorkCenterType;
+  functionName?: string;
+  operatingHoursPerDay?: number;
+  shiftsCount?: number;
+  theoreticalCapacity?: number;
+  actualCapacity?: number;
+  standardRate?: number;
+  standardRateUnit?: string;
+  requiredOperators?: number;
+  skillsRequired?: string;
+  certificationsRequired?: string;
+  setupCost?: number;
+  efficiencyRate?: number;
+  alternativeWorkCenterId?: string;
+  toolsRequired?: string;
+  usageConstraints?: string;
 }
 
 export interface UpdateWorkCenterDTO {
@@ -787,9 +1585,135 @@ export interface UpdateWorkCenterDTO {
   overheadPerHour?: number;
   capacityPerDay?: number;
   productionLineId?: string | null;
+  siteId?: string;
+  departmentId?: string | null;
   /** PLC/SCADA/IoT tag identifying this machine to the telemetry gateway. */
   controllerRef?: string | null;
+  centerType?: WorkCenterType;
+  functionName?: string | null;
+  operatingHoursPerDay?: number | null;
+  shiftsCount?: number;
+  theoreticalCapacity?: number | null;
+  actualCapacity?: number | null;
+  standardRate?: number | null;
+  standardRateUnit?: string | null;
+  requiredOperators?: number;
+  skillsRequired?: string | null;
+  certificationsRequired?: string | null;
+  setupCost?: number;
+  efficiencyRate?: number | null;
+  alternativeWorkCenterId?: string | null;
+  toolsRequired?: string | null;
+  usageConstraints?: string | null;
   isActive?: boolean;
+}
+
+export type WorkCenterResourceType = 'MACHINE' | 'TOOL' | 'TEMPLATE' | 'GAUGE';
+
+export interface WorkCenterResource {
+  id: string;
+  workCenterId: string;
+  resourceType: WorkCenterResourceType;
+  code: string | null;
+  name: string;
+  quantity: number;
+  capacityPerHour: number | null;
+  assetId: string | null;
+  isActive: boolean;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveWorkCenterResourceDTO {
+  id?: string;
+  workCenterId: string;
+  resourceType?: WorkCenterResourceType;
+  code?: string;
+  name: string;
+  quantity?: number;
+  capacityPerHour?: number;
+  assetId?: string;
+  isActive?: boolean;
+  notes?: string;
+}
+
+export interface WorkCenterSkill {
+  id: string;
+  workCenterId: string;
+  skillName: string;
+  level: number;
+  certificateRequired: string | null;
+  isRequired: boolean;
+  isActive: boolean;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface SaveWorkCenterSkillDTO {
+  id?: string;
+  workCenterId: string;
+  skillName: string;
+  level?: number;
+  certificateRequired?: string;
+  isRequired?: boolean;
+  isActive?: boolean;
+  notes?: string;
+}
+
+export interface WorkCenterCalendarException {
+  id: string;
+  workCenterId: string;
+  exceptionDate: string;
+  isWorking: boolean;
+  hours: number | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface SaveWorkCenterCalendarExceptionDTO {
+  workCenterId: string;
+  exceptionDate: string;
+  isWorking: boolean;
+  hours?: number;
+  reason?: string;
+}
+
+export interface WorkCenterCapacityHistory {
+  id: string;
+  workCenterId: string;
+  fieldName: string;
+  oldValue: string | null;
+  newValue: string | null;
+  reason: string | null;
+  changedBy: string | null;
+  changedByName?: string | null;
+  changedAt: string;
+}
+
+export interface WorkCenterCapacity {
+  workCenterId: string;
+  code: string;
+  name: string;
+  siteId: string | null;
+  productionLineId: string | null;
+  capacityMinutesPerDay: number;
+  reservedMinutes: number;
+  availableMinutes: number;
+  utilizationPercent: number;
+  isBottleneck: boolean;
+  openOrders: number;
+  maintenanceMinutes: number;
+}
+
+export interface WorkCenterDetail extends WorkCenter {
+  resources: WorkCenterResource[];
+  skills: WorkCenterSkill[];
+  calendarExceptions: WorkCenterCalendarException[];
+  capacityHistory: WorkCenterCapacityHistory[];
+  capacity: WorkCenterCapacity;
+  downtimeMinutes: number;
+  openMaintenance: number;
 }
 
 export interface CreateProductionLineDTO {
@@ -816,20 +1740,80 @@ export interface UpdateBomDTO {
   validFrom?: string | null;
   validTo?: string | null;
   requiresFinalQc?: boolean;
+  siteId?: string | null;
+  bomType?: string;
   /** When provided, replaces the whole component list (DRAFT only). */
   items?: CreateBomDTO['items'];
 }
 
 export interface CreateBomDTO {
   productId: string;
+  /** Stable key for a submit attempt: retries return the same BOM instead of duplicating it. */
+  idempotencyKey?: string;
   name: string;
   version?: string;
   notes?: string;
   validFrom?: string;
   validTo?: string;
-  items: Array<{ componentProductId: string; quantity: number; unit?: string; wastePercent?: number; substituteProductId?: string; notes?: string; isPhantom?: boolean }>;
+  siteId?: string;
+  bomType?: string;
+  items: Array<{
+    componentProductId: string; quantity: number; unit?: string; wastePercent?: number;
+    substituteProductId?: string; notes?: string; isPhantom?: boolean;
+    itemType?: 'COMPONENT' | 'BYPRODUCT' | 'COPRODUCT' | 'SHARED';
+    isShared?: boolean; sequence?: number; conversionFactor?: number;
+  }>;
   operations?: BomOperationInput[];
   requiresFinalQc?: boolean;
+}
+
+export type BomApproverRole = 'ENGINEERING' | 'QUALITY' | 'PRODUCTION';
+export interface BomApproval {
+  id: string; bomId: string; approverRole: BomApproverRole;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED'; approverId: string | null; approverName: string | null;
+  comment: string | null; decidedAt: string | null; createdAt: string;
+}
+export interface BomWhereUsedRow {
+  bomId: string; bomName: string; bomVersion: string; bomStatus: string; siteId: string | null;
+  productId: string; productName: string; itemId: string; quantity: number; wastePercent: number;
+  itemType: string; substituteProductId: string | null;
+}
+export interface BomCostAnalysisRow {
+  componentProductId: string; componentName: string; quantity: number; unitCost: number; lineCost: number;
+  itemType: string;
+}
+export interface BomCostAnalysis {
+  bomId: string; productName: string; materialCost: number; laborCost: number; overheadCost: number;
+  byProductCredit: number; totalCost: number; items: BomCostAnalysisRow[];
+}
+export interface BomTreeNode {
+  productId: string; productName: string; bomId: string | null; quantity: number; unit: string;
+  level: number; isPhantom: boolean; itemType: string; children: BomTreeNode[];
+}
+export interface BomCycle {
+  productId: string; productName: string; path: string[]; bomIds: string[];
+}
+export interface BomStockShortage {
+  componentProductId: string; componentName: string; required: number; available: number; shortage: number;
+  unit: string; reorderPoint: number;
+}
+export interface BomSimulationItemChange {
+  componentProductId: string;
+  quantity?: number;
+  wastePercent?: number;
+  substituteProductId?: string | null;
+  remove?: boolean;
+}
+export interface BomSimulation {
+  bomId: string; quantity: number;
+  baseCost: number; simulatedCost: number; costDelta: number;
+  materialChanges: Array<{
+    componentProductId: string; componentName: string; baseQty: number; simulatedQty: number;
+    deltaQty: number; unitCost: number; costDelta: number; stockAvailable: number; suggestedPurchaseQty: number;
+  }>;
+  purchaseNeedsDelta: Array<{ componentProductId: string; componentName: string; deltaQty: number; suggestedPurchaseQty: number; unit: string }>;
+  openOrdersAffected: Array<{ orderId: string; orderNumber: string; remainingQty: number; costDelta: number }>;
+  totalOpenOrdersCostDelta: number;
 }
 
 export interface CreateProductionOrderDTO {
@@ -849,6 +1833,8 @@ export interface CreateProductionOrderDTO {
   customerId?: string;
   notes?: string;
   requiresApproval?: boolean;
+  /** Stable key for a submit attempt: retries return the same order instead of duplicating it. */
+  idempotencyKey?: string;
 }
 
 export interface UpdateProductionOrderDTO {
@@ -961,6 +1947,147 @@ export interface MachineAssetRow {
   openWorkOrders: number;
   /** True when the row is a bare work center without a CMMS asset record. */
   isWorkCenterOnly: boolean;
+  siteId?: string | null;
+  departmentId?: string | null;
+  productionLineId?: string | null;
+  productionLineName?: string | null;
+  installedAt?: string | null;
+  operationStartAt?: string | null;
+  usefulLifeYears?: number | null;
+  residualValue?: number | null;
+  parentAssetId?: string | null;
+  plcRef?: string | null;
+  controllerRef?: string | null;
+  gatewayRef?: string | null;
+  operatingSpecs?: string | null;
+  designCapacity?: string | null;
+  energyKw?: number | null;
+  energyKwhPerHour?: number | null;
+  criticality?: string;
+  conditionGrade?: string | null;
+  conditionScore?: number | null;
+  lastAssessedAt?: string | null;
+  locationChangedAt?: string | null;
+  purchasePrice?: number;
+  supplier?: string | null;
+  notes?: string | null;
+  /** Computed lifecycle figures. */
+  downtimeMinutes?: number;
+  mtbfHours?: number | null;
+  mttrMinutes?: number | null;
+  maintenanceCost?: number;
+  energyCost?: number;
+  remainingLifeHours?: number | null;
+  lifeUsedPercent?: number | null;
+  openPmPlans?: number;
+  sensorAlarms?: number;
+  lastSeenAt?: string | null;
+  liveStatus?: string | null;
+}
+
+export interface MachineComponent {
+  id: string; assetId: string; parentComponentId: string | null; name: string; code: string | null;
+  serialNumber: string | null; status: string; installedAt: string | null; notes: string | null; createdAt: string;
+}
+export interface MachineConnection {
+  id: string; assetId: string; connectionType: string; name: string; reference: string | null;
+  protocol: string | null; endpoint: string | null; isActive: boolean; lastSeenAt: string | null;
+  notes: string | null; createdAt: string; updatedAt: string;
+}
+export interface MachineSensor {
+  id: string; assetId: string; connectionId: string | null; sensorCode: string; name: string;
+  signalType: string; unit: string | null; minValue: number | null; maxValue: number | null;
+  alarmLow: number | null; alarmHigh: number | null; samplingSeconds: number | null;
+  isActive: boolean; lastValue: number | null; lastStatus: string | null; lastSeenAt: string | null;
+  notes: string | null; createdAt: string;
+}
+export interface MachineOperatingLimit {
+  id: string; assetId: string; parameter: string; targetValue: number | null; minValue: number | null;
+  maxValue: number | null; unit: string | null; isCritical: boolean; notes: string | null; createdAt: string;
+}
+export interface MachineEnergyLog {
+  id: string; assetId: string; readingAt: string; kwh: number; cost: number; source: string | null;
+  notes: string | null; createdAt: string;
+}
+export interface MachineComplianceRecord {
+  id: string; assetId: string; recordType: string; reference: string | null; performedAt: string | null;
+  dueAt: string | null; result: string; certificateRef: string | null; performedBy: string | null;
+  attachmentUrl: string | null; notes: string | null; createdAt: string;
+}
+export interface MachineTransferHistory {
+  id: string; assetId: string; fromSiteId: string | null; toSiteId: string | null;
+  fromWorkCenterId: string | null; toWorkCenterId: string | null; fromLineId: string | null; toLineId: string | null;
+  transferredAt: string; transferredBy: string | null; reason: string | null; notes: string | null;
+}
+export interface MachineConditionAssessment {
+  id: string; assetId: string; assessedAt: string; conditionScore: number | null; grade: string | null;
+  remainingLifeHours: number | null; notes: string | null; assessedBy: string | null;
+}
+
+export interface UpdateMachineAssetDTO {
+  siteId?: string | null; departmentId?: string | null; productionLineId?: string | null;
+  installedAt?: string | null; operationStartAt?: string | null; usefulLifeYears?: number | null;
+  residualValue?: number | null; plcRef?: string | null; controllerRef?: string | null; gatewayRef?: string | null;
+  operatingSpecs?: string | null; designCapacity?: string | null; energyKw?: number | null;
+  energyKwhPerHour?: number | null; criticality?: string; conditionGrade?: string | null;
+  conditionScore?: number | null; nameplateJson?: string | null; notes?: string | null;
+  status?: 'ACTIVE' | 'IDLE' | 'MAINTENANCE' | 'OUT_OF_SERVICE' | 'RETIRED';
+}
+
+export interface SaveMachineChildDTOBase { id?: string; assetId: string }
+export interface SaveMachineComponentDTO extends SaveMachineChildDTOBase {
+  parentComponentId?: string; name: string; code?: string; serialNumber?: string; status?: string; installedAt?: string; notes?: string;
+}
+export interface SaveMachineConnectionDTO extends SaveMachineChildDTOBase {
+  connectionType?: 'PLC' | 'CONTROLLER' | 'GATEWAY';
+  name: string; reference?: string; protocol?: string; endpoint?: string; isActive?: boolean; lastSeenAt?: string; notes?: string;
+}
+export interface SaveMachineSensorDTO extends SaveMachineChildDTOBase {
+  connectionId?: string; sensorCode: string; name: string; signalType?: string; unit?: string;
+  minValue?: number; maxValue?: number; alarmLow?: number; alarmHigh?: number; samplingSeconds?: number;
+  isActive?: boolean; notes?: string;
+}
+export interface RecordMachineSensorReadingDTO {
+  sensorId: string; value: number; recordedAt?: string; source?: string;
+}
+export interface SaveMachineOperatingLimitDTO extends SaveMachineChildDTOBase {
+  parameter: string; targetValue?: number; minValue?: number; maxValue?: number; unit?: string; isCritical?: boolean; notes?: string;
+}
+export interface RecordMachineEnergyDTO {
+  assetId: string; readingAt?: string; kwh: number; cost?: number; source?: string; notes?: string;
+}
+export interface SaveMachineComplianceDTO extends SaveMachineChildDTOBase {
+  recordType?: 'CALIBRATION' | 'INSPECTION' | 'SAFETY';
+  reference?: string; performedAt?: string; dueAt?: string; result?: 'PASS' | 'FAIL' | 'CONDITIONAL';
+  certificateRef?: string; performedBy?: string; attachmentUrl?: string; notes?: string;
+}
+export interface TransferMachineDTO {
+  assetId: string; toSiteId?: string | null; toWorkCenterId?: string | null; toLineId?: string | null;
+  reason?: string; notes?: string;
+}
+export interface AssessMachineConditionDTO {
+  assetId: string; conditionScore?: number; grade?: string; remainingLifeHours?: number; notes?: string;
+}
+export interface MachinePredictiveInsight {
+  assetId: string; code: string; name: string; riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  score: number; confidence: number; dataSufficiency: boolean; factors: string[];
+  recommendedAction: string; generatedAt: string;
+  /** Predictions never create or approve maintenance orders automatically. */
+  createsWorkOrder: false;
+}
+export interface MachineDetail extends MachineAssetRow {
+  components: MachineComponent[];
+  connections: MachineConnection[];
+  sensors: MachineSensor[];
+  limits: MachineOperatingLimit[];
+  energyLogs: MachineEnergyLog[];
+  compliance: MachineComplianceRecord[];
+  transfers: MachineTransferHistory[];
+  assessments: MachineConditionAssessment[];
+  pmPlans: Array<{ id: string; name: string; nextDueDate: string | null; estimatedDurationMin: number | null; status: string }>;
+  breakdowns: Array<{ id: string; reportNumber: string; reportedAt: string; description: string; severity: string; status: string }>;
+  spareParts: Array<{ id: string; code: string; name: string; stockQty: number; unit: string }>;
+  predictive: MachinePredictiveInsight;
 }
 
 export interface OeeAnalyticsResult {
@@ -1110,6 +2237,7 @@ export interface ProductionReceiptRow {
   productionDate: string | null;
   receivedDate: string | null;
   qcHeldQty: number;
+  qualityCertificateRef?: string | null;
   createdAt: string;
 }
 
@@ -1119,6 +2247,18 @@ export interface ProductionReceiptDetails {
   rejectedQuantity?: number;
   reworkQuantity?: number;
   notes?: string;
+  /** Warehouse to receive into (defaults to the order warehouse). */
+  warehouseId?: string;
+  /** Storage location inside that warehouse. */
+  locationId?: string;
+  /** Serial numbers of finished units that require them. */
+  serialNumbers?: string[];
+  /** Client-generated key: the same submission can never post twice. */
+  idempotencyKey?: string;
+  /** Quality certificate reference linked to the produced batch. */
+  certificateRef?: string;
+  /** Justification for an approved over-receipt (requires manufacturing.orders.approve, max 5%). */
+  overrideReason?: string;
 }
 
 /** A business document linked to a production order (detail-page related tab). */
@@ -1234,6 +2374,8 @@ export interface BomLevelLine {
   componentName: string;
   /** Per-unit required quantity including waste. */
   unitQty: number;
+  /** Preparation/scrap loss percent declared on the BOM line. */
+  wastePercent: number;
   isPhantom: boolean;
   /** Component's own ACTIVE BOM id, null for purchased/raw items. */
   subBomId: string | null;
@@ -1279,6 +2421,12 @@ export interface MrpPlannedOrder {
   orderItemId?: string | null;
   /** Set once converted into a real production order. */
   productionOrderId?: string | null;
+  /** Supervisor decision on this proposal (persisted in the saved run). */
+  cancelled?: boolean;
+  cancelReason?: string | null;
+  decisionNote?: string | null;
+  /** Derived exception messages (late start, overdue need date, …). */
+  exceptions?: Array<{ code: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; message: string }>;
 }
 
 export interface MrpNetMaterial {
@@ -1286,9 +2434,18 @@ export interface MrpNetMaterial {
   componentName: string;
   warehouseId: string;
   grossQty: number;
+  /** ATP at planning time: actual stock − reserved (kept for compatibility). */
   onHandQty: number;
+  /** Physical stock before reservations. */
+  stockOnHandQty?: number;
+  /** Quantity reserved by other documents. */
+  reservedQty?: number;
+  /** stockOnHand − reserved. */
+  availableQty?: number;
   safetyStock: number;
   openPoQty: number;
+  /** Open production-order quantity for this component. */
+  openProductionQty?: number;
   netQty: number;
   /** After lot-sizing rounding. */
   plannedQty: number;
@@ -1296,7 +2453,24 @@ export interface MrpNetMaterial {
   neededBy: string | null;
   leadTimeDays: number;
   orderByDate: string | null;
+  /** Lot-sizing policy values used for this material. */
+  minOrderQty?: number | null;
+  multipleQty?: number | null;
+  fixedOrderQty?: number | null;
+  /** Highest preparation/scrap loss percent on the BOM lines driving this need. */
+  wastePercent?: number;
+  /** 1 / (1 − waste%) — required quantity multiplier already reflected in gross. */
+  yieldFactor?: number;
   pegging: MrpPeg[];
+  exceptions?: Array<{ code: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; message: string }>;
+}
+
+export interface MrpRunApproval {
+  status: 'DRAFT' | 'APPROVED';
+  approvedBy?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  note?: string | null;
 }
 
 export interface MrpRunParams {
@@ -1310,6 +2484,8 @@ export interface MrpRunParams {
 export interface MrpRunResult {
   plannedOrders: MrpPlannedOrder[];
   materials: MrpNetMaterial[];
+  /** Review/approval state of this saved run. Absent on legacy runs = DRAFT. */
+  approval?: MrpRunApproval;
 }
 
 export interface MrpRunRecord {

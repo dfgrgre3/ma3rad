@@ -267,6 +267,37 @@ export const ReportView: React.FC<{ definition: ReportDefinition; onBack: () => 
     return db.query<any>(`SELECT id, name FROM cash_registers WHERE is_active = 1 AND ${scope.clause} ORDER BY name`, scope.params);
   }, [definition]);
 
+  const isManufacturingReport = definition.id.startsWith('manufacturing-') || definition.id === 'mfg-production-kpis';
+
+  // تقارير التصنيع تحصل على منتقي منتج ضمن الفلاتر حتى بدون تعريف صريح للتحكم.
+  const reportControls = useMemo(
+    () => definition.controls ?? (isManufacturingReport ? [{ key: 'productId', label: 'المنتج', kind: 'product' as const }] : []),
+    [definition.controls, isManufacturingReport],
+  );
+
+  const mfgSites = useMemo(() => {
+    if (!isManufacturingReport) return [];
+    const scope = branchAccess.sqlScope('branch_id');
+    return db.query<any>(`SELECT id, name FROM sites WHERE is_active = 1 AND ${scope.clause} ORDER BY name`, scope.params);
+  }, [isManufacturingReport]);
+
+  const mfgLines = useMemo(() => {
+    if (!isManufacturingReport) return [];
+    const scope = branchAccess.sqlScope('branch_id');
+    return db.query<any>(`SELECT id, name FROM production_lines WHERE is_active = 1 AND ${scope.clause} ORDER BY name`, scope.params);
+  }, [isManufacturingReport]);
+
+  const mfgWorkCenters = useMemo(() => {
+    if (!isManufacturingReport) return [];
+    const scope = branchAccess.sqlScope('branch_id');
+    return db.query<any>(`SELECT id, name FROM work_centers WHERE is_active = 1 AND ${scope.clause} ORDER BY name`, scope.params);
+  }, [isManufacturingReport]);
+
+  const mfgShifts = useMemo(() => {
+    if (!isManufacturingReport) return [];
+    return db.query<any>('SELECT DISTINCT name FROM attendance_shifts WHERE name IS NOT NULL ORDER BY name');
+  }, [isManufacturingReport]);
+
   const advancedFilterFields = useMemo(() => {
     const baseFields = [
       { key: 'branchId', label: 'الفرع', options: [{ value: '', label: 'كل الفروع' }, ...branches.map((branch) => ({ value: String(branch.id), label: String(branch.name) }))] },
@@ -278,13 +309,19 @@ export const ReportView: React.FC<{ definition: ReportDefinition; onBack: () => 
       { key: 'status', label: 'حالة الفاتورة', options: INVOICE_STATUS_OPTIONS.map((option) => ({ value: option.value, label: option.label })) },
       { key: 'paymentMethod', label: 'طريقة الدفع', options: PAYMENT_METHOD_OPTIONS.map((option) => ({ value: option.value, label: option.label })) },
       { key: 'compareBranchId', label: 'مقارنة فرع', options: [{ value: '', label: 'بدون مقارنة' }, ...branches.map((branch) => ({ value: String(branch.id), label: String(branch.name) }))] },
+      ...(isManufacturingReport ? [
+        { key: 'siteId', label: 'المصنع', options: [{ value: '', label: 'كل المصانع' }, ...mfgSites.map((site) => ({ value: String(site.id), label: String(site.name) }))] },
+        { key: 'lineId', label: 'خط الإنتاج', options: [{ value: '', label: 'كل الخطوط' }, ...mfgLines.map((line) => ({ value: String(line.id), label: String(line.name) }))] },
+        { key: 'workCenterId', label: 'مركز العمل', options: [{ value: '', label: 'كل المراكز' }, ...mfgWorkCenters.map((center) => ({ value: String(center.id), label: String(center.name) }))] },
+        { key: 'shift', label: 'الوردية', options: [{ value: '', label: 'كل الورديات' }, ...mfgShifts.map((shift) => ({ value: String(shift.name), label: String(shift.name) }))] },
+      ] : []),
     ];
 
-    return baseFields.filter((field) => !definition.controls?.some((control) => control.key === field.key));
-  }, [branches, customers, definition.controls, employees, registers, suppliers, warehouses]);
+    return baseFields.filter((field) => !reportControls.some((control) => control.key === field.key));
+  }, [branches, customers, employees, isManufacturingReport, mfgLines, mfgSites, mfgShifts, mfgWorkCenters, registers, reportControls, suppliers, warehouses]);
 
   const products = useMemo(() => {
-    if (!definition.controls?.some((control) => control.kind === 'product')) return [];
+    if (!reportControls.some((control) => control.kind === 'product')) return [];
     const scope = branchAccess.sqlScope('w.branch_id', undefined);
     return db.query<any>(`
       SELECT DISTINCT p.id, p.name, p.sku
@@ -295,7 +332,7 @@ export const ReportView: React.FC<{ definition: ReportDefinition; onBack: () => 
         AND (${scope.clause} OR ws.id IS NULL)
       ORDER BY p.name
     `, scope.params);
-  }, [definition]);
+  }, [reportControls]);
 
   useEffect(() => {
     setFilters({});
@@ -309,10 +346,11 @@ export const ReportView: React.FC<{ definition: ReportDefinition; onBack: () => 
   }, [search, filters, from, to, asOf, refreshToken]);
 
   useEffect(() => {
-    if (definition.controls?.some((control) => control.kind === 'product') && productOptions(filters, products)) {
+    // في تقارير التصنيع يبقى «كل المنتجات» هو الافتراضي بدل إجبار أول منتج.
+    if (!isManufacturingReport && reportControls.some((control) => control.kind === 'product') && productOptions(filters, products)) {
       setFilters((current) => (current.productId ? current : { ...current, productId: products[0].id }));
     }
-  }, [definition, products, filters]);
+  }, [filters, isManufacturingReport, products, reportControls]);
 
   useEffect(() => {
     let cancelled = false;
@@ -578,7 +616,7 @@ export const ReportView: React.FC<{ definition: ReportDefinition; onBack: () => 
           </div>
         )}
 
-        {definition.controls?.map((control) => {
+        {reportControls.map((control) => {
           if (control.kind === 'dimension') {
             return (
               <label key={control.key} className="block">

@@ -40,6 +40,9 @@ export const CONFLICTING_PERMISSIONS: Array<{ code: string; name: string; a: str
   { code: 'COUNT', name: 'تنفيذ الجرد + اعتماد تسويته', a: 'ui.inventory.counts.count', b: 'ui.inventory.counts.approve' },
   { code: 'ADJ', name: 'تسوية المخزون + اعتمادها', a: 'inventory.adjust', b: 'inventory.adjustment.approve' },
   { code: 'SECFIN', name: 'إدارة الصلاحيات + الاعتماد المالي', a: 'users.permissions', b: 'finance.approve' },
+  { code: 'MFG_APPROVE_RELEASE', name: 'اعتماد أمر إنتاج + إطلاقه', a: 'manufacturing.orders.approve', b: 'manufacturing.orders.release' },
+  { code: 'MFG_SCRAP_APPROVE', name: 'تنفيذ الإنتاج/الهالك + اعتماد الهالك', a: 'manufacturing.orders.execute', b: 'manufacturing.scrap.approve' },
+  { code: 'MFG_CLOSE_REOPEN', name: 'إغلاق أمر إنتاج + إعادة فتحه', a: 'manufacturing.orders.close', b: 'manufacturing.orders.reopen' },
 ];
 
 export interface UserConflictRow {

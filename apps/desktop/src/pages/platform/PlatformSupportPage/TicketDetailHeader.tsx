@@ -1,5 +1,5 @@
 import React from 'react';
-import { Star, UserCheck, Clock } from 'lucide-react';
+import { Star, UserCheck, Clock, Trash2 } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import type { PlatformSupportTicket, PlatformSupportTicketDetails } from '../../../services/domains/platform/platformTypes';
 import { formatDateTime, inputClass } from '../components/PlatformUI';
@@ -11,6 +11,8 @@ interface TicketDetailHeaderProps {
   onPriorityChange: (priority: PlatformSupportTicket['priority']) => void;
   onAssignChange: (assignee: string) => void;
   onOpenRateModal: () => void;
+  canDeleteSupport?: boolean;
+  onDeleteTicket?: () => void;
 }
 
 export const TicketDetailHeader: React.FC<TicketDetailHeaderProps> = ({
@@ -20,6 +22,8 @@ export const TicketDetailHeader: React.FC<TicketDetailHeaderProps> = ({
   onPriorityChange,
   onAssignChange,
   onOpenRateModal,
+  canDeleteSupport = false,
+  onDeleteTicket,
 }) => (
   <div className="border-b border-line-strong p-4 bg-primary/60">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -79,6 +83,18 @@ export const TicketDetailHeader: React.FC<TicketDetailHeaderProps> = ({
             leadingIcon={<Star className="h-3.5 w-3.5 text-warning" />}
           >
             تقييم
+          </Button>
+        )}
+
+        {canDeleteSupport && onDeleteTicket && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={onDeleteTicket}
+            leadingIcon={<Trash2 className="h-3.5 w-3.5 text-danger" />}
+            title="حذف التذكرة نهائيًا"
+          >
+            حذف
           </Button>
         )}
       </div>

@@ -200,7 +200,8 @@ export class RestaurantAuditIntegrityService {
       `SELECT id, user_id AS userId, user_name AS userName, action, module,
               record_id AS recordId, old_values AS oldValues, new_values AS newValues,
               prev_hash AS prevHash, record_hash AS recordHash, created_at AS createdAt,
-              branch_id AS branchId, device_code AS deviceCode
+              branch_id AS branchId, device_code AS deviceCode,
+              entity_type AS entityType, approval_reference AS approvalReference, site_id AS siteId
        FROM audit_logs ORDER BY rowid`
     );
     const issues: AuditIntegrityIssue[] = [];
@@ -237,6 +238,9 @@ export class RestaurantAuditIntegrityService {
         createdAt: row.createdAt,
         branchId: row.branchId ?? null,
         deviceCode: row.deviceCode ?? null,
+        entityType: row.entityType ?? null,
+        approvalReference: row.approvalReference ?? null,
+        siteId: row.siteId ?? null,
       });
       if (recomputed !== row.recordHash) {
         issues.push({ id: row.id, index, kind: 'HASH_MISMATCH', expected: recomputed, actual: row.recordHash });

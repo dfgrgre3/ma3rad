@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { nextSubmitKey, resetSubmitKey } from '../../../utils/manufacturing/submitKey';
 import {
   AlertTriangle,
   Archive,
@@ -35,6 +36,8 @@ import type {
   SchedulePlanSummary,
   SchedulePlanVarianceRow,
 } from '../../../services/domains/manufacturing/ManufacturingService/scheduling';
+import type { FiniteApsResult } from '../../../services/domains/manufacturing/ManufacturingService';
+import { ProductService } from '../../../services/domains/products/ProductService';
 import { addLocalDays, localDateString } from '../../../utils/shared/date';
 
 const inputCls = 'w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink';
@@ -150,6 +153,10 @@ interface CreateFormState {
   siteId: string;
   minutesScale: string;
   notes: string;
+  algorithm: 'APS' | 'FINITE_APS';
+  dispatchRule: 'DUE_DATE' | 'PRIORITY' | 'SPT';
+  reasonCode: string;
+  frozenDays: string;
 }
 
 interface EntryFormState {
@@ -166,7 +173,16 @@ const defaultCreateForm = (): CreateFormState => ({
   siteId: '',
   minutesScale: '1',
   notes: '',
+  algorithm: 'FINITE_APS',
+  dispatchRule: 'DUE_DATE',
+  reasonCode: 'NEW_ORDERS',
+  frozenDays: '0',
 });
+
+const REASON_LABEL: Record<string, string> = {
+  NEW_ORDERS: 'أوامر جديدة', BREAKDOWN: 'عطل ماكينة', OVERLOAD: 'اختناق/حمل زائد',
+  CHANGEOVER: 'تغيير منتج/قالب', MATERIAL_DELAY: 'تأخر مواد', MANUAL: 'تعديل يدوي', OTHER: 'أخرى',
+};
 
 /**
  * لوحة الجدولة المعتمدة — تحوّل نتيجة APS إلى خطة محفوظة قابلة للاعتماد والنشر
@@ -200,6 +216,21 @@ export const SchedulingBoardPage: React.FC = () => {
   const [varianceError, setVarianceError] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const createPlanKeyRef = React.useRef('');
+
+  /* ----- محرك APS المحدود: معاينة، سيناريوهات، مصفوفة تهيئة ----- */
+  const [preview, setPreview] = useState<FiniteApsResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareA, setCompareA] = useState('');
+  const [compareB, setCompareB] = useState('');
+  const [compareResult, setCompareResult] = useState<any | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  const [matrixRows, setMatrixRows] = useState<any[]>([]);
+  const [products, setProducts] = useState<any[]>([]);
+  const [matrixForm, setMatrixForm] = useState({ fromProductId: '', toProductId: '', setupMinutes: '', notes: '' });
+  const [matrixError, setMatrixError] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateFormState>(defaultCreateForm);
@@ -218,6 +249,7 @@ export const SchedulingBoardPage: React.FC = () => {
     } catch {
       setSites([]);
     }
+    try { setProducts(new ProductService().getAllProducts() ?? []); } catch { setProducts([]); }
   }, []);
 
   const loadPlans = useCallback(() => {
@@ -364,10 +396,75 @@ export const SchedulingBoardPage: React.FC = () => {
     }
   };
 
-  const openCreate = () => {
-    setCreateForm(defaultCreateForm());
+  const openCreate = (reason?: string) => {
+    setCreateForm({ ...defaultCreateForm(), reasonCode: reason || 'NEW_ORDERS' });
     setCreateError(null);
+    setPreview(null);
     setCreateOpen(true);
+  };
+
+  const runPreview = () => {
+    setPreviewLoading(true);
+    setCreateError(null);
+    try {
+      const horizonDays = Math.max(1, Math.round((Date.parse(createForm.horizonTo) - Date.parse(createForm.horizonFrom)) / 86_400_000) + 1);
+      setPreview(service.getFiniteApsSchedule({
+        horizonDays,
+        siteId: createForm.siteId || undefined,
+        dispatchRule: createForm.dispatchRule,
+        minutesScale: toNumber(createForm.minutesScale) ?? 1,
+      }));
+    } catch (error) {
+      setPreview(null);
+      setCreateError(errText(error));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const openCompare = () => {
+    setCompareOpen(true);
+    setCompareError(null);
+    setCompareResult(null);
+    setCompareA(plans[0]?.id ?? '');
+    setCompareB(plans[1]?.id ?? '');
+  };
+
+  const runCompare = () => {
+    setCompareError(null);
+    try {
+      setCompareResult(service.compareSchedulePlans(compareA, compareB));
+    } catch (error) {
+      setCompareResult(null);
+      setCompareError(errText(error));
+    }
+  };
+
+  const openMatrix = () => {
+    setMatrixOpen(true);
+    setMatrixError(null);
+    setMatrixForm({ fromProductId: '', toProductId: '', setupMinutes: '', notes: '' });
+    try { setMatrixRows(service.getSetupMatrix()); } catch (error) { setMatrixRows([]); setMatrixError(errText(error)); }
+  };
+
+  const saveMatrix = () => {
+    setMatrixError(null);
+    try {
+      service.saveSetupMatrixEntry({
+        fromProductId: matrixForm.fromProductId,
+        toProductId: matrixForm.toProductId,
+        setupMinutes: toNumber(matrixForm.setupMinutes) ?? 0,
+        notes: matrixForm.notes,
+      });
+      setMatrixRows(service.getSetupMatrix());
+      setMatrixForm({ fromProductId: '', toProductId: '', setupMinutes: '', notes: '' });
+      toast.success('تم حفظ سطر مصفوفة التهيئة');
+    } catch (error) { setMatrixError(errText(error)); }
+  };
+
+  const deleteMatrix = (id: string) => {
+    try { service.deleteSetupMatrixEntry(id); setMatrixRows(service.getSetupMatrix()); toast.success('تم حذف السطر'); }
+    catch (error) { setMatrixError(errText(error)); }
   };
 
   const submitCreate = async () => {
@@ -392,16 +489,23 @@ export const SchedulingBoardPage: React.FC = () => {
     setBusy(true);
     try {
       const created = await service.createSchedulePlan({
+        idempotencyKey: nextSubmitKey(createPlanKeyRef),
         name,
         siteId: createForm.siteId || undefined,
         horizonFrom: createForm.horizonFrom,
         horizonTo: createForm.horizonTo,
         minutesScale: scale,
         notes: createForm.notes.trim() || undefined,
+        algorithm: createForm.algorithm,
+        dispatchRule: createForm.dispatchRule,
+        frozenDays: Math.max(0, Math.floor(toNumber(createForm.frozenDays) ?? 0)),
+        reasonCode: createForm.reasonCode || undefined,
+        entries: createForm.algorithm === 'FINITE_APS' && preview ? (preview.rows as any) : undefined,
       });
       toast.success('تم إنشاء خطة الجدولة', (created?.planNumber ? created.planNumber + ' · ' : '') + name);
       setCreateOpen(false);
       setCreateError(null);
+      resetSubmitKey(createPlanKeyRef);
       loadPlans();
       if (created?.id) {
         setSelectedPlanId(created.id);
@@ -955,8 +1059,21 @@ export const SchedulingBoardPage: React.FC = () => {
       >
         تحديث
       </Button>
+      <Button variant="secondary" size="sm" onClick={openCompare} disabled={plans.length < 2} leadingIcon={<GitCompareArrows className="h-3.5 w-3.5" />}>
+        مقارنة سيناريوهات
+      </Button>
       {canManage && (
-        <Button variant="primary" size="sm" onClick={openCreate} leadingIcon={<Plus className="h-3.5 w-3.5" />}>
+        <Button variant="secondary" size="sm" onClick={openMatrix} leadingIcon={<Gauge className="h-3.5 w-3.5" />}>
+          مصفوفة التهيئة
+        </Button>
+      )}
+      {canManage && (
+        <Button variant="secondary" size="sm" onClick={() => openCreate('BREAKDOWN')} leadingIcon={<AlertTriangle className="h-3.5 w-3.5" />}>
+          إعادة جدولة بعد عطل
+        </Button>
+      )}
+      {canManage && (
+        <Button variant="primary" size="sm" onClick={() => openCreate()} leadingIcon={<Plus className="h-3.5 w-3.5" />}>
           خطة جديدة من APS
         </Button>
       )}
@@ -1282,6 +1399,73 @@ export const SchedulingBoardPage: React.FC = () => {
               </span>
             </label>
           </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-muted">محرك الجدولة</span>
+              <select
+                value={createForm.algorithm}
+                onChange={(event) => { setCreateForm((prev) => ({ ...prev, algorithm: event.target.value as 'APS' | 'FINITE_APS' })); setPreview(null); }}
+                className={inputCls}
+              >
+                <option value="FINITE_APS">APS محدود السعة (موصى به)</option>
+                <option value="APS">APS نظري (بلا قيود سعة)</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-muted">قاعدة المفاضلة</span>
+              <select
+                value={createForm.dispatchRule}
+                onChange={(event) => setCreateForm((prev) => ({ ...prev, dispatchRule: event.target.value as any }))}
+                disabled={createForm.algorithm !== 'FINITE_APS'}
+                className={inputCls}
+              >
+                <option value="DUE_DATE">الأقرب استحقاقًا</option>
+                <option value="PRIORITY">الأولوية</option>
+                <option value="SPT">أقصر مدة</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-muted">الأفق المجمد (Frozen Horizon) بالأيام</span>
+              <input
+                type="number" min={0} max={90}
+                value={createForm.frozenDays}
+                onChange={(event) => setCreateForm((prev) => ({ ...prev, frozenDays: event.target.value }))}
+                className={inputCls}
+              />
+              <span className="mt-1 block text-[10px] text-muted">تُثبّت بنود آخر خطة منشورة داخل هذه المدة ولا يعيد المحرك جدولتها.</span>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-muted">سبب (إعادة) الجدولة</span>
+              <select
+                value={createForm.reasonCode}
+                onChange={(event) => setCreateForm((prev) => ({ ...prev, reasonCode: event.target.value }))}
+                className={inputCls}
+              >
+                {Object.entries(REASON_LABEL).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+
+          {createForm.algorithm === 'FINITE_APS' && (
+            <div className="space-y-2 rounded-lg border border-line bg-surface-muted/40 p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-ink-secondary">معاينة المحرك المحدود قبل الحفظ (اختياري — بدونها تُحسب الخطة نظريًا)</span>
+                <Button variant="secondary" size="sm" loading={previewLoading} onClick={runPreview}>تشغيل المعاينة</Button>
+              </div>
+              {preview && (
+                <div className="flex flex-wrap gap-1 text-[10px] font-bold">
+                  <span className="rounded-full bg-surface px-2 py-0.5">مجدول {preview.summary.scheduledOperations}/{preview.summary.operations}</span>
+                  {preview.summary.unscheduledOperations > 0 && <span className="rounded-full bg-danger-soft px-2 py-0.5 text-danger">غير مجدول {preview.summary.unscheduledOperations}</span>}
+                  <span className="rounded-full bg-surface px-2 py-0.5">في الموعد {preview.summary.onTimePercent ?? '—'}%</span>
+                  <span className="rounded-full bg-surface px-2 py-0.5">متأخرة {preview.summary.lateOrders.length}</span>
+                  <span className="rounded-full bg-surface px-2 py-0.5">تهيئة {Math.round(preview.summary.totalSetupMinutes)} د</span>
+                  <span className="rounded-full bg-surface px-2 py-0.5">استغلال {preview.summary.utilizationPercent ?? '—'}%</span>
+                  {preview.summary.bottleneckCenterName && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-warning">اختناق: {preview.summary.bottleneckCenterName}</span>}
+                </div>
+              )}
+            </div>
+          )}
+
           <label className="block">
             <span className="mb-1 block text-[11px] font-bold text-muted">ملاحظات</span>
             <textarea
@@ -1423,6 +1607,131 @@ export const SchedulingBoardPage: React.FC = () => {
               '؟'
             : ''}
         </p>
+      </Modal>
+
+      {/* مقارنة سيناريوهات الجدولة */}
+      <Modal
+        open={compareOpen}
+        onClose={() => setCompareOpen(false)}
+        title="مقارنة سيناريوهات الجدولة"
+        description="اختر خطتين محفوظتين لمقارنة الدقائق المخططة والاختناقات والتأخير والالتزام لكل مركز عمل."
+        icon={<GitCompareArrows className="h-4 w-4" />}
+        size="lg"
+      >
+        <div className="space-y-3">
+          {compareError && <p className="rounded-lg bg-danger-soft px-3 py-2 text-[11px] font-bold text-danger">{compareError}</p>}
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-muted">السيناريو A</span>
+              <select value={compareA} onChange={(event) => setCompareA(event.target.value)} className={inputCls}>
+                {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.planNumber} · {plan.name}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-muted">السيناريو B</span>
+              <select value={compareB} onChange={(event) => setCompareB(event.target.value)} className={inputCls}>
+                {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.planNumber} · {plan.name}</option>)}
+              </select>
+            </label>
+            <div className="flex items-end">
+              <Button variant="primary" size="sm" onClick={runCompare} disabled={!compareA || !compareB || compareA === compareB}>مقارنة</Button>
+            </div>
+          </div>
+          {compareResult && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {([
+                  ['العمليات', compareResult.totals.operationsA, compareResult.totals.operationsB],
+                  ['دقائق مخططة', compareResult.totals.minutesA, compareResult.totals.minutesB],
+                  ['اختناقات', compareResult.totals.bottlenecksA, compareResult.totals.bottlenecksB],
+                  ['عمليات متأخرة', compareResult.totals.lateOperationsA, compareResult.totals.lateOperationsB],
+                  ['مدة الخطة (د)', compareResult.totals.makespanMinutesA, compareResult.totals.makespanMinutesB],
+                ] as Array<[string, number, number]>).map(([label, a, b]) => (
+                  <div key={label} className="rounded-lg border border-line p-2 text-[11px]">
+                    <p className="font-bold text-muted">{label}</p>
+                    <p className="mt-0.5 font-black text-ink">{a} <span className="text-muted">←</span> <span className={b > a ? 'text-danger' : b < a ? 'text-success' : ''}>{b}</span></p>
+                  </div>
+                ))}
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-line">
+                <table className="w-full text-right text-[11px]">
+                  <thead className="bg-surface-muted text-ink-secondary"><tr>{['مركز العمل', 'A (د)', 'B (د)', 'الفرق', 'عمليات A/B', 'اختناق A/B'].map((h) => <th key={h} className="px-2 py-1.5 font-bold">{h}</th>)}</tr></thead>
+                  <tbody className="divide-y divide-line">
+                    {compareResult.centers.map((center: any) => (
+                      <tr key={center.workCenterId}>
+                        <td className="px-2 py-1.5 font-bold text-ink">{center.workCenterName ?? center.workCenterId}</td>
+                        <td className="px-2 py-1.5">{Math.round(center.minutesA)}</td>
+                        <td className="px-2 py-1.5">{Math.round(center.minutesB)}</td>
+                        <td className={'px-2 py-1.5 font-bold ' + (center.deltaMinutes > 0 ? 'text-danger' : center.deltaMinutes < 0 ? 'text-success' : 'text-muted')}>{center.deltaMinutes > 0 ? '+' : ''}{Math.round(center.deltaMinutes)}</td>
+                        <td className="px-2 py-1.5">{center.operationsA}/{center.operationsB}</td>
+                        <td className="px-2 py-1.5">{center.bottleneckA ? 'نعم' : 'لا'}/{center.bottleneckB ? 'نعم' : 'لا'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* مصفوفة التهيئة */}
+      <Modal
+        open={matrixOpen}
+        onClose={() => setMatrixOpen(false)}
+        title="مصفوفة التهيئة بين المنتجات (Setup Matrix)"
+        description="دقائق تغيير القالب عند الانتقال من منتج إلى آخر — يتقدّم المحرك المحدود على القيمة الافتراضية من مسار التصنيع."
+        icon={<Gauge className="h-4 w-4" />}
+        size="lg"
+      >
+        <div className="space-y-3">
+          {matrixError && <p className="rounded-lg bg-danger-soft px-3 py-2 text-[11px] font-bold text-danger">{matrixError}</p>}
+          <div className="grid gap-2 sm:grid-cols-5">
+            <label className="block sm:col-span-2">
+              <span className="mb-1 block text-[11px] font-bold text-muted">من منتج</span>
+              <select value={matrixForm.fromProductId} onChange={(event) => setMatrixForm((prev) => ({ ...prev, fromProductId: event.target.value }))} className={inputCls}>
+                <option value="">اختر المنتج</option>
+                {products.map((product: any) => <option key={product.id} value={product.id}>{product.name}</option>)}
+              </select>
+            </label>
+            <label className="block sm:col-span-2">
+              <span className="mb-1 block text-[11px] font-bold text-muted">إلى منتج</span>
+              <select value={matrixForm.toProductId} onChange={(event) => setMatrixForm((prev) => ({ ...prev, toProductId: event.target.value }))} className={inputCls}>
+                <option value="">اختر المنتج</option>
+                {products.map((product: any) => <option key={product.id} value={product.id}>{product.name}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-muted">دقائق</span>
+              <input type="number" min={0} max={1440} value={matrixForm.setupMinutes} onChange={(event) => setMatrixForm((prev) => ({ ...prev, setupMinutes: event.target.value }))} className={inputCls} />
+            </label>
+          </div>
+          <div className="flex items-end gap-2">
+            <label className="block flex-1">
+              <span className="mb-1 block text-[11px] font-bold text-muted">ملاحظات</span>
+              <input value={matrixForm.notes} onChange={(event) => setMatrixForm((prev) => ({ ...prev, notes: event.target.value }))} className={inputCls} />
+            </label>
+            <Button variant="primary" size="sm" onClick={saveMatrix} disabled={!matrixForm.fromProductId || !matrixForm.toProductId}>حفظ السطر</Button>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-line">
+            <table className="w-full text-right text-[11px]">
+              <thead className="bg-surface-muted text-ink-secondary"><tr>{['من', 'إلى', 'دقائق', 'ملاحظات', ''].map((h) => <th key={h} className="px-2 py-1.5 font-bold">{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-line">
+                {matrixRows.length === 0 ? (
+                  <tr><td colSpan={5} className="px-2 py-4 text-center text-muted">لا توجد سطور — يُستخدم وقت التهيئة الافتراضي من مسار التصنيع.</td></tr>
+                ) : matrixRows.map((row: any) => (
+                  <tr key={row.id}>
+                    <td className="px-2 py-1.5 font-bold text-ink">{row.fromProductName ?? row.fromProductId}</td>
+                    <td className="px-2 py-1.5 font-bold text-ink">{row.toProductName ?? row.toProductId}</td>
+                    <td className="px-2 py-1.5">{Math.round(row.setupMinutes)}</td>
+                    <td className="px-2 py-1.5 text-muted">{row.notes ?? '—'}</td>
+                    <td className="px-2 py-1.5"><button type="button" onClick={() => deleteMatrix(row.id)} className="text-[10px] font-bold text-danger hover:underline">حذف</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </Modal>
     </div>
   );

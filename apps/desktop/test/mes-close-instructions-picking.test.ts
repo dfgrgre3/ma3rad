@@ -123,6 +123,12 @@ test('MES-12: versions, publish supersedes, applicability, training-gated acknow
 
   const v1 = inst.versions[0];
   assert.throws(() => wi.acknowledge(v1.id, { trainingConfirmed: true }), /منشور/);
+  assert.throws(() => wi.publishVersion(v1.id), /اعتماد/);
+  wi.submitForApproval(v1.id);
+  wi.decideApproval(v1.id, 'TECHNICAL', 'APPROVED', 'مواصفة مطابقة');
+  as(operator);
+  wi.decideApproval(v1.id, 'QUALITY', 'APPROVED', 'مطابق للجودة');
+  as(admin);
 
   let cur = wi.publishVersion(v1.id);
   assert.equal(cur.current?.version, 1);
@@ -146,6 +152,11 @@ test('MES-12: versions, publish supersedes, applicability, training-gated acknow
 
   // Publishing v2 supersedes v1; the operator must re-acknowledge the new one.
   as(admin);
+  wi.submitForApproval(v2.id);
+  wi.decideApproval(v2.id, 'TECHNICAL', 'APPROVED');
+  as(operator);
+  wi.decideApproval(v2.id, 'QUALITY', 'APPROVED');
+  as(admin);
   cur = wi.publishVersion(v2.id);
   assert.equal(cur.current?.version, 2);
   assert.equal(cur.versions.find((v) => v.version === 1)?.status, 'SUPERSEDED');
@@ -159,6 +170,127 @@ test('MES-12: versions, publish supersedes, applicability, training-gated acknow
   assert.equal(cur.status, 'WITHDRAWN');
   assert.equal(wi.getApplicable(product, null).length, 0);
   assert.throws(() => wi.saveDraft(inst.id, { content: 'x' }), /مسحوبة/);
+});
+
+test('MES-12+: master instruction repository — engineering binding, bilingual steps, resources, parameters, dual approval, re-read, offline copy and stale-revision blocking', async () => {
+  const db = await boot();
+  as(admin);
+  const mfg = new ManufacturingService();
+  const wi = new WorkInstructionService();
+  const product = createProduct('WIM');
+  const component = createProduct('WIM-C');
+  const wc = mfg.createWorkCenter({ code: `WC-WIM-${++seq}`, name: `WI Machine ${seq}` });
+  const bom = await mfg.createBom({ productId: product, name: 'WIM BOM', items: [{ componentProductId: component, quantity: 1 }] });
+  mfg.activateBom(bom.id);
+  const route = mfg.createManufacturingRoute({ code: `RT-WIM-${seq}`, name: 'WIM Routing' });
+  await mfg.setManufacturingRouteOperations(route.id, [{ workCenterId: wc.id, minutesPerUnit: 5, operationName: 'تشغيل' }]);
+  mfg.approveManufacturingRoute(route.id);
+
+  const inst = wi.createInstruction({
+    title: 'تشغيل ماكينة القص', content: 'اتبع الخطوات بالترتيب', contentEn: 'Follow the steps in order',
+    productId: product, workCenterId: wc.id, machineId: wc.id, bomId: bom.id, routeId: route.id,
+    operationName: 'قص', language: 'bilingual', offlinePolicy: 'ALLOWED', reviewIntervalDays: 30,
+    tags: 'قص,سلامة',
+  });
+  assert.equal(inst.current, null);
+  assert.equal(inst.instructionType, 'PROCESS');
+  const v1 = inst.versions[0];
+
+  const steps = wi.replaceSteps(v1.id, [
+    { stepType: 'WORK', titleAr: 'تجهيز الماكينة', descriptionAr: 'اضبط المسطرة', machineSettings: 'سرعة 1200 د/د', tools: 'مفتاح 10', ppe: 'قفازات' },
+    { stepType: 'CHECK', titleAr: 'فحص القطر', checkpoint: 'القطر النهائي', expectedResult: '10 مم ±0.1' },
+    { stepType: 'WARNING', titleAr: 'سطح ساخن', hazardAr: 'خطر حرق', controlAr: 'انتظر التبريد' },
+    { stepType: 'ABNORMAL', titleAr: 'توقف الماكينة', abnormalActionAr: 'أوقف الخط وأبلغ الصيانة' },
+  ]);
+  assert.deepEqual(steps.map((s) => s.stepType), ['WORK', 'CHECK', 'WARNING', 'ABNORMAL']);
+  assert.equal(steps[0].machineSettings, 'سرعة 1200 د/د');
+
+  const media = wi.replaceMedia(v1.id, [
+    { mediaKind: 'IMAGE', mediaUrl: 'https://example.com/cut.png', captionAr: 'موضع القص' },
+    { mediaKind: 'VIDEO', mediaUrl: 'https://example.com/cut.mp4', captionEn: 'Cutting video' },
+  ]);
+  assert.equal(media.length, 2);
+
+  const resources = wi.replaceResources(v1.id, [
+    { resourceKind: 'TOOL', name: 'مفتاح ربط', specification: '10 مم', quantity: 2 },
+    { resourceKind: 'PPE', name: 'قفازات حرارية', quantity: 2 },
+  ]);
+  assert.equal(resources.filter((r) => r.resourceKind === 'PPE').length, 1);
+  assert.equal(resources.find((r) => r.resourceKind === 'TOOL')?.quantity, 2);
+
+  const parameters = wi.replaceParameters(v1.id, [
+    { name: 'سرعة الدوران', targetValue: 1200, minValue: 1000, maxValue: 1400, unit: 'rpm', isCritical: true },
+  ]);
+  assert.equal(parameters[0].isCritical, true);
+  assert.throws(() => wi.replaceParameters(v1.id, [{ name: 'ضغط', minValue: 10, maxValue: 5 }]), /الحد الأدنى/);
+
+  assert.throws(() => wi.publishVersion(v1.id), /اعتماد/);
+  wi.submitForApproval(v1.id);
+  wi.decideApproval(v1.id, 'TECHNICAL', 'APPROVED', 'مطابق فنيًا');
+  assert.throws(() => wi.decideApproval(v1.id, 'QUALITY', 'APPROVED'), /نفس المستخدم/);
+  as(operator);
+  wi.decideApproval(v1.id, 'QUALITY', 'APPROVED', 'مطابق للجودة');
+  as(admin);
+
+  let cur = wi.publishVersion(v1.id, '2026-01-01', '2026-12-31');
+  assert.equal(cur.current?.bomVersion, bom.version);
+  assert.equal(cur.current?.routeVersion, route.version);
+  assert.equal(cur.current?.reviewDueAt, '2026-01-31');
+  assert.equal(wi.getValidity(inst.id).valid, true);
+  assert.equal(wi.getApplicable(product, wc.id, wc.id).some((i) => i.id === inst.id), true);
+  assert.equal(wi.getCorrectInstruction({ productId: product, workCenterId: wc.id, machineId: wc.id, bomId: bom.id, routeId: route.id })?.id, inst.id);
+
+  as(operator);
+  wi.acknowledge(v1.id);
+  assert.equal(wi.getInstruction(inst.id)!.acknowledgedByMe, true);
+
+  as(admin);
+  const d2 = wi.saveDraft(inst.id, { content: 'اتبع الخطوات بالترتيب v2', contentEn: 'Follow v2', changeNote: 'تحديث الخطوات' });
+  const v2 = d2.versions.find((v) => v.status === 'DRAFT')!;
+  assert.equal(d2.steps.filter((s) => s.versionId === v2.id).length, 4, 'new revision starts from the previous steps');
+  assert.equal(d2.media.filter((m) => m.versionId === v2.id).length, 2);
+  wi.submitForApproval(v2.id);
+  wi.decideApproval(v2.id, 'TECHNICAL', 'APPROVED');
+  as(operator);
+  wi.decideApproval(v2.id, 'QUALITY', 'APPROVED');
+  as(admin);
+  cur = wi.publishVersion(v2.id, '2026-02-01', '2026-12-31');
+  assert.equal(cur.current?.version, 2);
+  assert.equal(cur.versions.find((v) => v.version === 1)?.status, 'SUPERSEDED');
+
+  assert.ok(wi.getPendingReaders(v2.id).some((r) => r.userId === operator.id), 'readers of v1 must re-read v2');
+  as(operator);
+  assert.equal(wi.getInstruction(inst.id)!.acknowledgedByMe, false);
+  assert.throws(() => wi.acknowledge(v1.id), /منشور/);
+  wi.acknowledge(v2.id);
+  assert.equal(wi.getPendingReaders(v2.id).length, 0);
+
+  const pkg = wi.getOfflinePackage(v2.id, 'device-1');
+  assert.equal(pkg.mediaIncluded, true);
+  assert.equal(pkg.steps.length, 4);
+  assert.equal(pkg.policy, 'ALLOWED');
+  assert.ok(wi.getOfflineExports(inst.id).some((e) => e.deviceId === 'device-1' && !e.revokedAt));
+
+  // Expired versions are blocked even when they are still the published row.
+  db.run(`UPDATE work_instruction_versions SET effective_to = '2000-01-01' WHERE id = ?`, [v2.id]);
+  assert.equal(wi.getValidity(inst.id).valid, false);
+  assert.ok(wi.getValidity(inst.id).codes.includes('EXPIRED'));
+  assert.throws(() => wi.acknowledge(v2.id), /انتهى سريان/);
+  db.run(`UPDATE work_instruction_versions SET effective_to = '2026-12-31' WHERE id = ?`, [v2.id]);
+
+  // A newer active routing revision makes the instruction stale: it can no longer be used or copied.
+  const routeRevision = await mfg.createManufacturingRouteRevision(route.id);
+  mfg.approveManufacturingRoute(routeRevision.id);
+  const stale = wi.getValidity(inst.id);
+  assert.equal(stale.valid, false);
+  assert.ok(stale.codes.includes('ROUTE_REVISION'));
+  assert.throws(() => wi.getOfflinePackage(v2.id), /إصدار المسار|مسار التصنيع/);
+
+  as(admin);
+  const withdrawn = wi.withdraw(inst.id, 'استبدال بمسار جديد');
+  assert.equal(withdrawn.status, 'WITHDRAWN');
+  assert.equal(wi.getApplicable(product, wc.id, wc.id).some((i) => i.id === inst.id), false);
+  assert.equal(wi.getOfflineExports(inst.id).every((e) => e.revokedAt), true);
 });
 
 // ── WMS-13 ───────────────────────────────────────────────────────────────────

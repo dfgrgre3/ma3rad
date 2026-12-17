@@ -6,7 +6,7 @@ import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { PermissionService } from '../auth/PermissionService';
 import { writeAuditLog } from '../security/auditWriter';
 import { RestaurantSettingsService } from './RestaurantSettingsService';
-import { encryptSecret, decryptSecret, isEncryptedSecret } from './secretBox';
+import { encryptSecret, decryptSecret, isEncryptedSecret } from '../security/secretBox';
 
 export type SettingsScopeType = 'GLOBAL' | 'BRANCH' | 'DEVICE';
 export interface ScopedSettingDef { key: string; label: string; type: 'number' | 'string' | 'boolean'; min?: number; max?: number; scopes: SettingsScopeType[] }
@@ -233,7 +233,7 @@ export class RestaurantScopedSettingsService {
     const branchId = input.branchId ?? (this.branchAccess.getCurrentBranchId(actor) ?? '');
     if (branchId) this.branchAccess.requireBranchAccess(branchId, actor);
     // Preserve old encrypted secrets when a masked placeholder is submitted back.
-    let config = { ...input.config };
+    const config = { ...input.config };
     if (input.id) {
       const existing = this.db.query<any>(`SELECT config_json AS c FROM restaurant_integrations WHERE id=?`, [input.id])[0];
       if (existing) {

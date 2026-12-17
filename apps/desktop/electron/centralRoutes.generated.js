@@ -3,7 +3,7 @@
  * Source: apps/central-api/routeManifest.js
  * Regenerate with: node apps/central-api/scripts/generate-routes.mjs
  *
- * 302 allowlisted endpoint pattern(s).
+ * 303 allowlisted endpoint pattern(s).
  */
 
 const ROUTE_DEFINITIONS = [
@@ -820,6 +820,13 @@ const ROUTE_DEFINITIONS = [
   {
     "pattern": "/api/v1/admin/support/tickets/:id/rating",
     "methods": [
+      "POST"
+    ]
+  },
+  {
+    "pattern": "/api/v1/admin/support/canned-replies",
+    "methods": [
+      "GET",
       "POST"
     ]
   },

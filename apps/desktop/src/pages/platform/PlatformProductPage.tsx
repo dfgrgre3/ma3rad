@@ -133,7 +133,7 @@ const mapCentralReleaseRow = (r: CentralReleaseRow): PlatformRelease & { _centra
     id: r.id,
     version: r.version,
     channel: (['STABLE', 'BETA', 'ALPHA', 'HOTFIX'].includes(r.channel) ? r.channel : 'STABLE') as PlatformRelease['channel'],
-    status: (r.status === 'PUBLISHED' ? 'PUBLISHED' : r.status === 'DRAFT' ? 'DRAFT' : 'DEPRECATED') as PlatformRelease['status'],
+    status: (['PUBLISHED', 'DRAFT', 'ROLLED_BACK', 'ARCHIVED'].includes(r.status) ? r.status : 'DEPRECATED') as PlatformRelease['status'],
     isMandatory: Boolean(r.isMandatory),
     minVersion: r.minRequiredVersion || '',
     rolloutGroup: targets.length ? `TARGETED ${targets.length}` : r.rolloutStrategy === 'PHASED' ? `PHASED ${r.rolloutPercent ?? 0}%` : 'ALL',

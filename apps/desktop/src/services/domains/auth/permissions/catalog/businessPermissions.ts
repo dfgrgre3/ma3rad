@@ -262,6 +262,23 @@ export const BUSINESS_PERMISSIONS: PermissionDef[] = [
   // Manufacturing
   { code: 'manufacturing.view', name: 'عرض التصنيع وأوامر الإنتاج', module: 'MANUFACTURING' },
   { code: 'manufacturing.manage', name: 'إدارة BOM وأوامر الإنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.costing.freeze', name: 'تجميد التكلفة المعيارية', module: 'MANUFACTURING' },
+  { code: 'manufacturing.batch.release', name: 'إفراج سجل التشغيلة (Batch Release)', module: 'MANUFACTURING' },
+  // الصلاحيات الوظيفية الدقيقة: كل وظيفة حساسة تُمنح/تُسحب على حدة.
+  { code: 'manufacturing.orders.view', name: 'مشاهدة أوامر الإنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.orders.create', name: 'إنشاء أمر إنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.orders.update', name: 'تعديل أمر إنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.orders.release', name: 'إطلاق أمر إنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.orders.approve', name: 'اعتماد/رفض أمر إنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.orders.execute', name: 'تنفيذ عمليات الإنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.orders.close', name: 'إغلاق أمر إنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.orders.reopen', name: 'إعادة فتح أمر إنتاج مغلق', module: 'MANUFACTURING' },
+  { code: 'manufacturing.materials.issue', name: 'صرف خامات الإنتاج', module: 'MANUFACTURING' },
+  { code: 'manufacturing.receipts.receive', name: 'استلام الإنتاج التام', module: 'MANUFACTURING' },
+  { code: 'manufacturing.quality.release', name: 'تحرير حجز الجودة', module: 'MANUFACTURING' },
+  { code: 'manufacturing.scrap.approve', name: 'اعتماد الهالك وإعادة التشغيل', module: 'MANUFACTURING' },
+  { code: 'manufacturing.assets.manage', name: 'إدارة الماكينات والأصول الصناعية', module: 'MANUFACTURING' },
+  { code: 'manufacturing.ot.configure', name: 'إعداد الاتصالات الصناعية OT', module: 'MANUFACTURING' },
 
   // Projects
   { code: 'projects.view', name: 'عرض المشاريع', module: 'PROJECTS' },

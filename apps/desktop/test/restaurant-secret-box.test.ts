@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { decryptSecret, encryptSecret, isSecureEncryptedSecret } from '../src/services/domains/restaurant/secretBox.ts';
+import { decryptSecret, encryptSecret, isSecureEncryptedSecret } from '../src/services/domains/security/secretBox.ts';
 
 test('restaurant secrets use the OS-protected key bridge and migrate legacy ciphertext', async (t) => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');

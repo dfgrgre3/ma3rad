@@ -207,15 +207,33 @@ test('remote access approval is revoked on cancel and sessions expire', async ()
   });
   assert.equal(earlyApprove.status, 400);
 
-  // Request with a duration, approve, then the customer cancels.
+  // Remote access is four-eyes: the requester cannot approve their own request,
+  // so a second platform user is created for approvals.
+  const approver = await api(server.base, '/api/v1/admin/staff', {
+    method: 'POST', token,
+    body: { username: 'remote-approver', password: 'remote-approver-pass', fullName: 'Remote Approver', role: 'PLATFORM_ADMIN' },
+  });
+  assert.equal(approver.status, 201, approver.text);
+  const approverLogin = await api(server.base, '/api/v1/admin/auth/login', {
+    method: 'POST', body: { username: 'remote-approver', password: 'remote-approver-pass' },
+  });
+  assert.equal(approverLogin.status, 200, approverLogin.text);
+  const approverToken = approverLogin.body.data.token;
+
+  // Request with a duration, approve (by the second user), then the customer cancels.
   const request = await api(server.base, `/api/v1/admin/support/${ticketId}/remote-access/request`, {
     method: 'POST', token, body: { requested: true, durationMinutes: 30 },
   });
   assert.equal(request.status, 200, request.text);
   assert.equal(request.body.data.remote_access_duration_minutes, 30);
 
-  const approve = await api(server.base, `/api/v1/admin/support/${ticketId}/remote-access/approve`, {
+  const selfApprove = await api(server.base, `/api/v1/admin/support/${ticketId}/remote-access/approve`, {
     method: 'POST', token, body: { approved: true },
+  });
+  assert.equal(selfApprove.status, 403, 'the requester cannot approve their own request');
+
+  const approve = await api(server.base, `/api/v1/admin/support/${ticketId}/remote-access/approve`, {
+    method: 'POST', token: approverToken, body: { approved: true },
   });
   assert.equal(approve.status, 200, approve.text);
   assert.equal(approve.body.data.remote_access_approved, 1);
@@ -238,7 +256,7 @@ test('remote access approval is revoked on cancel and sessions expire', async ()
     method: 'POST', token, body: { requested: true, durationMinutes: 45 },
   });
   await api(server.base, `/api/v1/admin/support/${ticketId}/remote-access/approve`, {
-    method: 'POST', token, body: { approved: true },
+    method: 'POST', token: approverToken, body: { approved: true },
   });
   const start = await api(server.base, `/api/v1/admin/support/${ticketId}/remote-access/start`, {
     method: 'POST', token, body: { technicianName: 'tech-1' },

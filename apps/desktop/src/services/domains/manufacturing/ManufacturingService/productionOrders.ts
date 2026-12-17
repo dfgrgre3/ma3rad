@@ -5,12 +5,16 @@ import { postLedgerEntry } from '../../../../database/repositories/ledger';
 import { InventoryLocationStockService } from '../../inventory/InventoryLocationStockService';
 import { InventoryCostingService } from '../../inventory/InventoryCostingService';
 import { SiteService } from '../../organization/SiteService';
+import { PermissionService } from '../../auth/PermissionService';
 import { BusinessRecordSyncService } from '../../../../sync/BusinessRecordSyncService';
 import { UnitConsistencyService } from '../../products/UnitConsistencyService';
 import type { ManufacturingContext } from './context';
+import { assertWorkCenterEligible } from './workCenters';
+import { assertHseWorkAuthorization } from './hse';
 import type { BomsModule } from './boms';
 import { ManufacturingRoutesModule } from './routes';
 import { assertDate, PRIORITIES } from './shared';
+import { MANUFACTURING_ACTION_PERMISSIONS as MFG_PERM, MANUFACTURING_SOD as MFG_SOD } from './manufacturingPermissions';
 import type {
   CreateProductionOrderDTO,
   CreateProductionOrderFromSalesItemDTO,
@@ -24,9 +28,34 @@ import type {
   ProductionReceiptRow,
   ProductionOrderRelatedDocument,
   SalesOrderProductionCandidate,
+  SalesOrderProductionOverviewRow,
   UpdateProductionOrderDTO,
   WipOrder,
 } from './types';
+
+/** خيارات صرف الخامة: المستند الكامل (عملية، مخزن، موقع، لوط، باركود…). */
+export interface ConsumeMaterialOptions {
+  operationId?: string;
+  workCenterId?: string;
+  warehouseId?: string;
+  locationId?: string;
+  lotRef?: string;
+  serialRef?: string;
+  barcode?: string;
+  expiryDate?: string;
+  idempotencyKey?: string;
+  overrideReason?: string;
+  notes?: string;
+  /** صرف تلقائي مدفوع بالعمليات (Backflush) — يُوثّق كنوع حركة مختلف. */
+  backflush?: boolean;
+}
+
+export interface ReturnMaterialOptions {
+  warehouseId?: string;
+  locationId?: string;
+  lotRef?: string;
+  idempotencyKey?: string;
+}
 
 /** Production-order lifecycle queries. Extracted verbatim from ManufacturingService. */
 export class ProductionOrdersModule {
@@ -37,6 +66,16 @@ export class ProductionOrdersModule {
     this.ctx = ctx;
     this.boms = boms;
     this.routes = routes || new ManufacturingRoutesModule(ctx);
+  }
+
+  private getAccountMappingScope(orderId: string, productId: string) {
+    const row = this.ctx.db.query<{ siteId: string | null; productCategoryId: string | null }>(
+      `SELECT o.site_id AS siteId, p.category_id AS productCategoryId
+       FROM production_orders o JOIN products p ON p.id = ?
+       WHERE o.id = ?`,
+      [productId, orderId]
+    )[0];
+    return { siteId: row?.siteId, productCategoryId: row?.productCategoryId };
   }
 
   private decorateOrder(order: ProductionOrder): ProductionOrder {
@@ -333,6 +372,7 @@ export class ProductionOrdersModule {
               pb.quantity_m2 AS quantity, pb.quantity_remaining_m2 AS quantityRemaining,
               pb.warehouse_id AS warehouseId, w.name AS warehouseName,
               pb.production_date AS productionDate, pb.received_date AS receivedDate,
+              pb.quality_certificate_ref AS qualityCertificateRef,
               pb.created_at AS createdAt,
               (SELECT COALESCE(SUM(h.quantity_m2), 0) FROM production_qc_holds h
                WHERE h.product_batch_id = pb.id AND h.status = 'HELD') AS qcHeldQty
@@ -360,6 +400,7 @@ export class ProductionOrdersModule {
       productionDate: row.productionDate ?? null,
       receivedDate: row.receivedDate ?? null,
       qcHeldQty: Number(row.qcHeldQty) || 0,
+      qualityCertificateRef: row.qualityCertificateRef ?? null,
       createdAt: row.createdAt,
     }));
   }
@@ -374,7 +415,18 @@ export class ProductionOrdersModule {
 
   public async createProductionOrder(input: CreateProductionOrderDTO): Promise<ProductionOrder> {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    const actor = this.ctx.requireAction(MFG_PERM.create);
+    // A retried submit carries the same key: return the order created by the
+    // first attempt instead of inserting a duplicate. Scoped to the creator so
+    // a guessed key cannot reveal another user's order.
+    const idempotencyKey = input.idempotencyKey?.trim() || null;
+    if (idempotencyKey) {
+      const prior = this.ctx.db.query<{ id: string }>(
+        'SELECT id FROM production_orders WHERE idempotency_key = ? AND created_by = ?',
+        [idempotencyKey, actor.id],
+      )[0];
+      if (prior) return this.getProductionOrder(prior.id);
+    }
     if (!input.productId) throw new Error('يجب اختيار المنتج.');
     if (!input.bomId) throw new Error('يجب اختيار BOM.');
     if (!(input.quantity > 0)) throw new Error('كمية الإنتاج يجب أن تكون أكبر من صفر.');
@@ -464,6 +516,9 @@ export class ProductionOrdersModule {
       }
       siteId = input.siteId.trim();
     }
+    // Acceptance: no production order without a valid (ACTIVE) plant.
+    if (!siteId) throw new Error('لا يمكن إنشاء أمر إنتاج دون مصنع صالح — لا يوجد موقع إنتاج نشط لهذا الفرع.');
+    siteService.assertPlantUsableForProduction(siteId);
     let projectId: string | null = null;
     if (input.projectId?.trim()) {
       const project = this.ctx.db.query<{ id: string; companyId: string | null }>(
@@ -481,9 +536,9 @@ export class ProductionOrdersModule {
     const now = new Date().toISOString();
     await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
-        `INSERT INTO production_orders (id, order_number, product_id, bom_id, quantity, status, priority, start_date, due_date, branch_id, warehouse_id, company_id, site_id, project_id, sales_order_id, order_item_id, customer_id, notes, approval_status, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'PLANNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, orderNumber, input.productId, input.bomId, input.quantity, priority, input.startDate || null, input.dueDate || null, branchId, warehouseId, companyId, siteId, projectId, salesOrderId, orderItemId, customerId, notes, approvalStatus, actor.id, now, now]
+        `INSERT INTO production_orders (id, order_number, product_id, bom_id, quantity, status, priority, start_date, due_date, branch_id, warehouse_id, company_id, site_id, project_id, sales_order_id, order_item_id, customer_id, notes, approval_status, created_by, created_at, updated_at, idempotency_key)
+         VALUES (?, ?, ?, ?, ?, 'PLANNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, orderNumber, input.productId, input.bomId, input.quantity, priority, input.startDate || null, input.dueDate || null, branchId, warehouseId, companyId, siteId, projectId, salesOrderId, orderItemId, customerId, notes, approvalStatus, actor.id, now, now, idempotencyKey]
       );
       // Multi-level BOM explosion: components with their own ACTIVE BOM are
       // recursively broken down into leaf materials, aggregated per product
@@ -521,12 +576,22 @@ export class ProductionOrdersModule {
               bomOperationId: operation.id || null,
             }));
       opRows.forEach((operation, index) => {
-        const workCenter = this.ctx.db.query<{ id: string; branchId: string | null }>(
-          `SELECT id, branch_id AS branchId FROM work_centers WHERE id = ?`, [operation.workCenterId]
+        const workCenter = this.ctx.db.query<{ id: string; branchId: string | null; siteId: string | null }>(
+          `SELECT id, branch_id AS branchId, site_id AS siteId FROM work_centers WHERE id = ?`, [operation.workCenterId]
         )[0];
         if (!workCenter) throw new Error('مركز العمل المحدد غير موجود.');
+        assertWorkCenterEligible(this.ctx, operation.workCenterId, {
+          skillRequired: (operation as any).skillRequired,
+          operators: (operation as any).laborCount,
+        });
         if (workCenter.branchId && workCenter.branchId !== branchId) {
           throw new Error('مركز العمل لا يتبع فرع أمر الإنتاج.');
+        }
+        // Cross-factory work centers require an explicit transfer permission.
+        if (workCenter.siteId && siteId && workCenter.siteId !== siteId) {
+          if (!PermissionService.can(actor, 'manufacturing.workcenters.transfer')) {
+            throw new Error('مركز العمل يتبع مصنعًا آخر — نقله لأمر إنتاج هذا المصنع يتطلب صلاحية نقل مراكز العمل (manufacturing.workcenters.transfer).');
+          }
         }
         db.run(
           `INSERT INTO production_order_operations
@@ -543,11 +608,11 @@ export class ProductionOrdersModule {
           ]
         );
       });
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, 'إنشاء أمر إنتاج', 'MANUFACTURING', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ productId: input.productId, bomId: input.bomId, quantity: input.quantity })]
-      );
+      this.ctx.audit('إنشاء أمر إنتاج', id, { productId: input.productId, bomId: input.bomId, quantity: input.quantity }, {
+        entityType: 'PRODUCTION_ORDER',
+        siteId,
+        after: { productId: input.productId, bomId: input.bomId, quantity: input.quantity, status: 'PLANNED', approvalStatus },
+      });
     });
     const created = this.getProductionOrder(id);
     if (created.salesOrderId) this.syncLinkedSalesOrderStatus(created.salesOrderId);
@@ -556,7 +621,7 @@ export class ProductionOrdersModule {
 
   public async releaseOrder(id: string): Promise<ProductionOrder> {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    this.ctx.requireAction(MFG_PERM.release);
     const order = this.getProductionOrder(id);
     if (order.status !== 'PLANNED') throw new Error('لا يمكن إصدار أمر إنتاج إلا إذا كان مخططاً.');
     if (order.approvalStatus === 'PENDING') throw new Error('أمر الإنتاج بانتظار الاعتماد.');
@@ -568,13 +633,14 @@ export class ProductionOrdersModule {
         [now, id]
       );
       this.reserveMaterialsForOrder(db, order, now);
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, 'إصدار أمر إنتاج', 'MANUFACTURING', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ reserved: true })]
-      );
+      this.ctx.audit('إصدار أمر إنتاج', id, undefined, {
+        entityType: 'PRODUCTION_ORDER',
+        siteId: order.siteId,
+        before: { status: order.status, approvalStatus: order.approvalStatus },
+        after: { status: 'RELEASED', reserved: true },
+        approvalReference: order.approvedAt ? `PO-APPROVAL:${order.orderNumber}:${order.approvedAt}` : undefined,
+      });
     });
-    this.ctx.audit('إصدار أمر إنتاج', id, {});
     return this.getProductionOrder(id);
   }
 
@@ -585,7 +651,7 @@ export class ProductionOrdersModule {
    */
   public updateProductionOrder(id: string, input: UpdateProductionOrderDTO): ProductionOrder {
     this.ctx.guardWrites();
-    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    this.ctx.requireAction(MFG_PERM.update);
     const order = this.getProductionOrder(id);
     assertRowVersion(this.ctx.db, 'production_orders', id, input.expectedVersion);
     if (order.status !== 'PLANNED') throw new Error('لا يمكن تعديل أمر إنتاج إلا إذا كان مخططاً.');
@@ -615,14 +681,20 @@ export class ProductionOrdersModule {
     updates.push('updated_at = ?'); params.push(new Date().toISOString());
     params.push(id);
     this.ctx.db.run(`UPDATE production_orders SET ${updates.join(', ')} WHERE id = ?`, params);
-    this.ctx.audit('تعديل أمر إنتاج', id, { fields: Object.keys(input) });
-    return this.getProductionOrder(id);
+    const updated = this.getProductionOrder(id);
+    this.ctx.audit('تعديل أمر إنتاج', id, { fields: Object.keys(input) }, {
+      entityType: 'PRODUCTION_ORDER',
+      siteId: updated.siteId ?? order.siteId,
+      before: { priority: order.priority, startDate: order.startDate, dueDate: order.dueDate, notes: order.notes },
+      after: { priority: updated.priority, startDate: updated.startDate, dueDate: updated.dueDate, notes: updated.notes },
+    });
+    return updated;
   }
 
   /** Send a planned order for approval (or re-request after rejection). */
   public requestOrderApproval(id: string): ProductionOrder {
     this.ctx.guardWrites();
-    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    this.ctx.requireAction(MFG_PERM.update);
     const order = this.getProductionOrder(id);
     if (order.status !== 'PLANNED') throw new Error('لا يمكن طلب اعتماد إلا لأمر مخطط.');
     if (order.approvalStatus === 'APPROVED') throw new Error('أمر الإنتاج معتمد بالفعل.');
@@ -631,41 +703,72 @@ export class ProductionOrdersModule {
       `UPDATE production_orders SET approval_status = 'PENDING', rejection_reason = NULL, updated_at = ? WHERE id = ?`,
       [new Date().toISOString(), id]
     );
-    this.ctx.audit('طلب اعتماد أمر إنتاج', id, {});
+    this.ctx.audit('طلب اعتماد أمر إنتاج', id, undefined, {
+      entityType: 'PRODUCTION_ORDER',
+      siteId: order.siteId,
+      before: { approvalStatus: order.approvalStatus },
+      after: { approvalStatus: 'PENDING' },
+    });
     return this.getProductionOrder(id);
   }
 
   /** Approve a pending order. The approver must differ from the creator. */
-  public approveProductionOrder(id: string): ProductionOrder {
+  public approveProductionOrder(id: string, overrideReason?: string): ProductionOrder {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.approve']);
+    const actor = this.ctx.requireAction(MFG_PERM.approve);
     const order = this.getProductionOrder(id);
     if (order.status !== 'PLANNED') throw new Error('لا يمكن اعتماد إلا أمراً مخططاً.');
     if (order.approvalStatus !== 'PENDING') throw new Error('لا يوجد طلب اعتماد بانتظار القرار.');
     if (order.createdBy && order.createdBy === actor.id) {
       throw new Error('لا يمكن اعتماد أمر إنتاج أنشأته بنفسك.');
     }
+    this.ctx.enforceSod({
+      recordType: MFG_SOD.orderApprove.recordType,
+      recordId: id,
+      duty: MFG_SOD.orderApprove.duty,
+      priors: [{ duty: MFG_SOD.orderCreate.duty, userId: order.createdBy }],
+      overrideReason,
+    });
     const now = new Date().toISOString();
     this.ctx.db.run(
       `UPDATE production_orders SET approval_status = 'APPROVED', approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?`,
       [actor.id, now, now, id]
     );
-    this.ctx.audit('اعتماد أمر إنتاج', id, { approvedBy: actor.id });
+    this.ctx.audit('اعتماد أمر إنتاج', id, { approvedBy: actor.id }, {
+      entityType: 'PRODUCTION_ORDER',
+      siteId: order.siteId,
+      before: { approvalStatus: order.approvalStatus, approvedBy: order.approvedBy ?? null },
+      after: { approvalStatus: 'APPROVED', approvedBy: actor.id, approvedAt: now },
+      approvalReference: `PO-APPROVAL:${order.orderNumber}:${now}`,
+    });
     return this.getProductionOrder(id);
   }
 
   /** Reject a pending approval request with a reason. */
   public rejectProductionOrder(id: string, reason?: string): ProductionOrder {
     this.ctx.guardWrites();
-    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.approve']);
+    this.ctx.requireAction(MFG_PERM.approve);
     const order = this.getProductionOrder(id);
     if (order.status !== 'PLANNED') throw new Error('لا يمكن رفض إلا أمراً مخططاً.');
     if (order.approvalStatus !== 'PENDING') throw new Error('لا يوجد طلب اعتماد بانتظار القرار.');
+    this.ctx.enforceSod({
+      recordType: MFG_SOD.orderApprove.recordType,
+      recordId: id,
+      duty: MFG_SOD.orderApprove.duty,
+      priors: [{ duty: MFG_SOD.orderCreate.duty, userId: order.createdBy }],
+      overrideReason: reason,
+    });
     this.ctx.db.run(
       `UPDATE production_orders SET approval_status = 'REJECTED', rejection_reason = ?, updated_at = ? WHERE id = ?`,
       [(reason || '').trim() || null, new Date().toISOString(), id]
     );
-    this.ctx.audit('رفض أمر إنتاج', id, { reason: reason || null });
+    this.ctx.audit('رفض أمر إنتاج', id, { reason: reason || null }, {
+      entityType: 'PRODUCTION_ORDER',
+      siteId: order.siteId,
+      before: { approvalStatus: order.approvalStatus },
+      after: { approvalStatus: 'REJECTED', rejectionReason: (reason || '').trim() || null },
+      reason: (reason || '').trim() || 'رفض اعتماد أمر إنتاج',
+    });
     return this.getProductionOrder(id);
   }
 
@@ -827,6 +930,7 @@ export class ProductionOrdersModule {
         referenceId: txId,
         createdBy: actorId,
         branchId: order.branchId || null,
+        accountMappingScope: this.getAccountMappingScope(order.id, material.productId),
         lines: [
           { accountCode: '1205', debit: totalCost, credit: 0 },
           { accountCode: '1104', debit: 0, credit: totalCost },
@@ -901,6 +1005,7 @@ export class ProductionOrdersModule {
       createdBy: actorId,
       branchId: order.branchId || null,
       companyId: order.companyId ?? undefined,
+      accountMappingScope: this.getAccountMappingScope(order.id, order.productId),
       lines: [
         { accountCode: '1104', debit: total, credit: 0, costCenterId: order.costCenterId ?? undefined },
         ...credits.map((line) => ({ accountCode: line.accountCode, debit: 0, credit: line.amount })),
@@ -954,7 +1059,12 @@ export class ProductionOrdersModule {
        )`,
       [now, now, id]
     );
-    this.ctx.audit('بدء أمر إنتاج', id, {});
+    this.ctx.audit('بدء أمر إنتاج', id, undefined, {
+      entityType: 'PRODUCTION_ORDER',
+      siteId: order.siteId,
+      before: { status: order.status },
+      after: { status: 'IN_PROGRESS' },
+    });
     const started = this.getProductionOrder(id);
     if (started.salesOrderId) this.syncLinkedSalesOrderStatus(started.salesOrderId);
     return started;
@@ -984,12 +1094,21 @@ export class ProductionOrdersModule {
     if (Number(blockers?.count || 0) > 0) {
       throw new Error('يجب إكمال العمليات السابقة أولاً.');
     }
+    assertHseWorkAuthorization(this.ctx, {
+      workCenterId: operation.workCenterId,
+      employeeId: operation.operatorId ?? undefined,
+    });
     const now = new Date().toISOString();
     this.ctx.db.run(
       `UPDATE production_order_operations SET status = 'IN_PROGRESS', started_at = COALESCE(started_at, ?), updated_at = ? WHERE id = ?`,
       [now, now, operationId]
     );
-    this.ctx.audit('تشغيل عملية إنتاج', operationId, {});
+    this.ctx.audit('تشغيل عملية إنتاج', operationId, undefined, {
+      entityType: 'PRODUCTION_OPERATION',
+      siteId: order.siteId,
+      before: { status: operation.status },
+      after: { status: 'IN_PROGRESS' },
+    });
     return this.getOperation(operationId);
   }
 
@@ -1005,13 +1124,30 @@ export class ProductionOrdersModule {
     const order = this.getProductionOrder(operation.orderId);
     if (order.status !== 'IN_PROGRESS') throw new Error('لا يمكن تخطي عملية إلا أثناء تنفيذ الأمر.');
     if (operation.status !== 'PENDING') throw new Error('يمكن تخطي العمليات بانتظار التشغيل فقط.');
+    // Mandatory inspection points cannot be skipped without an approved QC
+    // exception (a CONDITIONAL check) or a passing check recorded on the operation.
+    if (operation.qcPoints) {
+      if (!reason?.trim()) throw new Error('سبب تخطي عملية بها فحص إلزامي مطلوب.');
+      const approved = this.ctx.db.query<{ id: string }>(
+        `SELECT id FROM manufacturing_quality_checks
+         WHERE production_order_id = ? AND operation_id = ? AND result IN ('PASS', 'CONDITIONAL')
+         ORDER BY created_at DESC LIMIT 1`,
+        [operation.orderId, operationId]
+      )[0];
+      if (!approved) throw new Error('لا يمكن تخطي فحص إلزامي دون استثناء معتمد من الجودة.');
+    }
     const now = new Date().toISOString();
     this.ctx.db.run(
       `UPDATE production_order_operations SET status = 'SKIPPED', completed_at = ?, updated_at = ? WHERE id = ?`,
       [now, now, operationId]
     );
     this.advanceNextOperation(operation.orderId, now);
-    this.ctx.audit('تخطي عملية إنتاج', operationId, { reason: reason || null });
+    this.ctx.audit('تخطي عملية إنتاج', operationId, { reason: reason || null }, {
+      entityType: 'PRODUCTION_OPERATION',
+      before: { status: operation.status },
+      after: { status: 'SKIPPED' },
+      reason: (reason || '').trim() || 'تخطي عملية إنتاج',
+    });
     return this.getOperation(operationId);
   }
 
@@ -1061,7 +1197,7 @@ export class ProductionOrdersModule {
 
   public async completeOperation(operationId: string, actualMinutes: number): Promise<ProductionOrderOperation> {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
     const operation = this.ctx.db.query<ProductionOrderOperation>(
       `SELECT * FROM production_order_operations WHERE id = ?`,
       [operationId]
@@ -1096,13 +1232,13 @@ export class ProductionOrdersModule {
          )`,
         [now, now, operation.orderId]
       );
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, 'إكمال عملية إنتاج', 'MANUFACTURING', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, operationId, JSON.stringify({ actualMinutes })]
-      );
+      this.ctx.audit('إكمال عملية إنتاج', operationId, { actualMinutes }, {
+        entityType: 'PRODUCTION_OPERATION',
+        siteId: order.siteId,
+        before: { status: operation.status, actualMinutes: operation.actualMinutes ?? 0 },
+        after: { status: 'COMPLETED', actualMinutes },
+      });
     });
-    this.ctx.audit('إكمال عملية إنتاج', operationId, { actualMinutes });
     return this.getOperation(operationId);
   }
 
@@ -1113,9 +1249,9 @@ export class ProductionOrdersModule {
    * only issues the remaining proportional share, so actual consumption —
    * not the plan — drives stock and cost.
    */
-  public async consumeMaterial(materialId: string, quantity: number): Promise<ProductionOrderMaterial> {
+  public async consumeMaterial(materialId: string, quantity: number, options?: ConsumeMaterialOptions): Promise<ProductionOrderMaterial> {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
+    const actor = this.ctx.requireAction(MFG_PERM.issueMaterials);
     const material = this.ctx.db.query<ProductionOrderMaterial>(
       `SELECT * FROM production_order_materials WHERE id = ?`,
       [materialId]
@@ -1126,24 +1262,73 @@ export class ProductionOrdersModule {
       throw new Error('لا يمكن صرف مواد إلا أثناء تنفيذ أو إصدار الأمر.');
     }
     if (!Number.isFinite(quantity) || quantity < 0) throw new Error('كمية الصرف يجب أن تكون رقماً غير سالب.');
-    const consumed = Math.min(material.plannedQty, material.consumedQty + quantity);
+    if (!order.warehouseId) throw new Error('أمر الإنتاج غير مرتبط بمخزن.');
+
+    // Operation / work center identity (must belong to this order).
+    if (options?.operationId) {
+      const op = this.ctx.db.query<{ workCenterId: string | null }>(
+        'SELECT work_center_id AS workCenterId FROM production_order_operations WHERE id = ? AND order_id = ?',
+        [options.operationId, order.id],
+      )[0];
+      if (!op) throw new Error('العملية المحددة لا تتبع أمر الإنتاج.');
+      if (options.workCenterId && op.workCenterId && op.workCenterId !== options.workCenterId) {
+        throw new Error('مركز العمل المحدد لا يطابق عملية الصرف.');
+      }
+    }
+    // Barcode identity: a scanned code that resolves to another product is rejected.
+    if (options?.barcode?.trim()) {
+      const byBarcode = this.ctx.db.query<{ id: string }>('SELECT id FROM products WHERE barcode = ? LIMIT 1', [options.barcode.trim()])[0];
+      if (byBarcode && byBarcode.id !== material.productId) throw new Error('الباركود الممسوح يخص منتجًا آخر غير هذه الخامة.');
+    }
+
+    const movement = this.resolveMovementContext(material, order, options, options?.backflush ? 'BACKFLUSH' : 'ISSUE', quantity);
+    if (movement.expiryDate && movement.expiryDate.slice(0, 10) < localDateString()) {
+      throw new Error(`الدفعة ${movement.lotRef ?? ''} منتهية الصلاحية (${movement.expiryDate.slice(0, 10)}) — لا يمكن صرفها.`);
+    }
+
+    const remaining = Math.max(0, Number(material.plannedQty) - Number(material.consumedQty));
+    let consumed: number;
+    if (quantity > remaining + 1e-6) {
+      if (!options) {
+        // Legacy behaviour kept for existing callers: silent clamp to planned.
+        consumed = Math.min(material.plannedQty, material.consumedQty + quantity);
+      } else if (options.overrideReason?.trim() && PermissionService.can(actor, 'manufacturing.orders.approve')) {
+        consumed = material.consumedQty + quantity;
+      } else {
+        throw new Error('تجاوز الكمية المخططة يتطلب اعتمادًا (manufacturing.orders.approve) ومبررًا للتجاوز.');
+      }
+    } else {
+      consumed = material.consumedQty + quantity;
+    }
     const issueQty = Math.round((consumed - material.consumedQty) * 1e6) / 1e6;
     const status: ProductionMaterialStatus = consumed >= material.plannedQty ? 'CONSUMED' : 'ISSUED';
-    if (!order.warehouseId) throw new Error('أمر الإنتاج غير مرتبط بمخزن.');
     const now = new Date().toISOString();
     await this.ctx.db.executeDurableTransaction(async (db) => {
       if (issueQty > 0) {
         this.issueMaterialStock(db, actor.id, order, material, issueQty, now, 'صرف مواد إنتاج');
+        this.insertMaterialMovement(db, {
+          orderId: order.id, materialId, movementType: options?.backflush ? 'BACKFLUSH' : 'ISSUE',
+          operationId: options?.operationId ?? null, workCenterId: options?.workCenterId ?? null,
+          warehouseId: movement.warehouseId, locationId: movement.locationId, lotRef: movement.lotRef,
+          serialRef: options?.serialRef?.trim() || null, barcode: options?.barcode?.trim() || null,
+          expiryDate: movement.expiryDate, quantity: issueQty, unitCost: movement.unitCost,
+          idempotencyKey: movement.idempotencyKey, notes: options?.notes?.trim() || null, actorId: actor.id,
+        });
       }
       db.run(
         `UPDATE production_order_materials SET consumed_qty = ?, status = ?, updated_at = ? WHERE id = ?`,
         [consumed, status, now, materialId]
       );
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, 'صرف مواد إنتاج', 'MANUFACTURING', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, materialId, JSON.stringify({ quantity: issueQty, consumed })]
-      );
+      this.ctx.audit('صرف مواد إنتاج', materialId, {
+        quantity: issueQty, consumed, lot: movement.lotRef, warehouseId: movement.warehouseId, override: Boolean(options?.overrideReason),
+      }, {
+        entityType: 'PRODUCTION_ORDER_MATERIAL',
+        siteId: order.siteId,
+        before: { consumedQty: material.consumedQty, status: material.status },
+        after: { consumedQty: consumed, status },
+        reason: options?.overrideReason?.trim() || undefined,
+        approvalReference: options?.overrideReason?.trim() ? `MATERIAL-OVERRIDE:${materialId}` : undefined,
+      });
     });
     return this.ctx.db.query<ProductionOrderMaterial>(
       `SELECT m.*, p.name AS product_name
@@ -1154,13 +1339,179 @@ export class ProductionOrdersModule {
     )[0];
   }
 
+  /** Resolves warehouse/location/lot (FEFO when no lot is given)/idempotency for one movement. */
+  private resolveMovementContext(
+    material: ProductionOrderMaterial,
+    order: ProductionOrder,
+    options: ConsumeMaterialOptions | ReturnMaterialOptions | undefined,
+    movementType: string,
+    quantity: number,
+  ): { warehouseId: string; locationId: string | null; lotRef: string | null; expiryDate: string | null; idempotencyKey: string; unitCost: number } {
+    const warehouseId = (options as any)?.warehouseId?.trim() || order.warehouseId!;
+    const warehouse = this.ctx.db.query<{ branchId: string | null }>(
+      'SELECT branch_id AS branchId FROM warehouses WHERE id = ?', [warehouseId],
+    )[0];
+    if (!warehouse) throw new Error('المخزن المحدد غير موجود.');
+    if (warehouse.branchId && order.branchId && warehouse.branchId !== order.branchId) {
+      throw new Error('المخزن المحدد لا يتبع فرع أمر الإنتاج.');
+    }
+    const locationId = (options as any)?.locationId?.trim() || null;
+    if (locationId) {
+      const location = this.ctx.db.query<{ id: string }>(
+        'SELECT id FROM warehouse_locations WHERE id = ? AND warehouse_id = ?', [locationId, warehouseId],
+      )[0];
+      if (!location) throw new Error('الموقع التخزيني المحدد لا يتبع المخزن.');
+    }
+    let lotRef = (options as any)?.lotRef?.trim() || null;
+    let expiryDate = (options as ConsumeMaterialOptions)?.expiryDate?.trim() || null;
+    let unitCost = 0;
+    if (lotRef) {
+      try {
+        const batch = this.ctx.db.query<{ expiry: string | null; cost: number }>(
+          'SELECT expiry_date AS expiry, COALESCE(cost_price, 0) AS cost FROM product_batches WHERE batch_number = ? AND product_id = ? LIMIT 1',
+          [lotRef, material.productId],
+        )[0];
+        if (batch?.expiry) expiryDate = expiryDate || batch.expiry;
+        unitCost = Number(batch?.cost) || 0;
+      } catch { /* batches table optional */ }
+    } else {
+      // FEFO: earliest-expiring batch with stock in this warehouse.
+      try {
+        const batch = this.ctx.db.query<{ lot: string; expiry: string | null; cost: number }>(
+          `SELECT batch_number AS lot, expiry_date AS expiry, COALESCE(cost_price, 0) AS cost FROM product_batches
+           WHERE product_id = ? AND quantity > 0 AND (warehouse_id = ? OR warehouse_id IS NULL)
+           ORDER BY CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END, expiry_date LIMIT 1`,
+          [material.productId, warehouseId],
+        )[0];
+        if (batch?.lot) { lotRef = batch.lot; expiryDate = expiryDate || batch.expiry; unitCost = Number(batch.cost) || 0; }
+      } catch { /* FEFO only when batches exist */ }
+    }
+    if (expiryDate && expiryDate.slice(0, 10) < localDateString()) {
+      throw new Error(`الدفعة ${lotRef ?? ''} منتهية الصلاحية (${expiryDate.slice(0, 10)}) — لا يمكن صرفها.`);
+    }
+    const idempotencyKey = (options as any)?.idempotencyKey?.trim()
+      || `${material.id}:${movementType}:${quantity}:${uuidv4().replace(/-/g, '').slice(0, 8)}`;
+    return { warehouseId, locationId, lotRef, expiryDate, idempotencyKey, unitCost };
+  }
+
+  /** Append-only movement row: the document identity of every issued/returned quantity. */
+  private insertMaterialMovement(db: { run: (sql: string, params?: unknown[]) => void }, input: {
+    orderId: string; materialId: string; movementType: 'ISSUE' | 'RETURN' | 'DAMAGE' | 'LOSS' | 'BACKFLUSH';
+    operationId: string | null; workCenterId: string | null; warehouseId: string; locationId: string | null;
+    lotRef: string | null; serialRef: string | null; barcode: string | null; expiryDate: string | null;
+    quantity: number; unitCost: number; idempotencyKey: string; notes: string | null; actorId: string;
+  }): void {
+    const duplicate = this.ctx.db.query<{ id: string }>(
+      'SELECT id FROM production_material_movements WHERE idempotency_key = ?', [input.idempotencyKey],
+    )[0];
+    if (duplicate) throw new Error('تم تسجيل نفس سند الصرف مسبقًا (منع التكرار) — تحقق من المستند قبل إعادة الترصيد.');
+    db.run(
+      `INSERT INTO production_material_movements
+        (id, order_id, material_id, movement_type, operation_id, work_center_id, warehouse_id, location_id,
+         lot_ref, serial_ref, barcode, expiry_date, quantity, unit_cost, total_cost, idempotency_key, notes, actor_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [`pmm_${uuidv4().replace(/-/g, '').slice(0, 12)}`, input.orderId, input.materialId, input.movementType,
+        input.operationId, input.workCenterId, input.warehouseId, input.locationId, input.lotRef, input.serialRef,
+        input.barcode, input.expiryDate, input.quantity, input.unitCost,
+        Math.round(input.quantity * input.unitCost * 100) / 100, input.idempotencyKey, input.notes, input.actorId,
+        new Date().toISOString()],
+    );
+  }
+
+  /** Material movements of one order (document trail: warehouse, lot, operation, actor…). */
+  public getMaterialMovements(orderId: string): Array<Record<string, unknown>> {
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.manage', 'manufacturing.orders.view']);
+    const order = this.getProductionOrder(orderId);
+    this.ctx.branchAccess.requireBranchAccess(order.branchId, actor);
+    return this.ctx.db.query<any>(
+      `SELECT mm.id, mm.movement_type AS movementType, mm.warehouse_id AS warehouseId, mm.location_id AS locationId,
+              mm.lot_ref AS lotRef, mm.serial_ref AS serialRef, mm.barcode, mm.expiry_date AS expiryDate,
+              mm.quantity, mm.unit_cost AS unitCost, mm.total_cost AS totalCost, mm.notes,
+              mm.operation_id AS operationId, mm.work_center_id AS workCenterId, wc.name AS workCenterName,
+              p.name AS materialName, mm.actor_id AS actorId, mm.created_at AS createdAt
+       FROM production_material_movements mm
+       LEFT JOIN products p ON p.id = (SELECT product_id FROM production_order_materials WHERE id = mm.material_id)
+       LEFT JOIN work_centers wc ON wc.id = mm.work_center_id
+       WHERE mm.order_id = ? ORDER BY mm.created_at DESC LIMIT 500`,
+      [orderId],
+    );
+  }
+
+  /** Damaged / lost issued material (no stock return, cost stays on the order, documented). */
+  public async recordMaterialLoss(materialId: string, quantity: number, kind: 'DAMAGE' | 'LOSS', notes?: string): Promise<ProductionOrderMaterial> {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
+    if (kind !== 'DAMAGE' && kind !== 'LOSS') throw new Error('نوع الفقد غير صالح.');
+    if (!notes?.trim()) throw new Error('توثيق سبب التلف أو الفقد مطلوب.');
+    const material = this.ctx.db.query<ProductionOrderMaterial>('SELECT * FROM production_order_materials WHERE id = ?', [materialId])[0];
+    if (!material) throw new Error('مادة أمر الإنتاج غير موجودة.');
+    const order = this.getProductionOrder(material.orderId);
+    const available = Math.round(((Number(material.consumedQty) || 0) - (Number(material.returnedQty) || 0)) * 1e6) / 1e6;
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > available + 1e-6) {
+      throw new Error(`كمية التلف/الفقد يجب أن تكون بين صفر والصافي المصروف (${available}).`);
+    }
+    const lastIssue = this.ctx.db.query<{ lotRef: string | null; warehouseId: string | null; unitCost: number }>(
+      `SELECT lot_ref AS lotRef, warehouse_id AS warehouseId, unit_cost AS unitCost
+       FROM production_material_movements WHERE material_id = ? AND movement_type IN ('ISSUE','BACKFLUSH')
+       ORDER BY created_at DESC LIMIT 1`, [materialId],
+    )[0];
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      this.insertMaterialMovement(db, {
+        orderId: order.id, materialId, movementType: kind,
+        operationId: null, workCenterId: null,
+        warehouseId: lastIssue?.warehouseId ?? order.warehouseId ?? '',
+        locationId: null, lotRef: lastIssue?.lotRef ?? null, serialRef: null, barcode: null, expiryDate: null,
+        quantity, unitCost: Number(lastIssue?.unitCost) || 0,
+        idempotencyKey: `${materialId}:${kind}:${quantity}:${Date.now()}`,
+        notes: notes.trim(), actorId: actor.id,
+      });
+      this.ctx.audit(kind === 'DAMAGE' ? 'تسجيل خامة تالفة' : 'تسجيل خامة فاقدة', materialId, {
+        quantity, notes: notes.trim(), orderId: order.id,
+      }, {
+        entityType: 'PRODUCTION_ORDER_MATERIAL',
+        siteId: order.siteId,
+        reason: notes.trim() || undefined,
+      });
+    });
+    return this.ctx.db.query<ProductionOrderMaterial>(
+      `SELECT m.*, p.name AS product_name FROM production_order_materials m LEFT JOIN products p ON p.id = m.product_id WHERE m.id = ?`, [materialId],
+    )[0];
+  }
+
+  /** Backflush: issues the remaining expected quantity of every material for the produced share. */
+  public async backflushOrderMaterials(orderId: string): Promise<{ issued: number; skipped: number }> {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
+    const order = this.getProductionOrder(orderId);
+    this.ctx.branchAccess.requireBranchAccess(order.branchId, actor);
+    if (order.status !== 'IN_PROGRESS' && order.status !== 'RELEASED') throw new Error('Backflush متاح لأوامر الإصدار/التنفيذ فقط.');
+    const ordered = Number(order.quantity) || 0;
+    const producedShare = ordered > 0 ? Math.min(1, (Number(order.producedQty) || 0) / ordered) : 0;
+    let issued = 0; let skipped = 0;
+    for (const material of order.materials) {
+      const net = (Number(material.consumedQty) || 0) - (Number(material.returnedQty) || 0);
+      const target = Math.round((Number(material.plannedQty) || 0) * producedShare * 1e6) / 1e6;
+      const remaining = Math.round((target - net) * 1e6) / 1e6;
+      if (remaining <= 1e-6) { skipped += 1; continue; }
+      try {
+        await this.consumeMaterial(material.id, remaining, {
+          backflush: true,
+          notes: `Backflush تلقائي — نسبة الإنتاج ${Math.round(producedShare * 100)}%`,
+          idempotencyKey: `${material.id}:BACKFLUSH:${orderId}:${producedShare}`,
+        });
+        issued += 1;
+      } catch { skipped += 1; }
+    }
+    return { issued, skipped };
+  }
+
   /**
    * Return issued-but-unused material from the production line back to the
    * warehouse. consumed_qty stays gross-issued so proportional auto-issuance
    * in completeOrder is unaffected; returned_qty tracks the unused share and
    * the credit transaction (PRODUCTION_MATERIAL_RETURN) reduces order cost.
    */
-  public async returnMaterial(materialId: string, quantity: number, notes?: string): Promise<ProductionOrderMaterial> {
+  public async returnMaterial(materialId: string, quantity: number, notes?: string, options?: ReturnMaterialOptions): Promise<ProductionOrderMaterial> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
     const material = this.ctx.db.query<ProductionOrderMaterial>(
@@ -1191,14 +1542,17 @@ export class ProductionOrdersModule {
       this.ctx.db.query<{ costPrice: number }>(`SELECT cost_price AS costPrice FROM products WHERE id = ?`, [material.productId])[0]?.costPrice || 0
     ) / 100;
     const unitCost = avgCost > 0 ? avgCost : fallbackCost;
+    // Every returned quantity goes back to a real warehouse/location and a lot.
+    const returnMovement = this.resolveMovementContext(material, order, options, 'RETURN', returnQty);
+    const returnWarehouseId = returnMovement.warehouseId;
 
     await this.ctx.db.executeDurableTransaction(async (db) => {
       db.run(
         `UPDATE warehouse_stock SET quantity_m2 = quantity_m2 + ?, last_updated = ? WHERE warehouse_id = ? AND product_id = ?`,
-        [returnQty, now, order.warehouseId, material.productId]
+        [returnQty, now, returnWarehouseId, material.productId]
       );
       InventoryLocationStockService.receive(db, {
-        warehouseId: order.warehouseId!,
+        warehouseId: returnWarehouseId,
         productId: material.productId,
         quantity: returnQty,
         actorId: actor.id,
@@ -1209,7 +1563,7 @@ export class ProductionOrdersModule {
       db.run(
         `INSERT INTO inventory_transactions (id, transaction_number, type, product_id, warehouse_id, quantity_m2, boxes_count, unit_cost, total_cost, reference_type, reference_id, notes, performed_by, created_at)
          VALUES (?, ?, 'ADJUSTMENT_ADD', ?, ?, ?, 0, ROUND(?*100), ROUND(?*100), 'PRODUCTION_MATERIAL_RETURN', ?, ?, ?, ?)`,
-        [txId, txNumber, material.productId, order.warehouseId, returnQty,
+        [txId, txNumber, material.productId, returnWarehouseId, returnQty,
          unitCost, returnQty * unitCost,
          order.id, notes?.trim() || 'مرتجع مواد من أمر إنتاج', actor.id, now]
       );
@@ -1225,6 +1579,7 @@ export class ProductionOrdersModule {
           referenceId: txId,
           createdBy: actor.id,
           branchId: order.branchId || null,
+          accountMappingScope: this.getAccountMappingScope(order.id, material.productId),
           lines: [
             { accountCode: '1104', debit: returnValue, credit: 0 },
             { accountCode: '1205', debit: 0, credit: returnValue },
@@ -1234,7 +1589,7 @@ export class ProductionOrdersModule {
       if (InventoryCostingService.costingMethod(db) === 'FIFO' && unitCost > 0) {
         InventoryCostingService.addLayer(db, {
           productId: material.productId,
-          warehouseId: order.warehouseId!,
+          warehouseId: returnWarehouseId,
           sourceTransactionId: txId,
           sourceType: 'PRODUCTION_MATERIAL_RETURN',
           sourceId: material.id,
@@ -1250,12 +1605,20 @@ export class ProductionOrdersModule {
         `UPDATE production_order_materials SET returned_qty = ?, status = ?, updated_at = ? WHERE id = ?`,
         [newReturned, status, now, materialId]
       );
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, 'مرتجع مواد إنتاج', 'MANUFACTURING', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, materialId,
-         JSON.stringify({ quantity: returnQty, orderId: order.id, notes: notes || null })]
-      );
+      this.ctx.audit('مرتجع مواد إنتاج', materialId, { quantity: returnQty, orderId: order.id, notes: notes || null }, {
+        entityType: 'PRODUCTION_ORDER_MATERIAL',
+        siteId: order.siteId,
+        before: { returnedQty: material.returnedQty, status: material.status },
+        after: { returnedQty: newReturned, status },
+        reason: notes?.trim() || undefined,
+      });
+      this.insertMaterialMovement(db, {
+        orderId: order.id, materialId, movementType: 'RETURN',
+        operationId: null, workCenterId: null, warehouseId: returnWarehouseId,
+        locationId: returnMovement.locationId, lotRef: returnMovement.lotRef, serialRef: null, barcode: null,
+        expiryDate: returnMovement.expiryDate, quantity: returnQty, unitCost,
+        idempotencyKey: returnMovement.idempotencyKey, notes: notes?.trim() || null, actorId: actor.id,
+      });
     });
     return this.ctx.db.query<ProductionOrderMaterial>(
       `SELECT m.*, p.name AS product_name
@@ -1275,7 +1638,7 @@ export class ProductionOrdersModule {
    */
   public async completeOrder(id: string, outputQuantity?: number, details?: ProductionReceiptDetails): Promise<ProductionOrder> {
     this.ctx.guardWrites();
-    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
+    const actor = this.ctx.requireAction(MFG_PERM.receive);
     const order = this.getProductionOrder(id);
     if (order.status !== 'IN_PROGRESS') throw new Error('لا يمكن إكمال أمر إنتاج إلا أثناء تنفيذه.');
     const orderedQty = Number(order.quantity) || 0;
@@ -1291,10 +1654,20 @@ export class ProductionOrdersModule {
     // reworked units came off the line too (they consumed materials) but never
     // become sellable stock — they are recorded as scrap / rework instead.
     const totalProduced = batchQty + rejectedQty + reworkQty;
-    if (totalProduced - remaining > 1e-6) {
-      throw new Error('إجمالي الكمية المنتجة (سليمة + مرفوضة + إعادة تشغيل) تتجاوز الكمية المتبقية من الأمر.');
+    const overflow = Math.round((totalProduced - remaining) * 1e6) / 1e6;
+    let overridden = false;
+    if (overflow > 1e-6) {
+      const overrideReason = details?.overrideReason?.trim() || '';
+      if (!overrideReason || !PermissionService.can(actor, 'manufacturing.orders.approve')) {
+        throw new Error('إجمالي الكمية المنتجة (سليمة + مرفوضة + إعادة تشغيل) تتجاوز الكمية المتبقية من الأمر — التجاوز يتطلب صلاحية اعتماد ومبررًا موثقًا.');
+      }
+      const maxOverflow = Math.max(1e-6, Math.round(orderedQty * 0.05 * 1e6) / 1e6);
+      if (overflow > maxOverflow + 1e-6) {
+        throw new Error(`تجاوز الكمية المسموح به 5% كحد أقصى (${maxOverflow})؛ المطلوب الزائد ${overflow}.`);
+      }
+      overridden = true;
     }
-    const effectiveBatch = Math.min(batchQty, remaining);
+    const effectiveBatch = overridden ? batchQty : Math.min(batchQty, remaining);
     const newProduced = Math.round((alreadyProduced + totalProduced) * 1e6) / 1e6;
     const fullyProduced = newProduced >= orderedQty - 1e-6;
     // Workflow gate: the final receipt cannot close an order whose routing is still open.
@@ -1305,15 +1678,44 @@ export class ProductionOrdersModule {
       }
     }
     const now = new Date().toISOString();
-    const warehouseId = order.warehouseId;
+    let warehouseId = order.warehouseId;
+    const requestedWarehouse = details?.warehouseId?.trim();
+    if (requestedWarehouse) {
+      const wh = this.ctx.db.query<{ branchId: string | null; isActive: number }>(
+        'SELECT branch_id AS branchId, is_active AS isActive FROM warehouses WHERE id = ?', [requestedWarehouse],
+      )[0];
+      if (!wh) throw new Error('المخزن المحدد غير موجود.');
+      if (!Number(wh.isActive)) throw new Error('المخزن المحدد غير نشط.');
+      if (wh.branchId && order.branchId && wh.branchId !== order.branchId) throw new Error('المخزن المحدد لا يتبع فرع أمر الإنتاج.');
+      warehouseId = requestedWarehouse;
+    }
     if (!warehouseId) throw new Error('أمر الإنتاج غير مرتبط بمخزن.');
+    const locationId = details?.locationId?.trim() || null;
+    if (locationId) {
+      const location = this.ctx.db.query<{ id: string }>(
+        'SELECT id FROM warehouse_locations WHERE id = ? AND warehouse_id = ?', [locationId, warehouseId],
+      )[0];
+      if (!location) throw new Error('الموقع التخزيني المحدد لا يتبع المخزن.');
+    }
+    const receiptKey = details?.idempotencyKey?.trim() || null;
+    if (receiptKey && this.ctx.db.query<{ key: string }>('SELECT receipt_key AS key FROM production_receipt_keys WHERE receipt_key = ?', [receiptKey])[0]) {
+      throw new Error('تم تسجيل نفس عملية الاستلام مسبقًا (منع التكرار) — لا تُعد الإرسال.');
+    }
+    const serialNumbers = [...new Set((details?.serialNumbers ?? []).map((s) => s.trim()).filter(Boolean))];
+    for (const serial of serialNumbers) {
+      if (this.ctx.db.query<{ id: string }>('SELECT id FROM manufacturing_serial_numbers WHERE serial_number = ?', [serial])[0]) {
+        throw new Error(`الرقم التسلسلي «${serial}» مستخدم بالفعل.`);
+      }
+    }
     await this.ctx.db.executeDurableTransaction(async (db) => {
       // Issue materials proportionally to cumulative produced share:
       // target consumed = planned × (produced / ordered). Manual issuances
       // already deducted their share, so only the positive delta is issued.
       for (const material of order.materials) {
+        // An approved over-receipt never over-issues materials beyond the BOM plan.
+        const progressBase = Math.min(newProduced, orderedQty);
         const targetConsumed = orderedQty > 0
-          ? Math.round(material.plannedQty * (newProduced / orderedQty) * 1e6) / 1e6
+          ? Math.round(material.plannedQty * (progressBase / orderedQty) * 1e6) / 1e6
           : material.plannedQty;
         const issueQty = Math.round(Math.max(0, targetConsumed - material.consumedQty) * 1e6) / 1e6;
         if (issueQty <= 0) continue;
@@ -1368,7 +1770,8 @@ export class ProductionOrdersModule {
         quantity: effectiveBatch,
         actorId: actor.id,
         reason: 'استلام منتج مصنّع',
-      });
+        ...(locationId ? { locationId } : {}),
+      } as any);
       const finishedTxId = `itx_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
       const finishedTxNumber = db.nextNumber('INV');
       db.run(
@@ -1390,6 +1793,7 @@ export class ProductionOrdersModule {
           referenceId: finishedTxId,
           createdBy: actor.id,
           branchId: order.branchId || null,
+          accountMappingScope: this.getAccountMappingScope(order.id, order.productId),
           lines: [
             { accountCode: '1104', debit: receiptValue, credit: 0 },
             { accountCode: '1205', debit: 0, credit: receiptValue },
@@ -1414,12 +1818,12 @@ export class ProductionOrdersModule {
         `INSERT INTO product_batches
           (id, product_id, warehouse_id, batch_number, tone_shade, caliber,
            production_date, received_date, quantity_m2, quantity_remaining_m2,
-           production_order_id, created_by, created_at)
-         VALUES (?, ?, ?, ?, '', '0', ?, ?, ?, ?, ?, ?, ?)`,
+           production_order_id, created_by, created_at, quality_certificate_ref)
+         VALUES (?, ?, ?, ?, '', '0', ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           batchId, order.productId, warehouseId,
           batchNumber, now.slice(0, 10), now.slice(0, 10), effectiveBatch, effectiveBatch,
-          id, actor.id, now,
+          id, actor.id, now, details?.certificateRef?.trim() || null,
         ]
       );
       // Link every not-yet-attributed material issue of this order to the
@@ -1431,6 +1835,60 @@ export class ProductionOrdersModule {
         [batchId, id]
       );
 
+      // Serial master records for serialized products (one per finished unit).
+      if (serialNumbers.length) {
+        const scopeRow = db.query<any>(
+          'SELECT branch_id AS branchId, site_id AS siteId, company_id AS companyId FROM production_orders WHERE id = ?', [id],
+        )[0];
+        for (const serial of serialNumbers) {
+          db.run(
+            `INSERT INTO manufacturing_serial_numbers
+              (id, serial_number, product_id, production_order_id, status, branch_id, site_id, company_id, produced_at)
+             VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?)`,
+            [`serial_${uuidv4().replace(/-/g, '').slice(0, 12)}`, serial, order.productId, id,
+              scopeRow?.branchId ?? null, scopeRow?.siteId ?? null, scopeRow?.companyId ?? null, now],
+          );
+        }
+      }
+      // Idempotency key claimed in the same transaction as the receipt.
+      if (receiptKey) {
+        db.run(
+          `INSERT INTO production_receipt_keys (receipt_key, order_id, batch_id) VALUES (?, ?, ?)`,
+          [receiptKey, id, batchId],
+        );
+      }
+      // Genealogy: the finished batch is linked to every material (with lot),
+      // completed operation and recorded serial that contributed to it.
+      try {
+        const materialMovements = db.query<any>(
+          `SELECT material_id AS materialId, lot_ref AS lotRef, quantity,
+                  operation_id AS operationId, work_center_id AS workCenterId
+           FROM production_material_movements
+           WHERE order_id = ? AND movement_type IN ('ISSUE', 'BACKFLUSH')`, [id],
+        );
+        const pushRow = (row: { sourceType: string; materialProductId?: string | null; lotRef?: string | null; quantity?: number | null; operationId?: string | null; workCenterId?: string | null; serialNumber?: string | null }) =>
+          db.run(
+            `INSERT INTO production_receipt_genealogy
+              (id, product_batch_id, production_order_id, receipt_tx_id, source_type, material_product_id,
+               lot_ref, quantity, operation_id, work_center_id, serial_number)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [`prg_${uuidv4().replace(/-/g, '').slice(0, 12)}`, batchId, id, finishedTxId, row.sourceType,
+              row.materialProductId ?? null, row.lotRef ?? null, row.quantity ?? null,
+              row.operationId ?? null, row.workCenterId ?? null, row.serialNumber ?? null],
+          );
+        for (const movement of materialMovements) {
+          const productId = db.query<any>('SELECT product_id AS p FROM production_order_materials WHERE id = ?', [movement.materialId])[0]?.p ?? null;
+          pushRow({ sourceType: 'MATERIAL', materialProductId: productId, lotRef: movement.lotRef, quantity: Number(movement.quantity) || 0, operationId: movement.operationId, workCenterId: movement.workCenterId });
+        }
+        for (const operation of db.query<any>(`SELECT id, work_center_id AS workCenterId FROM production_order_operations WHERE order_id = ? AND status = 'COMPLETED'`, [id])) {
+          pushRow({ sourceType: 'OPERATION', operationId: operation.id, workCenterId: operation.workCenterId });
+        }
+        for (const serial of serialNumbers) pushRow({ sourceType: 'SERIAL', serialNumber: serial });
+      } catch (genealogyError) {
+        // Genealogy must never block the stock/ledger posting of a valid receipt.
+        console.warn('[production] receipt genealogy skipped', genealogyError);
+      }
+
       // QC gate: BOMs flagged requires_final_qc park the received quantity in
       // production_qc_holds — it leaves sellable stock and batch availability
       // until a FINAL quality disposition accepts it.
@@ -1439,7 +1897,15 @@ export class ProductionOrdersModule {
           `SELECT requires_final_qc AS requiresFinalQc FROM bills_of_materials WHERE id = ?`, [order.bomId]
         )[0]?.requiresFinalQc || 0
       ) === 1;
-      if (requiresQc) {
+      // Any open mandatory inspection also keeps the output out of sellable
+      // stock, even when the BOM itself is not flagged requires_final_qc.
+      const openMandatoryInspection = Number(
+        db.query<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM manufacturing_quality_checks
+           WHERE production_order_id = ? AND result = 'PENDING'`, [order.id]
+        )[0]?.n || 0
+      ) > 0;
+      if (requiresQc || openMandatoryInspection) {
         this.holdOutputForQuality(db, actor.id, order, effectiveBatch, batchId, receiptUnitCost, now);
       }
 
@@ -1469,6 +1935,7 @@ export class ProductionOrdersModule {
               referenceId: checkId,
               createdBy: actor.id,
               branchId: order.branchId || null,
+              accountMappingScope: this.getAccountMappingScope(order.id, order.productId),
               lines: [
                 { accountCode: '5201', debit: scrapValue, credit: 0 },
                 { accountCode: '1205', debit: 0, credit: scrapValue },
@@ -1504,17 +1971,19 @@ export class ProductionOrdersModule {
           [now, now, id]
         );
         this.postCompletionCostToLedger(db, actor.id, order);
-        db.run(
-          `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-           VALUES (?, ?, ?, 'إكمال أمر إنتاج', 'MANUFACTURING', ?, ?)`,
-          [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ quantity: orderedQty, producedQty: newProduced, receivedQty: effectiveBatch, rejectedQty, reworkQty, warehouseId })]
-        );
+        this.ctx.audit('إكمال أمر إنتاج', id, { quantity: orderedQty, producedQty: newProduced, receivedQty: effectiveBatch, rejectedQty, reworkQty, warehouseId, overridden, overrideReason: overridden ? details?.overrideReason?.trim() ?? null : null }, {
+          entityType: 'PRODUCTION_ORDER',
+          siteId: order.siteId,
+          before: { status: order.status, producedQty: order.producedQty },
+          after: { status: 'COMPLETED', producedQty: newProduced },
+        });
       } else {
-        db.run(
-          `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-           VALUES (?, ?, ?, 'استلام إنتاج جزئي', 'MANUFACTURING', ?, ?)`,
-          [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id, JSON.stringify({ batchQty: effectiveBatch, producedQty: newProduced, rejectedQty, reworkQty, orderedQty, warehouseId })]
-        );
+        this.ctx.audit('استلام إنتاج جزئي', id, { batchQty: effectiveBatch, producedQty: newProduced, rejectedQty, reworkQty, orderedQty, warehouseId, overridden, overrideReason: overridden ? details?.overrideReason?.trim() ?? null : null }, {
+          entityType: 'PRODUCTION_ORDER',
+          siteId: order.siteId,
+          before: { status: order.status, producedQty: order.producedQty },
+          after: { status: order.status, producedQty: newProduced },
+        });
       }
     });
     const completedOrder = this.getProductionOrder(id);
@@ -1621,6 +2090,101 @@ export class ProductionOrdersModule {
   }
 
   /** QC-held quantities per order (HELD only) for inspection screens. */
+  /**
+   * Reverse a production receipt (correction/cancellation with a reverse
+   * voucher): only for an untouched batch (nothing consumed, no QC hold),
+   * posts a mirror inventory transaction and reverses the WIP→FG ledger entry,
+   * rolls the order progress back, and keeps the receipt key so the same
+   * voucher can never post twice.
+   */
+  public async reverseProductionReceipt(batchId: string, reason: string): Promise<ProductionOrder> {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAction(MFG_PERM.approve);
+    const why = reason?.trim();
+    if (!why) throw new Error('سبب العكس مطلوب.');
+    const batch = this.ctx.db.query<any>('SELECT * FROM product_batches WHERE id = ?', [batchId])[0];
+    if (!batch) throw new Error('دفعة الإنتاج غير موجودة.');
+    const orderId = batch.production_order_id;
+    if (!orderId) throw new Error('الدفعة غير مرتبطة بأمر إنتاج.');
+    const order = this.getProductionOrder(orderId);
+    if (order.branchId) this.ctx.branchAccess.requireBranchAccess(order.branchId, actor);
+    const qty = Math.round((Number(batch.quantity_m2) || 0) * 1e6) / 1e6;
+    const remaining = Math.round((Number(batch.quantity_remaining_m2 ?? qty)) * 1e6) / 1e6;
+    if (qty <= 0) throw new Error('الدفعة عُكست مسبقًا أو كميتها صفر.');
+    if (remaining < qty - 1e-6) throw new Error('لا يمكن عكس دفعة استُهلك جزء منها من المخزون.');
+    const warehouseId = batch.warehouse_id;
+    if (!warehouseId) throw new Error('الدفعة غير مرتبطة بمخزن.');
+    const held = Number(this.ctx.db.query<any>(
+      `SELECT COUNT(*) AS n FROM production_qc_holds WHERE production_order_id = ? AND status = 'HELD'`, [orderId])[0]?.n);
+    if (held > 0) throw new Error('حرّر حجز الجودة قبل عكس الاستلام.');
+    const stock = Number(this.ctx.db.query<any>(
+      'SELECT quantity_m2 FROM warehouse_stock WHERE warehouse_id = ? AND product_id = ?', [warehouseId, batch.product_id])[0]?.quantity_m2 || 0);
+    if (stock < qty - 1e-6) throw new Error('رصيد المخزن أقل من كمية الدفعة — عدّل المخزون أولًا.');
+    const receiptTxId = this.ctx.db.query<any>(
+      'SELECT receipt_tx_id AS txId FROM production_receipt_genealogy WHERE product_batch_id = ? AND receipt_tx_id IS NOT NULL LIMIT 1', [batchId],
+    )[0]?.txId ?? null;
+    const receiptTx = receiptTxId
+      ? this.ctx.db.query<any>('SELECT * FROM inventory_transactions WHERE id = ?', [receiptTxId])[0]
+      : null;
+    const unitCost = Number(receiptTx?.unit_cost ?? 0) / 100;
+    const layer = receiptTxId
+      ? this.ctx.db.query<any>(
+        'SELECT id, quantity_received AS quantityReceived, quantity_remaining AS quantityRemaining FROM inventory_cost_layers WHERE source_transaction_id = ?', [receiptTxId],
+      )[0]
+      : null;
+    if (layer && Number(layer.quantityRemaining) < Number(layer.quantityReceived) - 1e-6) {
+      throw new Error('لا يمكن عكس استلام استُهلك جزء من طبقته في FIFO — استخدم تسوية مخزنية.');
+    }
+    const now = new Date().toISOString();
+    await this.ctx.db.executeDurableTransaction(async (db) => {
+      db.run('UPDATE warehouse_stock SET quantity_m2 = quantity_m2 - ?, last_updated = ? WHERE warehouse_id = ? AND product_id = ?',
+        [qty, now, warehouseId, batch.product_id]);
+      InventoryLocationStockService.release(db, {
+        warehouseId, productId: batch.product_id, quantity: qty, actorId: actor.id, reason: 'عكس استلام إنتاج',
+      });
+      const txId = `itx_${uuidv4().replace(/-/g, '').slice(0, 12)}`;
+      const txNumber = db.nextNumber('INV');
+      db.run(
+        `INSERT INTO inventory_transactions (id, transaction_number, type, product_id, warehouse_id, quantity_m2, boxes_count, unit_cost, total_cost, reference_type, reference_id, notes, performed_by, created_at)
+         VALUES (?, ?, 'ADJUSTMENT_SUB', ?, ?, ?, 0, ROUND(?*100), ROUND(?*100), 'PRODUCTION_RECEIPT_REVERSAL', ?, ?, ?, ?)`,
+        [txId, txNumber, batch.product_id, warehouseId, qty, unitCost, qty * unitCost, orderId, why, actor.id, now],
+      );
+      new BusinessRecordSyncService(db).capture(db, 'inventory_transaction', txId, 'CREATE');
+      const value = Math.round(qty * unitCost * 100) / 100;
+      if (value > 0.004) {
+        postLedgerEntry(db.getDatabase(), {
+          date: localDateString(),
+          description: `عكس استلام إنتاج ${order.orderNumber}: ${qty} وحدة`,
+          referenceType: 'PRODUCTION_RECEIPT_REVERSAL',
+          referenceId: txId,
+          createdBy: actor.id,
+          branchId: order.branchId || null,
+          accountMappingScope: this.getAccountMappingScope(order.id, order.productId),
+          lines: [
+            { accountCode: '1104', debit: 0, credit: value },
+            { accountCode: '1205', debit: value, credit: 0 },
+          ],
+        });
+      }
+      if (layer) db.run('DELETE FROM inventory_cost_layers WHERE id = ?', [layer.id]);
+      db.run('UPDATE product_batches SET quantity_m2 = 0, quantity_remaining_m2 = 0 WHERE id = ?', [batchId]);
+      const produced = Math.max(0, Math.round((Number(order.producedQty) - qty) * 1e6) / 1e6);
+      if (produced >= Number(order.quantity) - 1e-6) {
+        db.run('UPDATE production_orders SET produced_qty = ?, updated_at = ? WHERE id = ?', [produced, now, orderId]);
+      } else {
+        db.run(`UPDATE production_orders SET produced_qty = ?, status = 'IN_PROGRESS', completed_at = NULL, updated_at = ? WHERE id = ?`, [produced, now, orderId]);
+      }
+      this.ctx.audit('عكس استلام إنتاج', batchId, { orderId, qty, reason: why, unitCost, reversalTxId: txId }, {
+        entityType: 'PRODUCTION_RECEIPT',
+        siteId: order.siteId,
+        before: { producedQty: order.producedQty },
+        after: { producedQty: produced },
+        reason: why,
+      });
+    });
+    return this.getProductionOrder(orderId);
+  }
+
   public getQcHeldQuantity(orderId: string): number {
     this.ctx.requireAny(['manufacturing.view', 'manufacturing.quality.view', 'manufacturing.orders.view']);
     const row = this.ctx.db.query<{ qty: number }>(
@@ -1737,14 +2301,12 @@ export class ProductionOrdersModule {
           ]
         );
       });
-      db.run(
-        `INSERT INTO audit_logs (id, user_id, user_name, action, module, record_id, new_values)
-         VALUES (?, ?, ?, 'إنشاء أمر إعادة عمل', 'MANUFACTURING', ?, ?)`,
-        [`aud_${uuidv4().substring(0, 8)}`, actor.id, actor.fullName, id,
-         JSON.stringify({ sourceOrderId: source.id, quantity, qualityCheckId: options?.qualityCheckId || null })]
-      );
+      this.ctx.audit('إنشاء أمر إعادة عمل', id, { sourceOrderId: source.id, quantity, qualityCheckId: options?.qualityCheckId || null }, {
+        entityType: 'PRODUCTION_ORDER',
+        siteId: source.siteId,
+        after: { sourceOrderId: source.id, quantity, status: 'PLANNED' },
+      });
     });
-    this.ctx.audit('إنشاء أمر إعادة عمل', id, { sourceOrderId: source.id, quantity });
     return this.getProductionOrder(id);
   }
 
@@ -1813,7 +2375,7 @@ export class ProductionOrdersModule {
 
   public async cancelOrder(id: string, reason?: string): Promise<ProductionOrder> {
     this.ctx.guardWrites();
-    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.execute']);
+    this.ctx.requireAction(MFG_PERM.update);
     const order = this.getProductionOrder(id);
     if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
       throw new Error('لا يمكن إلغاء أمر إنتاج مكتمل أو ملغى بالفعل.');
@@ -1826,7 +2388,13 @@ export class ProductionOrdersModule {
         [now, id]
       );
     });
-    this.ctx.audit('إلغاء أمر إنتاج', id, { reason: reason || null });
+    this.ctx.audit('إلغاء أمر إنتاج', id, { reason: reason || null }, {
+      entityType: 'PRODUCTION_ORDER',
+      siteId: order.siteId,
+      before: { status: order.status },
+      after: { status: 'CANCELLED' },
+      reason: (reason || '').trim() || 'إلغاء أمر إنتاج',
+    });
     const cancelledOrder = this.getProductionOrder(id);
     if (cancelledOrder.salesOrderId) this.syncLinkedSalesOrderStatus(cancelledOrder.salesOrderId);
     return cancelledOrder;
@@ -1977,13 +2545,67 @@ export class ProductionOrdersModule {
     );
   }
 
+  /**
+   * Make-to-order overview: every sales item (converted or not) with ordered,
+   * converted, produced and delivered quantities so partial conversions stay
+   * visible and are never duplicated.
+   */
+  public getSalesOrderProductionOverview(siteId?: string): SalesOrderProductionOverviewRow[] {
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.orders.create']);
+    const scope = this.ctx.branchAccess.sqlScope('so.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'so', false);
+    const siteClause = site ? ` AND ${site.clause}` : '';
+    const rows = this.ctx.db.query<any>(
+      `SELECT oi.id AS orderItemId, oi.order_id AS salesOrderId, so.order_number AS salesOrderNumber,
+              so.customer_id AS customerId, c.name AS customerName,
+              oi.product_id AS productId, oi.product_name AS productName, p.sell_unit AS unit,
+              oi.quantity_m2 AS orderedQty, COALESCE(oi.delivered_m2, 0) AS deliveredQty,
+              so.status AS salesStatus, so.expected_delivery_date AS deliveryDate, so.warehouse_id AS warehouseId,
+              bom.bomId, bom.bomName, mr.id AS routeId, mr.code AS routeCode, mr.version AS routeVersion,
+              COALESCE((SELECT SUM(po.quantity) FROM production_orders po
+                        WHERE po.order_item_id = oi.id AND po.status != 'CANCELLED'), 0) AS convertedQty,
+              COALESCE((SELECT SUM(po.produced_qty) FROM production_orders po
+                        WHERE po.order_item_id = oi.id AND po.status != 'CANCELLED'), 0) AS producedQty,
+              (SELECT COUNT(*) FROM production_orders po
+               WHERE po.order_item_id = oi.id AND po.status IN ('PLANNED', 'RELEASED', 'IN_PROGRESS')) AS activeOrders,
+              (SELECT GROUP_CONCAT(po.order_number, ',') FROM production_orders po
+               WHERE po.order_item_id = oi.id AND po.status != 'CANCELLED') AS productionOrderNumbers
+       FROM order_items oi
+       JOIN orders so ON so.id = oi.order_id
+       LEFT JOIN customers c ON c.id = so.customer_id
+       LEFT JOIN products p ON p.id = oi.product_id
+       LEFT JOIN (
+         SELECT b.product_id, b.id AS bomId, b.name AS bomName
+         FROM bills_of_materials b
+         WHERE b.status = 'ACTIVE'
+           AND b.id = (
+             SELECT b2.id FROM bills_of_materials b2
+             WHERE b2.product_id = b.product_id AND b2.status = 'ACTIVE'
+             ORDER BY b2.updated_at DESC, b2.created_at DESC LIMIT 1
+           )
+       ) bom ON bom.product_id = oi.product_id
+       LEFT JOIN manufacturing_bom_routes mbr ON mbr.bom_id = bom.bomId
+       LEFT JOIN manufacturing_routes mr ON mr.id = mbr.route_id AND mr.status = 'ACTIVE'
+       WHERE so.status NOT IN ('CANCELLED')
+         AND ${scope.clause}${siteClause}
+       ORDER BY so.date DESC, oi.id
+       LIMIT 500`,
+      [...scope.params, ...(site?.params ?? [])]
+    );
+    return rows.map((row) => ({
+      ...row,
+      productionOrderNumbers: row.productionOrderNumbers ? String(row.productionOrderNumbers).split(',') : [],
+      remainingQty: Math.max(0, (Number(row.orderedQty) || 0) - (Number(row.convertedQty) || 0)),
+    }));
+  }
+
   /** Create a production order from a sales order item (make-to-order). */
   public async createProductionOrderFromSalesItem(
     orderItemId: string,
     input: CreateProductionOrderFromSalesItemDTO = {}
   ): Promise<ProductionOrder> {
     this.ctx.guardWrites();
-    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    this.ctx.requireAction(MFG_PERM.create);
     const item = (await this.ctx.db.queryAsync<any>(
       `SELECT oi.id AS orderItemId, oi.order_id AS salesOrderId, oi.product_id AS productId,
               oi.quantity_m2 AS quantity, so.customer_id AS customerId, so.branch_id AS branchId,
@@ -1996,11 +2618,16 @@ export class ProductionOrdersModule {
     if (!item) throw new Error('عنصر أمر البيع غير موجود.');
     if (item.orderStatus === 'CANCELLED') throw new Error('لا يمكن إنتاج عنصر من أمر بيع ملغى.');
 
-    const existing = (await this.ctx.db.queryAsync<{ id: string }>(
-      `SELECT id FROM production_orders WHERE order_item_id = ? AND status != 'CANCELLED'`,
+    const orderedQty = Number(item.quantity) || 0;
+    const convertedQty = Number((await this.ctx.db.queryAsync<{ total: number }>(
+      `SELECT COALESCE(SUM(quantity), 0) AS total FROM production_orders
+       WHERE order_item_id = ? AND status != 'CANCELLED'`,
       [orderItemId]
-    ))[0];
-    if (existing) throw new Error('يوجد أمر إنتاج نشط مرتبط بهذا العنصر بالفعل.');
+    ))[0]?.total) || 0;
+    const remainingToConvert = Math.max(0, orderedQty - convertedQty);
+    if (remainingToConvert <= 1e-6) {
+      throw new Error('يوجد أمر إنتاج نشط مرتبط بهذا العنصر بالفعل — تم تحويل الكمية بالكامل.');
+    }
 
     let bomId = input.bomId;
     if (!bomId) {
@@ -2013,7 +2640,11 @@ export class ProductionOrdersModule {
       if (!bomId) throw new Error('لا توجد قائمة مواد (BOM) نشطة للمنتج المحدد.');
     }
 
-    const quantity = input.quantity ?? Number(item.quantity);
+    const quantity = input.quantity ?? remainingToConvert;
+    if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('كمية الإنتاج يجب أن تكون أكبر من صفر.');
+    if (quantity - remainingToConvert > 1e-6) {
+      throw new Error(`كمية الإنتاج تتجاوز المتبقي غير المحوّل من طلب البيع (${remainingToConvert}).`);
+    }
     return this.createProductionOrder({
       productId: item.productId,
       bomId,
@@ -2036,7 +2667,11 @@ export class ProductionOrdersModule {
 
   /** Audit trail for the order detail page — order events plus child
    *  operation/material events recorded against this order's children. */
-  public getAuditTrail(orderId: string): Array<{ id: string; action: string; userName: string | null; details: string | null; createdAt: string }> {
+  public getAuditTrail(orderId: string): Array<{
+    id: string; action: string; userName: string | null; details: string | null; createdAt: string;
+    oldValues: string | null; reason: string | null; source: string; status: string;
+    approvalReference: string | null; siteId: string | null; entityType: string | null;
+  }> {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view']);
     const order = this.getOrderInternal(orderId);
     if (!order) throw new Error('أمر الإنتاج غير موجود.');
@@ -2049,7 +2684,10 @@ export class ProductionOrdersModule {
     const recordIds = [orderId, ...childIds];
 
     return this.ctx.db.query<any>(
-      `SELECT id, action, user_name AS userName, new_values AS details, created_at AS createdAt
+      `SELECT id, action, user_name AS userName, new_values AS details, old_values AS oldValues,
+              reason, COALESCE(source, 'APP') AS source, COALESCE(status, 'SUCCESS') AS status,
+              approval_reference AS approvalReference, site_id AS siteId, entity_type AS entityType,
+              created_at AS createdAt
        FROM audit_logs WHERE module = 'MANUFACTURING' AND record_id IN (${recordIds.map(() => '?').join(',')})
        ORDER BY created_at ASC, rowid ASC`,
       recordIds
@@ -2058,6 +2696,13 @@ export class ProductionOrdersModule {
       action: r.action,
       userName: r.userName ?? null,
       details: r.details ?? null,
+      oldValues: r.oldValues ?? null,
+      reason: r.reason ?? null,
+      source: r.source,
+      status: r.status,
+      approvalReference: r.approvalReference ?? null,
+      siteId: r.siteId ?? null,
+      entityType: r.entityType ?? null,
       createdAt: r.createdAt,
     }));
   }

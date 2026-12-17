@@ -7,6 +7,9 @@ import type { TabProps } from './OverviewTab';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import { printQualityInspection } from '../../../../utils/manufacturing/printProductionDocs';
 import type { QualityCheck, QualityDefectCode } from '../../../../services/domains/manufacturing/ManufacturingService/types';
+import { QualityAdvancedPanel } from './quality/QualityAdvancedPanel';
+import { SourceGate } from '../ManufacturingSource';
+import { nextSubmitKey, resetSubmitKey } from '../../../../utils/manufacturing/submitKey';
 
 const INSPECTION_TYPES: Array<{ value: QualityCheck['inspectionType']; label: string }> = [
   { value: 'INCOMING', label: 'وارد' },
@@ -32,11 +35,12 @@ const EMPTY_CHECK_FORM = {
   quantityRejected: '', sampleSize: '', acceptNumber: '', rejectNumber: '', notes: '',
 };
 
-export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId, loadState }) => {
   const navigate = useNavigate();
   const can = usePermission();
   const canQuality = canManage || can('manufacturing.quality.manage');
   const canDisposition = canQuality || can('manufacturing.disposition.manage');
+  const createKeyRef = React.useRef('');
   const [form, setForm] = useState(EMPTY_CHECK_FORM);
   const [defectRows, setDefectRows] = useState<Array<{ defectCodeId: string; quantity: string }>>([]);
   const [dispositionForm, setDispositionForm] = useState<Record<string, { disposition: string; quantity: string }>>({});
@@ -52,6 +56,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
     event.preventDefault();
     try {
       await service.createQualityCheck({
+        idempotencyKey: nextSubmitKey(createKeyRef),
         productionOrderId: form.productionOrderId,
         operationId: form.operationId || undefined,
         inspectionType: form.inspectionType,
@@ -69,6 +74,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       });
       setForm(EMPTY_CHECK_FORM);
       setDefectRows([]);
+      resetSubmitKey(createKeyRef);
       toast.success('تم تسجيل فحص الجودة.');
       reload();
     } catch (error: unknown) {
@@ -150,9 +156,9 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
 
   const recordDisposition = async (check: QualityCheck) => {
     const entry = dispositionForm[check.id];
-    if (!entry?.disposition) return;
+    if (!entry?.disposition || entry.disposition === 'NONE') return;
     try {
-      await service.recordQualityDisposition(check.id, entry.disposition as QualityCheck['disposition'], Number(entry.quantity) || 0);
+      await service.recordQualityDisposition(check.id, entry.disposition as Exclude<QualityCheck['disposition'], 'NONE'>, Number(entry.quantity) || 0);
       toast.success('تم تسجيل قرار المعالجة.');
       reload();
     } catch (error: unknown) {
@@ -188,12 +194,14 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
           فتح نظام الجودة
         </button>
       </div>
+      <QualityAdvancedPanel service={service} data={data} reload={reload} canManage={canManage} toast={toast} siteId={siteId} canQuality={canQuality} />
     <div className="grid gap-3 lg:grid-cols-3">
       <div className="lg:col-span-2">
         <div className="mb-2 flex items-center gap-2">
           <ClipboardCheck className="h-4 w-4 text-primary" />
           <h3 className="text-sm font-black text-ink">فحوصات الجودة</h3>
         </div>
+        <SourceGate loadState={loadState} sources={['qualityChecks', 'orders']} compact>
         <DataTable
           ariaLabel="فحوصات الجودة"
           rows={data.qualityChecks}
@@ -279,6 +287,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
           ]}
           emptyTitle="لا توجد فحوصات جودة."
         />
+        </SourceGate>
       </div>
 
       {canQuality && (
@@ -304,10 +313,10 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
             );
           })()}
           <div className="grid grid-cols-2 gap-2">
-            <select value={form.inspectionType} onChange={(e) => setForm({ ...form, inspectionType: e.target.value })} className="rounded-lg border border-line px-2 py-1.5">
+            <select value={form.inspectionType} onChange={(e) => setForm({ ...form, inspectionType: e.target.value as typeof form.inspectionType })} className="rounded-lg border border-line px-2 py-1.5">
               {INSPECTION_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
-            <select value={form.result} onChange={(e) => setForm({ ...form, result: e.target.value })} className="rounded-lg border border-line px-2 py-1.5">
+            <select value={form.result} onChange={(e) => setForm({ ...form, result: e.target.value as typeof form.result })} className="rounded-lg border border-line px-2 py-1.5">
               {RESULTS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </select>
           </div>
@@ -357,6 +366,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
           <Tags className="h-4 w-4 text-primary" />
           <h3 className="text-sm font-black text-ink">أكواد العيوب</h3>
         </div>
+        <SourceGate loadState={loadState} sources={['defectCodes']} compact>
         <DataTable
           ariaLabel="أكواد العيوب"
           rows={data.defectCodes || []}
@@ -380,6 +390,7 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
           ]}
           emptyTitle="لا توجد أكواد عيوب — أضف أول كود."
         />
+        </SourceGate>
         {canQuality && (
           <form onSubmit={createDefect} className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
             <input required placeholder="الرمز" value={defectForm.code} onChange={(e) => setDefectForm({ ...defectForm, code: e.target.value })} className="w-28 rounded-lg border border-line px-2 py-1.5" />
@@ -414,10 +425,10 @@ export const QualityTab: React.FC<TabProps> = ({ service, data, reload, canManag
       >
         <div className="space-y-3 text-xs">
           <div className="grid gap-2 sm:grid-cols-2">
-            <select value={editForm.inspectionType} onChange={(e) => setEditForm({ ...editForm, inspectionType: e.target.value })} className="rounded-lg border border-line px-2 py-1.5">
+            <select value={editForm.inspectionType} onChange={(e) => setEditForm({ ...editForm, inspectionType: e.target.value as typeof editForm.inspectionType })} className="rounded-lg border border-line px-2 py-1.5">
               {INSPECTION_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
-            <select value={editForm.result} onChange={(e) => setEditForm({ ...editForm, result: e.target.value })} className="rounded-lg border border-line px-2 py-1.5">
+            <select value={editForm.result} onChange={(e) => setEditForm({ ...editForm, result: e.target.value as typeof editForm.result })} className="rounded-lg border border-line px-2 py-1.5">
               {RESULTS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </select>
           </div>

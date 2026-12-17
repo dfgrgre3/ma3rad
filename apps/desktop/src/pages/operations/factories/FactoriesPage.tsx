@@ -3,9 +3,11 @@ import { siteDomain } from '../../../services/domains/lan/routedDomains';
 import { useSearchParams } from 'react-router-dom';
 import {
   Building2,
+  CalendarDays,
   Clock3,
   Factory,
   GitBranch,
+  History,
   Loader2,
   Network,
   Pencil,
@@ -13,19 +15,20 @@ import {
   Power,
   RefreshCw,
   Search,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Button } from '../../../components/ui/Button';
 import { useToast } from '../../../components/ui/Toast';
-import { SiteService, type OrgTreeCompany } from '../../../services/domains/organization/SiteService';
+import { SiteService, FACTORY_STATUSES, type FactoryCalendarException, type FactoryChangeHistoryEntry, type OrgTreeCompany } from '../../../services/domains/organization/SiteService';
 import { AuthService } from '../../../services/domains/auth/AuthService';
 import { PermissionService } from '../../../services/domains/auth/PermissionService';
 import { createRoutedEmployeeOrganizationService } from '../../../services/domains/hr/hrLanOps';
 import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { OperationsShiftService } from '../../../services/domains/operations/OperationsShiftService';
-import type { OrgSite, OrgSiteInput } from '../../../types';
+import type { FactoryStatus, OrgSite, OrgSiteInput } from '../../../types';
 import { createRoutedOperationsShiftService } from '../../../services/domains/operations/operationsLanOps';
 
 interface FactoryForm {
@@ -37,6 +40,19 @@ interface FactoryForm {
   address: string;
   phone: string;
   notes: string;
+  factoryStatus: FactoryStatus;
+  plantType: string;
+  zone: string;
+  managerEmployeeId: string;
+  capacityHoursPerDay: string;
+  capacityHoursPerShift: string;
+  shiftsPerDay: string;
+  capacityUnitsPerDay: string;
+  capacityUnit: string;
+  workingDays: number[];
+  defaultCostCenterId: string;
+  accountingLink: string;
+  templateCode: string;
 }
 
 const emptyForm: FactoryForm = {
@@ -48,19 +64,48 @@ const emptyForm: FactoryForm = {
   address: '',
   phone: '',
   notes: '',
+  factoryStatus: 'ACTIVE',
+  plantType: '',
+  zone: '',
+  managerEmployeeId: '',
+  capacityHoursPerDay: '',
+  capacityHoursPerShift: '',
+  shiftsPerDay: '',
+  capacityUnitsPerDay: '',
+  capacityUnit: '',
+  workingDays: [0, 1, 2, 3, 4, 5, 6],
+  defaultCostCenterId: '',
+  accountingLink: '',
+  templateCode: '',
 };
+
+export const FACTORY_STATUS_LABELS: Record<FactoryStatus, string> = {
+  PLANNING: 'تخطيط', SETUP: 'إنشاء/تجهيز', ACTIVE: 'نشط',
+  STOPPED: 'متوقف', MAINTENANCE: 'تحت الصيانة', CLOSED: 'مغلق',
+};
+const STATUS_BADGE: Record<FactoryStatus, string> = {
+  PLANNING: 'bg-warning-soft text-warning',
+  SETUP: 'bg-warning-soft text-warning',
+  ACTIVE: 'bg-success-soft text-success',
+  STOPPED: 'bg-danger-soft text-danger',
+  MAINTENANCE: 'bg-warning-soft text-warning',
+  CLOSED: 'bg-surface-sunken text-muted',
+};
+const DAY_LABELS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const PLANT_TYPES = ['تصنيع', 'تجميع', 'معالجة', 'تعبئة وتغليف', 'صيانة مركزية', 'أخرى'];
 
 const inputClass =
   'w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary';
 
 type SiteStats = { productionOrders: number; workCenters: number; warehouses: number; projects: number };
-type SiteStructure = ReturnType<SiteService['getSiteStructure']>;
+type SiteStructure = ReturnType<SiteService['getFactoryHierarchy']>;
 
-type ChildEntity = 'DEPARTMENT' | 'PRODUCTION_LINE' | 'COST_CENTER' | 'SHIFT';
+type ChildEntity = 'DEPARTMENT' | 'PRODUCTION_LINE' | 'WORK_CENTER' | 'COST_CENTER' | 'SHIFT';
 
 const EMPTY_CHILD: Record<ChildEntity, { code: string; name: string; extra: string }> = {
   DEPARTMENT: { code: '', name: '', extra: '' },
   PRODUCTION_LINE: { code: '', name: '', extra: '' },
+  WORK_CENTER: { code: '', name: '', extra: '' },
   COST_CENTER: { code: '', name: '', extra: '' },
   SHIFT: { code: '', name: '', extra: '08:00' },
 };
@@ -68,6 +113,7 @@ const EMPTY_CHILD: Record<ChildEntity, { code: string; name: string; extra: stri
 const CHILD_LABELS: Record<ChildEntity, { title: string; button: string; icon: React.ReactNode }> = {
   DEPARTMENT: { title: 'إضافة قسم', button: 'إضافة القسم', icon: <GitBranch className="h-3.5 w-3.5" /> },
   PRODUCTION_LINE: { title: 'إضافة خط إنتاج', button: 'إضافة الخط', icon: <Factory className="h-3.5 w-3.5" /> },
+  WORK_CENTER: { title: 'إضافة مركز عمل', button: 'إضافة المركز', icon: <Network className="h-3.5 w-3.5" /> },
   COST_CENTER: { title: 'إضافة مركز تكلفة', button: 'إضافة المركز', icon: <Wallet className="h-3.5 w-3.5" /> },
   SHIFT: { title: 'إضافة وردية', button: 'إضافة الوردية', icon: <Clock3 className="h-3.5 w-3.5" /> },
 };
@@ -81,13 +127,19 @@ export const FactoriesPage: React.FC = () => {
   const currentUser = AuthService.getCurrentUser();
   const canCreate = PermissionService.can(currentUser, 'ui.branches.sites.create');
   const canUpdate = PermissionService.can(currentUser, 'ui.branches.sites.update');
+  const canDelete = PermissionService.can(currentUser, 'ui.branches.sites.delete');
 
   const [searchParams] = useSearchParams();
   const [factories, setFactories] = useState<OrgSite[]>([]);
   const [stats, setStats] = useState<Record<string, SiteStats>>({});
   const [tree, setTree] = useState<OrgTreeCompany[]>([]);
   const [companyFilter, setCompanyFilter] = useState(() => searchParams.get('company') || '');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ACTIVE');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | FactoryStatus>('ACTIVE');
+  const [managers, setManagers] = useState<Array<{ id: string; name: string }>>([]);
+  const [factoryHistory, setFactoryHistory] = useState<FactoryChangeHistoryEntry[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [calForm, setCalForm] = useState<{ date: string; kind: FactoryCalendarException['kind']; notes: string }>({ date: '', kind: 'HOLIDAY', notes: '' });
+  const [calSaving, setCalSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -108,7 +160,7 @@ export const FactoriesPage: React.FC = () => {
       const list = siteService.getSites({
         siteType: 'PLANT',
         companyId: companyFilter || undefined,
-        includeInactive: statusFilter !== 'ACTIVE',
+        includeInactive: true,
       });
       setFactories(list);
       setStats(siteService.getSiteOperationalStats(list.map((s) => s.id)));
@@ -125,6 +177,14 @@ export const FactoriesPage: React.FC = () => {
   }, [load]);
 
   useEffect(() => {
+    try {
+      const rows = (shifts as any).getEmployees ? (shifts as any).getEmployees() : [];
+      setManagers((rows ?? []).map((e: any) => ({ id: e.id, name: e.name ?? e.fullName ?? e.id })));
+    } catch { setManagers([]); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     const company = searchParams.get('company') || '';
     setCompanyFilter((prev) => (prev === company ? prev : company));
   }, [searchParams]);
@@ -136,6 +196,11 @@ export const FactoriesPage: React.FC = () => {
     return [...map.entries()].map(([id, name]) => ({ id, name }));
   }, [tree, factories]);
 
+  const factoryTemplates = useMemo(() => {
+    try { return siteService.listFactoryTemplates(); } catch { return []; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const branchesOfCompany = useMemo(() => {
     const company = tree.find((c) => c.id === form.companyId);
     return company?.branches ?? [];
@@ -144,10 +209,10 @@ export const FactoriesPage: React.FC = () => {
   const filtered = useMemo(() => {
     const term = search.trim();
     return factories.filter((f) => {
-      if (statusFilter === 'ACTIVE' && !f.isActive) return false;
-      if (statusFilter === 'INACTIVE' && f.isActive) return false;
+      const status = f.factoryStatus ?? (f.isActive ? 'ACTIVE' : 'STOPPED');
+      if (statusFilter !== 'ALL' && status !== statusFilter) return false;
       if (!term) return true;
-      return [f.name, f.code, f.city, f.companyName, f.branchName]
+      return [f.name, f.code, f.city, f.companyName, f.branchName, f.zone, f.plantType, f.managerName]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(term.toLowerCase()));
     });
@@ -156,7 +221,7 @@ export const FactoriesPage: React.FC = () => {
   const totals = useMemo(
     () => ({
       total: factories.length,
-      active: factories.filter((f) => f.isActive).length,
+      active: factories.filter((f) => (f.factoryStatus ?? (f.isActive ? 'ACTIVE' : 'STOPPED')) === 'ACTIVE').length,
       orders: Object.values(stats).reduce((sum, s) => sum + s.productionOrders, 0),
       warehouses: Object.values(stats).reduce((sum, s) => sum + s.warehouses, 0),
     }),
@@ -172,6 +237,7 @@ export const FactoriesPage: React.FC = () => {
   const openEdit = (factory: OrgSite) => {
     setEditing(factory);
     setForm({
+      ...emptyForm,
       name: factory.name,
       code: factory.code ?? '',
       companyId: factory.companyId,
@@ -180,6 +246,18 @@ export const FactoriesPage: React.FC = () => {
       address: factory.address ?? '',
       phone: factory.phone ?? '',
       notes: factory.notes ?? '',
+      factoryStatus: factory.factoryStatus ?? (factory.isActive ? 'ACTIVE' : 'STOPPED'),
+      plantType: factory.plantType ?? '',
+      zone: factory.zone ?? '',
+      managerEmployeeId: factory.managerEmployeeId ?? '',
+      capacityHoursPerDay: factory.capacityHoursPerDay != null ? String(factory.capacityHoursPerDay) : '',
+      capacityHoursPerShift: factory.capacityHoursPerShift != null ? String(factory.capacityHoursPerShift) : '',
+      shiftsPerDay: factory.shiftsPerDay != null ? String(factory.shiftsPerDay) : '',
+      capacityUnitsPerDay: factory.capacityUnitsPerDay != null ? String(factory.capacityUnitsPerDay) : '',
+      capacityUnit: factory.capacityUnit ?? '',
+      workingDays: factory.workingDays?.length ? factory.workingDays : [0, 1, 2, 3, 4, 5, 6],
+      defaultCostCenterId: factory.defaultCostCenterId ?? '',
+      accountingLink: factory.accountingLink ?? '',
     });
     setModalOpen(true);
   };
@@ -188,6 +266,7 @@ export const FactoriesPage: React.FC = () => {
     event.preventDefault();
     setSaving(true);
     try {
+      const num = (v: string) => (v.trim() === '' ? null : Number(v));
       const input: OrgSiteInput = {
         name: form.name.trim(),
         code: form.code.trim() || undefined,
@@ -198,10 +277,25 @@ export const FactoriesPage: React.FC = () => {
         address: form.address.trim() || undefined,
         phone: form.phone.trim() || undefined,
         notes: form.notes.trim() || undefined,
+        factoryStatus: form.factoryStatus,
+        plantType: form.plantType.trim() || undefined,
+        zone: form.zone.trim() || undefined,
+        managerEmployeeId: form.managerEmployeeId || null,
+        capacityHoursPerDay: num(form.capacityHoursPerDay),
+        capacityHoursPerShift: num(form.capacityHoursPerShift),
+        shiftsPerDay: form.shiftsPerDay.trim() === '' ? null : Math.round(Number(form.shiftsPerDay)),
+        capacityUnitsPerDay: num(form.capacityUnitsPerDay),
+        capacityUnit: form.capacityUnit.trim() || undefined,
+        workingDays: [...form.workingDays].sort((a, b) => a - b),
+        defaultCostCenterId: form.defaultCostCenterId || null,
+        accountingLink: form.accountingLink.trim() || undefined,
       };
       if (editing) {
         await Promise.resolve(await siteService.updateSite(editing.id, input));
         toast.success('تم تحديث المصنع');
+      } else if (form.templateCode) {
+        await Promise.resolve(await (siteService as any).createFactoryFromTemplate(form.templateCode, input));
+        toast.success('تم إنشاء المصنع من القالب — أكمل التفعيل من تعديل المصنع');
       } else {
         await Promise.resolve(await siteService.createSite(input));
         toast.success('تمت إضافة المصنع');
@@ -221,8 +315,10 @@ export const FactoriesPage: React.FC = () => {
     setTreeView(false);
     setChildType(null);
     setStructureLoading(true);
+    setShowHistory(false);
     try {
-      setStructure(siteService.getSiteStructure(factory.id));
+      setStructure(siteService.getFactoryHierarchy(factory.id));
+      try { setFactoryHistory(siteService.getFactoryHistory(factory.id)); } catch { setFactoryHistory([]); }
     } catch (error) {
       toast.error('تعذر تحميل هيكل المصنع', error instanceof Error ? error.message : String(error));
     } finally {
@@ -244,8 +340,11 @@ export const FactoriesPage: React.FC = () => {
         await Promise.resolve(hrOrg.createDepartment({ name, code: childForm.code.trim() || undefined, branchId, siteId }));
         toast.success('تمت إضافة القسم');
       } else if (childType === 'PRODUCTION_LINE') {
-        await Promise.resolve(await manufacturing.createProductionLine({ code: childForm.code.trim(), name, branchId }));
+        await Promise.resolve(await manufacturing.createProductionLine({ code: childForm.code.trim(), name, branchId, siteId }));
         toast.success('تمت إضافة خط الإنتاج');
+      } else if (childType === 'WORK_CENTER') {
+        await Promise.resolve(await manufacturing.createWorkCenter({ code: childForm.code.trim(), name, branchId, siteId, capacityPerDay: childForm.extra.trim() === '' ? 0 : Number(childForm.extra) }));
+        toast.success('تمت إضافة مركز العمل');
       } else if (childType === 'COST_CENTER') {
         await Promise.resolve(hrOrg.createCostCenter({ code: childForm.code.trim(), name, branchId, siteId }));
         toast.success('تمت إضافة مركز التكلفة');
@@ -261,7 +360,7 @@ export const FactoriesPage: React.FC = () => {
       }
       setChildType(null);
       setChildForm(EMPTY_CHILD[childType]);
-      setStructure(siteService.getSiteStructure(structureSite.id));
+      setStructure(siteService.getFactoryHierarchy(structureSite.id));
       load();
     } catch (error) {
       toast.error('تعذر إضافة العنصر', error instanceof Error ? error.message : String(error));
@@ -271,12 +370,54 @@ export const FactoriesPage: React.FC = () => {
   };
 
   const toggleActive = async (factory: OrgSite) => {
+    const status = factory.factoryStatus ?? (factory.isActive ? 'ACTIVE' : 'STOPPED');
     try {
-      await Promise.resolve(await siteService.setSiteActive(factory.id, !factory.isActive));
-      toast.success(factory.isActive ? 'تم تعطيل المصنع' : 'تم تفعيل المصنع');
+      if (status === 'ACTIVE') {
+        await Promise.resolve(await (siteService as any).setFactoryStatus(factory.id, 'STOPPED'));
+        toast.success('تم إيقاف المصنع');
+      } else {
+        await Promise.resolve(await (siteService as any).setFactoryStatus(factory.id, 'ACTIVE'));
+        toast.success('تم تفعيل المصنع');
+      }
       load();
     } catch (error) {
-      toast.error('تعذر تحديث حالة المصنع', error instanceof Error ? error.message : String(error));
+      toast.error('تعذر تحديث حالة المصنع (تحقق من قواعد الانتقال)', error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const removeFactory = async (factory: OrgSite) => {
+    if (!window.confirm(`حذف «${factory.name}» نهائيًا؟ سيتحقق النظام أولاً من عدم وجود عمليات أو أرصدة مرتبطة.`)) return;
+    try {
+      await Promise.resolve(await (siteService as any).deleteFactory(factory.id));
+      toast.success('تم حذف المصنع');
+      load();
+    } catch (error) {
+      toast.error('تعذر حذف المصنع', error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const saveCalendar = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!structureSite) return;
+    setCalSaving(true);
+    try {
+      await Promise.resolve(await (siteService as any).saveCalendarException({ siteId: structureSite.id, exceptionDate: calForm.date, kind: calForm.kind, notes: calForm.notes || null }));
+      toast.success('تم حفظ استثناء التقويم');
+      setCalForm({ date: '', kind: 'HOLIDAY', notes: '' });
+      setStructure(siteService.getFactoryHierarchy(structureSite.id));
+    } catch (error) {
+      toast.error('تعذر حفظ استثناء التقويم', error instanceof Error ? error.message : String(error));
+    } finally { setCalSaving(false); }
+  };
+
+  const removeCalendar = async (id: string) => {
+    if (!structureSite) return;
+    try {
+      await Promise.resolve(await (siteService as any).deleteCalendarException(id));
+      setStructure(siteService.getFactoryHierarchy(structureSite.id));
+      toast.success('تم حذف الاستثناء');
+    } catch (error) {
+      toast.error('تعذر حذف الاستثناء', error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -338,8 +479,8 @@ export const FactoriesPage: React.FC = () => {
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
         </select>
-        <div className="flex items-center gap-1 rounded-[2px] border border-line bg-surface-muted p-0.5">
-          {(['ACTIVE', 'ALL', 'INACTIVE'] as const).map((s) => (
+        <div className="flex flex-wrap items-center gap-1 rounded-[2px] border border-line bg-surface-muted p-0.5">
+          {(['ALL', ...FACTORY_STATUSES] as const).map((s) => (
             <button
               key={s}
               type="button"
@@ -348,7 +489,7 @@ export const FactoriesPage: React.FC = () => {
                 statusFilter === s ? 'bg-primary text-white' : 'text-ink-secondary hover:bg-surface'
               }`}
             >
-              {s === 'ACTIVE' ? 'نشطة' : s === 'ALL' ? 'الكل' : 'معطلة'}
+              {s === 'ALL' ? 'الكل' : FACTORY_STATUS_LABELS[s]}
             </button>
           ))}
         </div>
@@ -363,6 +504,9 @@ export const FactoriesPage: React.FC = () => {
                 <th className="px-3 py-2 font-bold">المصنع</th>
                 <th className="px-3 py-2 font-bold">الشركة</th>
                 <th className="px-3 py-2 font-bold">الفرع</th>
+                <th className="px-3 py-2 font-bold">النوع / المنطقة</th>
+                <th className="px-3 py-2 font-bold">المسؤول</th>
+                <th className="px-3 py-2 font-bold">السعة</th>
                 <th className="px-3 py-2 font-bold">الموقع</th>
                 <th className="px-3 py-2 font-bold">أوامر إنتاج</th>
                 <th className="px-3 py-2 font-bold">مراكز عمل</th>
@@ -375,13 +519,13 @@ export const FactoriesPage: React.FC = () => {
             <tbody className="divide-y divide-line">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="px-3 py-10 text-center text-muted">
+                  <td colSpan={13} className="px-3 py-10 text-center text-muted">
                     <Loader2 className="mx-auto h-5 w-5 animate-spin" />
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-3 py-10 text-center text-muted">
+                  <td colSpan={13} className="px-3 py-10 text-center text-muted">
                     لا توجد مصانع مطابقة.{canCreate ? ' اضغط "إضافة مصنع" للبدء.' : ''}
                   </td>
                 </tr>
@@ -396,6 +540,12 @@ export const FactoriesPage: React.FC = () => {
                       </td>
                       <td className="px-3 py-2.5 text-ink-secondary">{f.companyName ?? '—'}</td>
                       <td className="px-3 py-2.5 text-ink-secondary">{f.branchName ?? 'على مستوى الشركة'}</td>
+                      <td className="px-3 py-2.5 text-ink-secondary">{[f.plantType, f.zone].filter(Boolean).join(' — ') || '—'}</td>
+                      <td className="px-3 py-2.5 text-ink-secondary">{f.managerName ?? '—'}</td>
+                      <td className="px-3 py-2.5 text-ink-secondary">
+                        {f.capacityHoursPerDay != null ? `${f.capacityHoursPerDay} س/يوم` : '—'}
+                        {f.capacityUnitsPerDay != null ? ` · ${f.capacityUnitsPerDay} ${f.capacityUnit ?? 'وحدة'}/يوم` : ''}
+                      </td>
                       <td className="px-3 py-2.5 text-ink-secondary">
                         {[f.city, f.address].filter(Boolean).join(' — ') || '—'}
                       </td>
@@ -404,9 +554,14 @@ export const FactoriesPage: React.FC = () => {
                       <td className="px-3 py-2.5 font-semibold">{s.warehouses}</td>
                       <td className="px-3 py-2.5 font-semibold">{s.projects}</td>
                       <td className="px-3 py-2.5">
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${f.isActive ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
-                          {f.isActive ? 'نشط' : 'معطل'}
-                        </span>
+                        {(() => {
+                          const st = (f.factoryStatus ?? (f.isActive ? 'ACTIVE' : 'STOPPED')) as FactoryStatus;
+                          return (
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[st]}`}>
+                              {FACTORY_STATUS_LABELS[st]}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="flex items-center gap-1">
@@ -431,12 +586,22 @@ export const FactoriesPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => toggleActive(f)}
-                                className={`rounded-lg p-1.5 hover:bg-surface-sunken ${f.isActive ? 'text-danger' : 'text-success'}`}
-                                title={f.isActive ? 'تعطيل' : 'تفعيل'}
+                                className={`rounded-lg p-1.5 hover:bg-surface-sunken ${(f.factoryStatus ?? (f.isActive ? 'ACTIVE' : 'STOPPED')) === 'ACTIVE' ? 'text-danger' : 'text-success'}`}
+                                title={(f.factoryStatus ?? (f.isActive ? 'ACTIVE' : 'STOPPED')) === 'ACTIVE' ? 'إيقاف' : 'تفعيل'}
                               >
                                 <Power className="h-3.5 w-3.5" />
                               </button>
                             </>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => removeFactory(f)}
+                              className="rounded-lg p-1.5 text-muted hover:bg-danger-soft hover:text-danger"
+                              title="حذف (محمي من الحذف عند وجود عمليات مرتبطة)"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
                       </td>
@@ -508,6 +673,83 @@ export const FactoriesPage: React.FC = () => {
                 <span className="mb-1.5 block text-xs font-bold text-ink">ملاحظات</span>
                 <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={2} className={inputClass} />
               </label>
+              {!editing && (
+                <label className="block sm:col-span-2">
+                  <span className="mb-1.5 block text-xs font-bold text-ink">إنشاء من قالب جاهز (اختياري)</span>
+                  <select value={form.templateCode} onChange={(e) => setForm({ ...form, templateCode: e.target.value })} className={inputClass}>
+                    <option value="">بدون قالب — إنشاء يدوي</option>
+                    {factoryTemplates.map((t) => (
+                      <option key={t.code} value={t.code}>{t.name} — {t.description}</option>
+                    ))}
+                  </select>
+                  <span className="mt-1 block text-[10px] text-muted">القالب يزرع الأقسام والخطوط ومراكز التكلفة والورديات، ويبدأ المصنع في حالة «تخطيط».</span>
+                </label>
+              )}
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">حالة المصنع</span>
+                <select value={form.factoryStatus} onChange={(e) => setForm({ ...form, factoryStatus: e.target.value as FactoryStatus })} className={inputClass}>
+                  {FACTORY_STATUSES.map((s) => <option key={s} value={s}>{FACTORY_STATUS_LABELS[s]}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">نوع المصنع</span>
+                <select value={form.plantType} onChange={(e) => setForm({ ...form, plantType: e.target.value })} className={inputClass}>
+                  <option value="">—</option>
+                  {PLANT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  {form.plantType && !PLANT_TYPES.includes(form.plantType) && <option value={form.plantType}>{form.plantType}</option>}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">المنطقة (ضمن المصنع)</span>
+                <input value={form.zone} onChange={(e) => setForm({ ...form, zone: e.target.value })} className={inputClass} placeholder="مثال: المنطقة الصناعية بدر" />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">مسؤول المصنع</span>
+                <select value={form.managerEmployeeId} onChange={(e) => setForm({ ...form, managerEmployeeId: e.target.value })} className={inputClass}>
+                  <option value="">— بدون مسؤول —</option>
+                  {managers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  {form.managerEmployeeId && !managers.some((m) => m.id === form.managerEmployeeId) && <option value={form.managerEmployeeId}>{form.managerEmployeeId}</option>}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">السعة: ساعات / يوم</span>
+                <input type="number" min="0" step="0.5" value={form.capacityHoursPerDay} onChange={(e) => setForm({ ...form, capacityHoursPerDay: e.target.value })} className={inputClass} />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">السعة: ساعات / وردية</span>
+                <input type="number" min="0" step="0.5" value={form.capacityHoursPerShift} onChange={(e) => setForm({ ...form, capacityHoursPerShift: e.target.value })} className={inputClass} />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">عدد الورديات / يوم</span>
+                <input type="number" min="0" max="4" step="1" value={form.shiftsPerDay} onChange={(e) => setForm({ ...form, shiftsPerDay: e.target.value })} className={inputClass} />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">السعة: وحدات / يوم</span>
+                <input type="number" min="0" step="1" value={form.capacityUnitsPerDay} onChange={(e) => setForm({ ...form, capacityUnitsPerDay: e.target.value })} className={inputClass} />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">وحدة السعة</span>
+                <input value={form.capacityUnit} onChange={(e) => setForm({ ...form, capacityUnit: e.target.value })} className={inputClass} placeholder="قطعة / متر / طن" />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold text-ink">ربط محاسبي (حساب/مركز)</span>
+                <input value={form.accountingLink} onChange={(e) => setForm({ ...form, accountingLink: e.target.value })} className={inputClass} placeholder="كود حساب أو مركز تكلفة افتراضي" />
+              </label>
+              <div className="sm:col-span-2">
+                <span className="mb-1.5 block text-xs font-bold text-ink">أيام العمل الأسبوعية</span>
+                <div className="flex flex-wrap gap-2">
+                  {DAY_LABELS.map((label, day) => (
+                    <label key={day} className="flex items-center gap-1.5 rounded-lg border border-line px-2 py-1 text-[11px] font-bold">
+                      <input
+                        type="checkbox"
+                        checked={form.workingDays.includes(day)}
+                        onChange={(e) => setForm({ ...form, workingDays: e.target.checked ? [...form.workingDays, day] : form.workingDays.filter((d) => d !== day) })}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </div>
             </div>
             <div className="flex justify-end gap-2 border-t border-line pt-3">
               <Button type="button" variant="secondary" size="sm" onClick={() => setModalOpen(false)}>إلغاء</Button>
@@ -529,7 +771,11 @@ export const FactoriesPage: React.FC = () => {
                   هيكل المصنع — {structureSite.name}
                 </h2>
                 <p className="mt-1 text-[11px] text-muted">
-                  {structureSite.companyName ?? '—'} {structureSite.branchName ? `← ${structureSite.branchName}` : ''} ← {structureSite.name}
+                  {structureSite.companyName ?? '—'} ← {structureSite.branchName ?? 'على مستوى الشركة'} ← {structureSite.name}
+                  {structureSite.zone ? ` ← ${structureSite.zone}` : ''}
+                  {structureSite.plantType ? ` · ${structureSite.plantType}` : ''}
+                  {` · ${FACTORY_STATUS_LABELS[(structureSite.factoryStatus ?? (structureSite.isActive ? 'ACTIVE' : 'STOPPED')) as FactoryStatus]}`}
+                  {structureSite.managerName ? ` · المسؤول: ${structureSite.managerName}` : ''}
                   {structureSite.address ? ` — ${[structureSite.city, structureSite.address].filter(Boolean).join('، ')}` : ''}
                 </p>
               </div>
@@ -555,6 +801,13 @@ export const FactoriesPage: React.FC = () => {
                 className="mr-auto flex items-center gap-1 rounded-lg border border-line bg-surface-muted px-2 py-1.5 text-[11px] font-bold text-ink hover:border-primary"
               >
                 <GitBranch className="h-3.5 w-3.5" /> {treeView ? 'عرض القوائم' : 'عرض الشجرة'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHistory((v) => !v)}
+                className="flex items-center gap-1 rounded-lg border border-line bg-surface-muted px-2 py-1.5 text-[11px] font-bold text-ink hover:border-primary"
+              >
+                <History className="h-3.5 w-3.5" /> {showHistory ? 'إخفاء السجل' : 'سجل التغييرات'}
               </button>
             </div>
 
@@ -588,7 +841,7 @@ export const FactoriesPage: React.FC = () => {
                     />
                   ) : (
                     <input
-                      placeholder={childType === 'DEPARTMENT' ? 'الوصف (اختياري)' : 'وصف (اختياري)'}
+                      placeholder={childType === 'WORK_CENTER' ? 'السعة بالساعات/يوم (اختياري)' : childType === 'DEPARTMENT' ? 'الوصف (اختياري)' : 'وصف (اختياري)'}
                       value={childForm.extra}
                       onChange={(e) => setChildForm({ ...childForm, extra: e.target.value })}
                       className={inputClass}
@@ -693,6 +946,83 @@ export const FactoriesPage: React.FC = () => {
                   </ul>
                 </section>
               </div>
+            )}
+
+            {structure && (
+              <>
+                {/* Machines + capacity rollups */}
+                <section className="rounded-xl border border-line bg-surface-muted/40 p-3">
+                  <h3 className="mb-1 text-xs font-black text-ink">الماكينات والسعات</h3>
+                  <p className="mb-2 text-[11px] text-muted">
+                    سعة المصنع: {structure.capacity.factoryHoursPerDay ?? '—'} س/يوم
+                    {structure.capacity.factoryUnitsPerDay != null ? ` · ${structure.capacity.factoryUnitsPerDay} ${structureSite.capacityUnit ?? 'وحدة'}/يوم` : ''}
+                    {' '}— مجموع الخطوط: {structure.capacity.linesHoursPerDay} س/يوم — مجموع مراكز العمل: {structure.capacity.workCentersHoursPerDay} س/يوم
+                  </p>
+                  {structure.machines.length === 0 ? (
+                    <p className="text-[11px] text-muted">لا توجد ماكينات مرتبطة بمراكز عمل هذا المصنع.</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {structure.machines.map((m: any) => (
+                        <li key={m.id} className="flex items-center justify-between rounded-lg bg-surface px-2 py-1.5 text-[11px]">
+                          <span className="font-bold text-ink">{m.name}{m.code ? ` (${m.code})` : ''}</span>
+                          <span className="text-muted">{m.status ?? ''}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                {/* Working calendar */}
+                <section className="rounded-xl border border-line bg-surface-muted/40 p-3">
+                  <h3 className="mb-1 flex items-center gap-1 text-xs font-black text-ink"><CalendarDays className="h-3.5 w-3.5" /> تقويم العمل والعطلات</h3>
+                  <p className="mb-2 text-[11px] text-muted">
+                    أيام العمل الأسبوعية: {(structureSite.workingDays?.length ? structureSite.workingDays : [0, 1, 2, 3, 4, 5, 6]).map((d) => DAY_LABELS[d]).join('، ')}
+                  </p>
+                  {canUpdate && (
+                    <form onSubmit={saveCalendar} className="mb-2 grid gap-2 sm:grid-cols-4">
+                      <input required type="date" value={calForm.date} onChange={(e) => setCalForm({ ...calForm, date: e.target.value })} className={inputClass} />
+                      <select value={calForm.kind} onChange={(e) => setCalForm({ ...calForm, kind: e.target.value as any })} className={inputClass}>
+                        <option value="HOLIDAY">عطلة</option>
+                        <option value="EXTRA_WORK_DAY">يوم عمل إضافي</option>
+                        <option value="MAINTENANCE_DAY">يوم صيانة</option>
+                      </select>
+                      <input value={calForm.notes} onChange={(e) => setCalForm({ ...calForm, notes: e.target.value })} className={inputClass} placeholder="ملاحظات (اختياري)" />
+                      <Button type="submit" variant="primary" size="sm" disabled={calSaving} leadingIcon={calSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}>إضافة استثناء</Button>
+                    </form>
+                  )}
+                  {structure.calendarExceptions.length === 0 ? (
+                    <p className="text-[11px] text-muted">لا توجد استثناءات تقويم مسجلة.</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {structure.calendarExceptions.map((ex) => (
+                        <li key={ex.id} className="flex items-center justify-between rounded-lg bg-surface px-2 py-1.5 text-[11px]">
+                          <span><b>{ex.exceptionDate}</b> — {ex.kind === 'HOLIDAY' ? 'عطلة' : ex.kind === 'EXTRA_WORK_DAY' ? 'عمل إضافي' : 'صيانة'}{ex.notes ? ` · ${ex.notes}` : ''}</span>
+                          {canUpdate && <button type="button" onClick={() => removeCalendar(ex.id)} className="text-danger hover:underline">حذف</button>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                {/* Change history */}
+                {showHistory && (
+                  <section className="rounded-xl border border-line bg-surface-muted/40 p-3">
+                    <h3 className="mb-2 flex items-center gap-1 text-xs font-black text-ink"><History className="h-3.5 w-3.5" /> سجل تغييرات إعدادات المصنع</h3>
+                    {factoryHistory.length === 0 ? (
+                      <p className="text-[11px] text-muted">لا توجد تغييرات مسجلة بعد.</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {factoryHistory.map((h) => (
+                          <li key={h.id} className="rounded-lg bg-surface px-2 py-1.5 text-[11px]">
+                            <b>{h.field}</b>: {h.oldValue ?? '—'} ← {h.newValue ?? '—'}
+                            <span className="text-muted"> · {h.changedByName ?? h.changedBy ?? ''} · {h.createdAt}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -6,16 +6,18 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '../../../../components/ui/PageHeader';
 import { Modal } from '../../../../components/ui/Modal';
+import { DataTable } from '../../../../components/ui/DataTable';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../../components/ui/Toast';
+import { AuditService } from '../../../../services/domains/security/AuditService';
 import {
-  ManufacturingService,
   type FactoryMonitorSnapshot,
   type MachineGatewayConfig,
   type MachineMonitorCard,
   type MachineLiveStatus,
+  type MachineTelemetryEventRow,
 } from '../../../../services/domains/manufacturing/ManufacturingService';
-import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
+import { createRoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
 
 const STATUS_META: Record<MachineLiveStatus, { label: string; badge: string; dot: string }> = {
   RUNNING: { label: 'تعمل', badge: 'bg-success-soft text-success border-success-border', dot: 'bg-success' },
@@ -126,6 +128,9 @@ export const FactoryMonitorPage: React.FC = () => {
   const toast = useToast();
   const can = usePermission();
   const canManage = can('manufacturing.manage');
+  // صلاحيات منفصلة: عرض الصفحة، إعداد البوابة، وتغيير ربط الإشارة بالماكينة.
+  const canChangeSignal = canManage || can('manufacturing.maintenance.manage');
+  const canIngest = canManage || can('manufacturing.orders.execute');
 
   const [snapshot, setSnapshot] = useState<FactoryMonitorSnapshot | null>(null);
   const [gateway, setGateway] = useState<MachineGatewayConfig | null>(null);
@@ -135,23 +140,45 @@ export const FactoryMonitorPage: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [gwForm, setGwForm] = useState({ enabled: false, url: '', token: '', pollSeconds: 5 });
   const [savingGw, setSavingGw] = useState(false);
+  const [events, setEvents] = useState<MachineTelemetryEventRow[]>([]);
+  const [eventCenter, setEventCenter] = useState('');
+  const [interventions, setInterventions] = useState<any[]>([]);
+  const [lastPoll, setLastPoll] = useState<{ ingested: number; duplicates: number; unresolved: number; error: string | null } | null>(null);
+  const [controllerDrafts, setControllerDrafts] = useState<Record<string, string>>({});
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const loadInterventions = useCallback(() => {
+    try {
+      const result = new AuditService().getAuditLogs({ pageSize: 25 });
+      setInterventions(result.logs.filter((log) =>
+        log.module === 'MANUFACTURING'
+        || /ماكين|بوابة|gateway|controller|كنترول|تحكم/i.test(`${log.action} ${log.module}`)));
+    } catch {
+      setInterventions([]);
+    }
+  }, []);
+
+  useEffect(() => { loadInterventions(); }, [loadInterventions]);
 
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setRefreshing(true);
     try {
       // The gateway is polled by the Host's own monitor page; a client only reads the synced snapshot.
-      if (!isLanClient()) await service.pollMachineGateway();
+      if (!isLanClient() && canIngest) {
+        const poll = await service.pollMachineGateway();
+        setLastPoll({ ingested: poll.ingested, duplicates: poll.duplicates, unresolved: poll.unresolved, error: poll.error });
+      }
       const snap = service.getFactoryMonitorSnapshot();
       setSnapshot(snap);
       setGateway(service.getMachineGatewayConfig());
+      try { setEvents(service.getMachineTelemetryEvents({ limit: 80 })); } catch { setEvents([]); }
     } catch (error: any) {
       if (!silent) toast.error(error?.message || 'تعذر تحميل لقطة المصنع.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [service, toast]);
+  }, [service, toast, canIngest]);
 
   useEffect(() => {
     void refresh();
@@ -186,6 +213,7 @@ export const FactoryMonitorPage: React.FC = () => {
       });
       setGateway(saved);
       setSettingsOpen(false);
+      loadInterventions();
       toast.success('تم حفظ إعدادات بوابة الماكينات.');
     } catch (error: any) {
       toast.error(error?.message || 'تعذر حفظ الإعدادات.');
@@ -205,6 +233,55 @@ export const FactoryMonitorPage: React.FC = () => {
   }, [snapshot]);
 
   const kpis = snapshot?.totals;
+
+  const allCards = useMemo(
+    () => snapshot ? [...snapshot.lines.flatMap((line) => line.machines), ...snapshot.unassignedMachines] : [],
+    [snapshot],
+  );
+
+  const gatewayPollAgeSeconds = gateway?.lastPollAt
+    ? Math.max(0, Math.round((now - new Date(gateway.lastPollAt).getTime()) / 1000))
+    : null;
+  const gatewayStopped = !!gateway?.enabled && (
+    !!gateway.lastPollError
+    || (gatewayPollAgeSeconds != null && gatewayPollAgeSeconds > Math.max(15, (gateway.pollSeconds || 5) * 3))
+  );
+  const lateEvents = events.filter((event) => event.occurredAt && event.receivedAt
+    && (new Date(event.receivedAt).getTime() - new Date(event.occurredAt).getTime()) > 5 * 60 * 1000);
+  const staleMachines = allCards.filter((card) => card.stale || card.status === 'OFFLINE');
+
+  const outOfLimit = useMemo(() => {
+    const rows: Array<{ id: string; machine: string; kind: string; detail: string; severity: 'CRITICAL' | 'WARNING' }> = [];
+    for (const card of allCards) {
+      if (card.stale || card.status === 'OFFLINE') rows.push({ id: `conn-${card.workCenterId}`, machine: card.name, kind: 'اتصال', detail: card.lastSeenAt ? `آخر إشارة ${card.lastSeenAt.slice(0, 16).replace('T', ' ')}` : 'لا توجد إشارة', severity: 'WARNING' });
+      if (card.targetQty && card.producedQty > card.targetQty) rows.push({ id: `prod-${card.workCenterId}`, machine: card.name, kind: 'إنتاج', detail: `المنتج ${card.producedQty} تجاوز المستهدف ${card.targetQty}`, severity: 'WARNING' });
+      const scrapRate = card.producedQty > 0 ? (card.scrapQty / card.producedQty) * 100 : null;
+      if (scrapRate != null && scrapRate > 5) rows.push({ id: `scrap-${card.workCenterId}`, machine: card.name, kind: 'هالك', detail: `نسبة الهالك ${scrapRate.toFixed(1)}%`, severity: scrapRate > 10 ? 'CRITICAL' : 'WARNING' });
+      if (card.downtimeMinutes > 60) rows.push({ id: `down-${card.workCenterId}`, machine: card.name, kind: 'توقف', detail: `${card.downtimeMinutes} دقيقة${card.downtimeReason ? ` — ${card.downtimeReason}` : ''}`, severity: 'WARNING' });
+    }
+    return rows;
+  }, [allCards]);
+
+  const eventCenters = useMemo(() => {
+    const map = new Map<string, string>();
+    events.forEach((event) => { if (event.workCenterId) map.set(event.workCenterId, event.controllerRef || event.workCenterId); });
+    return [...map.entries()];
+  }, [events]);
+
+  const filteredEvents = eventCenter ? events.filter((event) => event.workCenterId === eventCenter) : events;
+
+  const saveControllerRef = async (card: MachineMonitorCard) => {
+    const value = controllerDrafts[card.workCenterId] ?? card.controllerRef ?? '';
+    try {
+      await service.setWorkCenterControllerRef(card.workCenterId, value.trim() || null);
+      setControllerDrafts((prev) => { const next = { ...prev }; delete next[card.workCenterId]; return next; });
+      toast.success('تم حفظ مرجع الكنترولر للماكينة.');
+      loadInterventions();
+      void refresh(true);
+    } catch (error: any) {
+      toast.error(error?.message || 'تعذر حفظ مرجع الكنترولر.');
+    }
+  };
 
   return (
     <div className="min-h-full bg-surface-sunken p-4 md:p-6">
@@ -276,6 +353,87 @@ export const FactoryMonitorPage: React.FC = () => {
           </div>
         )}
 
+        {/* صحة التكامل ومعالجة الأخطاء */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {([
+            ['تأخر المعالجة', gatewayPollAgeSeconds == null ? '—' : `${gatewayPollAgeSeconds} ث`, gatewayStopped ? 'text-danger' : 'text-ink'],
+            ['آخر سحب: مستلم', lastPoll?.ingested ?? '—', 'text-success'],
+            ['مكرر (منع التكرار)', lastPoll?.duplicates ?? '—', 'text-primary'],
+            ['غير محلول', lastPoll?.unresolved ?? '—', (lastPoll?.unresolved ?? 0) > 0 ? 'text-warning' : 'text-ink'],
+            ['ماكينات منقطعة', staleMachines.length, staleMachines.length ? 'text-danger' : 'text-success'],
+            ['أحداث متأخرة', lateEvents.length, lateEvents.length ? 'text-warning' : 'text-success'],
+          ] as Array<[string, React.ReactNode, string]>).map(([label, value, cls]) => (
+            <div key={label} className="rounded-xl border border-line bg-surface p-3 text-center">
+              <p className="text-[10px] text-muted">{label}</p>
+              <p className={`mt-1 text-lg font-black ${cls}`}>{value}</p>
+            </div>
+          ))}
+        </div>
+
+        {gatewayStopped && (
+          <div className="rounded-xl border border-danger-border bg-danger-soft p-3 text-xs text-danger">
+            <p className="flex items-center gap-1 font-black"><WifiOff className="h-4 w-4" /> توقف إرسال القياسات أو تأخرت المعالجة</p>
+            <p className="mt-1">
+              {gateway?.lastPollError ? `آخر خطأ: ${gateway.lastPollError}` : `آخر سحب منذ ${gatewayPollAgeSeconds ?? '—'} ثانية (الفترة ${gateway?.pollSeconds ?? 5} ث).`}
+              {' '}تحقق من اتصال البوابة والشبكة وأهلية الرمز.
+            </p>
+          </div>
+        )}
+
+        {outOfLimit.length > 0 && (
+          <div className="rounded-xl border border-warning-border bg-warning-soft/40 p-3">
+            <p className="mb-1 flex items-center gap-1 text-xs font-black text-warning"><AlertTriangle className="h-4 w-4" /> قيم تشغيل خارج الحدود ({outOfLimit.length})</p>
+            <div className="flex flex-wrap gap-1">
+              {outOfLimit.slice(0, 12).map((row) => (
+                <span key={row.id} className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${row.severity === 'CRITICAL' ? 'bg-danger-soft text-danger' : 'bg-surface text-warning'}`}>
+                  {row.machine} · {row.kind}: {row.detail}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* سجل موحد للماكينات ووحدات التحكم */}
+        <div className="rounded-xl border border-line bg-surface p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-sm font-black text-ink"><Factory className="h-4 w-4 text-primary" /> سجل الماكينات ووحدات التحكم</h2>
+            <span className="text-[11px] text-muted">{allCards.length} ماكينة · مرجع الكنترولر يربط الإشارة بالماكينة</span>
+          </div>
+          <DataTable
+            ariaLabel="سجل الماكينات ووحدات التحكم"
+            rows={allCards}
+            rowKey={(card) => card.workCenterId}
+            dense
+            minWidth={900}
+            columns={[
+              { key: 'name', header: 'الماكينة', render: (card) => <span className="font-bold text-ink">{card.name}<span className="block font-mono text-[10px] text-muted">{card.code}{card.lineName ? ` · ${card.lineName}` : ''}</span></span> },
+              {
+                key: 'controller', header: 'مرجع الكنترولر / Signal',
+                render: (card) => canChangeSignal ? (
+                  <span className="flex items-center gap-1">
+                    <input
+                      value={controllerDrafts[card.workCenterId] ?? card.controllerRef ?? ''}
+                      onChange={(e) => setControllerDrafts((prev) => ({ ...prev, [card.workCenterId]: e.target.value }))}
+                      placeholder="PRESS-01"
+                      dir="ltr"
+                      className="w-28 rounded border border-line px-1.5 py-0.5 font-mono text-[11px]"
+                    />
+                    <button className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-primary" onClick={() => void saveControllerRef(card)}>حفظ</button>
+                  </span>
+                ) : <span className="font-mono text-[11px]">{card.controllerRef || '—'}</span>,
+              },
+              { key: 'source', header: 'المصدر / البوابة', render: (card) => card.source || '—' },
+              { key: 'status', header: 'الحالة', render: (card) => <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_META[card.status].badge}`}>{STATUS_META[card.status].label}</span> },
+              { key: 'order', header: 'الأمر الحالي', render: (card) => card.currentOrder ? <span className="font-mono text-[11px]">{card.currentOrder.orderNumber}</span> : '—' },
+              { key: 'output', header: 'منتج/مستهدف', render: (card) => `${fmtNum(card.producedQty)}/${fmtNum(card.targetQty)}` },
+              { key: 'oee', header: 'OEE', render: (card) => card.oeeToday?.oeePercent ?? '—' },
+              { key: 'seen', header: 'آخر إشارة', render: (card) => <span className={card.stale ? 'font-bold text-danger' : ''}>{timeAgo(card.lastSeenAt, now)}</span> },
+              { key: 'attention', header: 'تنبيه', render: (card) => card.attentionReason ? <span className="text-[10px] font-bold text-danger">{card.attentionReason}</span> : '—' },
+            ]}
+            emptyTitle="لا توجد ماكينات معرفة."
+          />
+        </div>
+
         {/* تنبيهات */}
         {snapshot && snapshot.alerts.length > 0 && (
           <div className="rounded-xl border border-danger-border bg-danger-soft p-3">
@@ -342,6 +500,68 @@ export const FactoryMonitorPage: React.FC = () => {
           </div>
         ) : null}
 
+        {/* Historian: سجل القياسات والأحداث */}
+        <div className="rounded-xl border border-line bg-surface p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-sm font-black text-ink"><Activity className="h-4 w-4 text-primary" /> سجل القياسات التاريخي (Historian)</h2>
+            <div className="flex items-center gap-2 text-[11px]">
+              <select value={eventCenter} onChange={(e) => setEventCenter(e.target.value)} className="rounded-lg border border-line bg-surface px-2 py-1">
+                <option value="">كل الماكينات</option>
+                {eventCenters.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+              <span className="text-muted">{filteredEvents.length} حدث</span>
+            </div>
+          </div>
+          <DataTable
+            ariaLabel="سجل أحداث القياسات"
+            rows={filteredEvents}
+            rowKey={(event) => event.id}
+            dense
+            minWidth={900}
+            columns={[
+              { key: 'received', header: 'وقت الاستلام', render: (event) => event.receivedAt?.slice(0, 19).replace('T', ' ') || '—' },
+              { key: 'occurred', header: 'وقت الحدث', render: (event) => event.occurredAt?.slice(0, 19).replace('T', ' ') || '—' },
+              { key: 'machine', header: 'الماكينة', render: (event) => event.controllerRef || event.workCenterId || '—' },
+              { key: 'type', header: 'النوع/الحالة', render: (event) => <span>{event.eventType}{event.status ? ` · ${event.status}` : ''}</span> },
+              { key: 'order', header: 'الأمر', render: (event) => event.orderRef || '—' },
+              { key: 'produced', header: 'منتج/سليم/هالك', render: (event) => `${fmtNum(event.producedQty)}/${fmtNum(event.goodQty)}/${fmtNum(event.scrapQty)}` },
+              { key: 'downtime', header: 'توقف', render: (event) => event.downtimeMinutes ? `${event.downtimeMinutes} د${event.downtimeReason ? ` — ${event.downtimeReason}` : ''}` : '—' },
+              { key: 'source', header: 'المصدر', render: (event) => event.source || '—' },
+              {
+                key: 'quality', header: 'جودة البيانات',
+                render: (event) => {
+                  if (!event.occurredAt) return <span className="text-warning">بلا وقت حدث</span>;
+                  const lag = new Date(event.receivedAt).getTime() - new Date(event.occurredAt).getTime();
+                  return lag > 5 * 60 * 1000
+                    ? <span className="font-bold text-warning">متأخر {Math.round(lag / 60000)} د</span>
+                    : <span className="text-success">سليم</span>;
+                },
+              },
+            ]}
+            emptyTitle="لا توجد أحداث قياسات مسجلة."
+          />
+        </div>
+
+        {/* سجل تدخلات المستخدمين */}
+        <div className="rounded-xl border border-line bg-surface p-3">
+          <h2 className="mb-2 flex items-center gap-1.5 text-sm font-black text-ink"><Clock3 className="h-4 w-4 text-primary" /> سجل تدخلات المستخدمين ومسؤولي المعدات</h2>
+          <DataTable
+            ariaLabel="سجل تدخلات المستخدمين على الماكينات والبوابة"
+            rows={interventions}
+            rowKey={(log) => log.id}
+            dense
+            columns={[
+              { key: 'date', header: 'التاريخ', render: (log) => (log.createdAt || '').slice(0, 19).replace('T', ' ') },
+              { key: 'user', header: 'المستخدم', render: (log) => log.userName || '—' },
+              { key: 'action', header: 'الإجراء', render: (log) => log.action },
+              { key: 'module', header: 'الوحدة', render: (log) => log.module },
+              { key: 'record', header: 'المرجع', render: (log) => log.recordId || '—' },
+              { key: 'details', header: 'التفاصيل', render: (log) => <span className="line-clamp-2 text-[10px] text-muted">{log.newValues || log.reason || '—'}</span> },
+            ]}
+            emptyTitle="لا توجد تدخلات مسجلة أو لا تملك صلاحية عرض سجل التدقيق."
+          />
+        </div>
+
         <p className="text-center text-[10px] text-muted">
           يتحدث تلقائياً كل {gateway?.pollSeconds ?? 5} ثوانٍ{gateway?.enabled ? ' مع سحب أحداث البوابة' : ' — فعّل بوابة البيانات لربط أجهزة PLC/SCADA/IoT'}
         </p>
@@ -350,13 +570,24 @@ export const FactoryMonitorPage: React.FC = () => {
       <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="إعدادات بوابة بيانات الماكينات">
         <div className="space-y-4 p-5">
           <div className="rounded-lg bg-surface-sunken p-3 text-xs leading-6 text-ink-secondary">
-            شغّل سكربت البوابة على جهاز الكمبيوتر الصناعي بالمعمل:
+            شغّل سكربت البوابة على جهاز الكمبيوتر الصناعي بالمعمل برمز قوي (16 حرفاً على الأقل) وTLS، وقيّد مصادر الاتصال:
             <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">
-              MACHINE_GATEWAY_TOKEN=secret node scripts/machine-gateway.mjs --port 8800
+              MACHINE_GATEWAY_CLIENTS_FILE=clients.json node scripts/machine-gateway.mjs --port 8800 --host 0.0.0.0 --cert gw.crt --key gw.key --ca devices-ca.crt --allow 192.168.1.0/24
             </code>
-            ثم أدخل رابطه ورمز الوصول هنا. الأجهزة تدفع الأحداث إلى
+            البوابة ترفض الربط على واجهة شبكة دون TLS ودون قائمة مصادر مسموحة، وترفض رمز الدخول الافتراضي القديم.
+            لكل جهاز/بوابة هوية مستقلة بملف
+            <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">clients.json</code>
+            بالشكل <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">[{'{'}"id":"gw-line-a","name":"Line A","token":"&lt;secret&gt;"{'}'}]</code>
+            — يمكن سحب جهاز واحد بتعديل الملف دون المساس بالباقي.
+            ثم أدخل رابط البوابة ورمز الوصول هنا. الأجهزة تدفع الأحداث إلى
             <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">POST /telemetry</code>
-            والتطبيق يسحبها تلقائياً.
+            والتطبيق يسحبها تلقائياً ثم يؤكد المؤشر عبر <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">POST /telemetry/ack</code>.
+            الرابط الخارجي يجب أن يكون <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">https://</code> — و<code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">http://</code> مسموح فقط على localhost.
+            <br />
+            لربط PLC مباشرة أضف موصلات محلية:
+            <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">--connector-config connectors.json</code>
+            (Modbus TCP مدمج)، و<code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">--connector-module</code>
+            لموصلات OPC UA / Siemens S7 / EtherNet-IP.
           </div>
           <label className="flex items-center gap-2 text-sm font-bold text-ink">
             <input type="checkbox" checked={gwForm.enabled} onChange={(e) => setGwForm({ ...gwForm, enabled: e.target.checked })} />
@@ -368,12 +599,12 @@ export const FactoryMonitorPage: React.FC = () => {
               dir="ltr"
               value={gwForm.url}
               onChange={(e) => setGwForm({ ...gwForm, url: e.target.value })}
-              placeholder="http://192.168.1.50:8800"
+              placeholder="https://192.168.1.50:8800"
               className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm"
             />
           </label>
           <label className="block text-xs font-bold text-ink-secondary">
-            رمز الوصول (Bearer token){gateway?.hasToken ? ' — محفوظ، اتركه فارغاً للإبقاء عليه' : ''}
+            رمز الوصول (Bearer token — 16 حرفاً على الأقل){gateway?.hasToken ? ' — محفوظ، اتركه فارغاً للإبقاء عليه' : ''}
             <input
               dir="ltr"
               type="password"

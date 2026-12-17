@@ -53,9 +53,12 @@ const REPLICA_PROTECTED_TABLES = [
   'hr_investigations', 'hr_job_movements', 'hr_medical_fitness', 'hr_overtime_requests', 'hr_ppe_records',
   'hr_report_presets', 'hr_report_schedules', 'hr_staff_loan_installments', 'hr_staff_loans', 'hr_work_incidents',
   // Manufacturing extras (manufacturingLanOps / productionClose.* ; telemetry is Host-ingested only).
-  'hse_incidents', 'hse_inspections', 'hse_permits', 'hse_trainings', 'manufacturing_defect_codes',
-  'manufacturing_downtime', 'manufacturing_quality_check_defects', 'material_issue_lots', 'production_operation_labor',
-  'production_order_closures', 'production_qc_holds', 'machine_live_states', 'machine_telemetry_events', 'bills_of_materials',
+  'hse_incidents', 'hse_inspections', 'hse_permits', 'hse_trainings', 'hse_risk_register', 'hse_jsa',
+  'hse_ppe_items', 'hse_ppe_issues', 'hse_lockout_tags', 'hse_contractors', 'hse_visitors',
+  'hse_emergency_plans', 'hse_fire_system_tests', 'hse_environmental_readings', 'hse_violations',
+  'manufacturing_defect_codes',
+  'manufacturing_downtime', 'downtime_parts', 'downtime_corrective_actions', 'manufacturing_quality_check_defects', 'material_issue_lots', 'production_operation_labor',
+  'production_order_closures', 'production_qc_holds', 'machine_live_states', 'machine_telemetry_events', 'bills_of_materials', 'bom_approvals',
   'manufacturing_routes', 'manufacturing_route_operations', 'manufacturing_bom_routes',
   // Inventory extras (routed domains in routedDomains.ts).
   'intercompany_request_items', 'intercompany_requests', 'inventory_cycle_count_plans', 'warehouse_putaway_rules',
@@ -95,17 +98,29 @@ const REPLICA_PROTECTED_TABLES = [
   'restaurant_sections', 'restaurant_reservations', 'restaurant_waitlist',
   // Manufacturing: every writer is routed to the Host (see manufacturingLanOps.ts).
   'production_orders', 'production_order_materials', 'production_order_operations', 'bom_items', 'bom_operations',
-  'work_centers', 'production_lines', 'manufacturing_quality_checks', 'manufacturing_maintenance', 'manufacturing_mps_entries',
+  'work_centers', 'production_lines', 'work_center_resources', 'work_center_skills', 'work_center_calendar_exceptions',
+  'work_center_capacity_history', 'manufacturing_quality_checks', 'manufacturing_quality_specs',
+  'manufacturing_sampling_plans', 'manufacturing_control_plans', 'manufacturing_quality_readings',
+  'manufacturing_ncrs', 'manufacturing_capas', 'manufacturing_quality_certificates',
+  'manufacturing_scrap_thresholds', 'manufacturing_rework_followups',
+  'manufacturing_calibration_records', 'manufacturing_maintenance', 'manufacturing_mps_entries',
   'demand_forecasts', 'demand_forecast_lines', 'work_instructions', 'work_instruction_versions', 'work_instruction_acks',
+  'work_instruction_steps', 'work_instruction_media', 'work_instruction_resources', 'work_instruction_parameters',
+  'work_instruction_approvals', 'work_instruction_read_requests', 'work_instruction_offline_exports',
   // Persisted APS schedule plans and outsourced (subcontract) work orders.
   'manufacturing_schedule_plans', 'manufacturing_schedule_entries',
+  'manufacturing_standard_costs', 'manufacturing_standard_cost_lines',
   'manufacturing_subcontracts', 'manufacturing_subcontract_materials',
   // Engineering change notices and first-article inspections (routed to the Host).
   'manufacturing_engineering_changes', 'manufacturing_ecn_lines',
+  'manufacturing_recalls', 'manufacturing_recall_items',
   'manufacturing_first_articles', 'manufacturing_first_article_measurements',
   // CMMS maintenance: every writer is routed to the Host (see cmmsLanOps.ts).
-  'cmms_assets', 'cmms_breakdowns', 'cmms_failure_actions', 'cmms_part_machines', 'cmms_part_movements', 'cmms_pm_plans',
+  'cmms_assets', 'machine_components', 'machine_connections', 'machine_sensors', 'machine_sensor_readings',
+  'machine_operating_limits', 'machine_energy_logs', 'machine_compliance_records', 'machine_transfer_history',
+  'machine_condition_assessments', 'cmms_breakdowns', 'cmms_failure_actions', 'cmms_part_machines', 'cmms_part_movements', 'cmms_pm_plans',
   'cmms_pm_tasks', 'cmms_spare_parts', 'cmms_utility_meters', 'cmms_utility_readings', 'cmms_wo_parts', 'cmms_wo_tasks', 'cmms_work_orders',
+  'manufacturing_maintenance_plans', 'manufacturing_maintenance_parts', 'manufacturing_maintenance_technicians', 'manufacturing_maintenance_contracts',
   // Quality (QMS): every writer is routed to the Host (see qmsLanOps.ts).
   'qms_audit_checklist', 'qms_audit_findings', 'qms_audits', 'qms_batch_holds', 'qms_capa_tasks', 'qms_capas',
   'qms_incoming_inspections', 'qms_incoming_items', 'qms_inspection_plans', 'qms_instruments', 'qms_lab_samples',

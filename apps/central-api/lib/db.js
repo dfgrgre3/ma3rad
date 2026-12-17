@@ -798,12 +798,23 @@ async function createTables() {
       remote_access_approved INTEGER NOT NULL DEFAULT 0,
       remote_access_requested_at TEXT,
       remote_access_approved_at TEXT,
+      remote_access_requested_by TEXT,
+      remote_access_approved_by TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       last_message_at TEXT,
       FOREIGN KEY (tenant_id) REFERENCES platform_tenants(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_platform_support_tickets_tenant ON platform_support_tickets(tenant_id, status);
+
+    CREATE TABLE IF NOT EXISTS platform_support_canned_replies (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'GENERAL',
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS platform_remote_sessions (
       id TEXT PRIMARY KEY,
@@ -1160,6 +1171,8 @@ async function createTables() {
     ['remote_access_approved', 'remote_access_approved INTEGER NOT NULL DEFAULT 0'],
     ['remote_access_requested_at', 'remote_access_requested_at TEXT'],
     ['remote_access_approved_at', 'remote_access_approved_at TEXT'],
+    ['remote_access_requested_by', 'remote_access_requested_by TEXT'],
+    ['remote_access_approved_by', 'remote_access_approved_by TEXT'],
     ['remote_access_duration_minutes', 'remote_access_duration_minutes INTEGER'],
     ['rating', 'rating INTEGER'],
     ['feedback', 'feedback TEXT'],

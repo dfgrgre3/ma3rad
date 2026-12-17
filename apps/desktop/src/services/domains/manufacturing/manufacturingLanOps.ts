@@ -13,30 +13,51 @@ import { WorkInstructionService } from './ManufacturingService/workInstructions'
  */
 export const MANUFACTURING_LAN_OPS = [
   'createWorkCenter', 'updateWorkCenter', 'createProductionLine', 'updateProductionLine',
+  'saveWorkCenterResource', 'deleteWorkCenterResource', 'saveWorkCenterSkill', 'deleteWorkCenterSkill',
+  'saveWorkCenterCalendarException', 'deleteWorkCenterCalendarException',
   'createBom', 'submitBomForApproval', 'approveBom', 'rejectBom', 'updateBom', 'setBomOperations', 'approveBomRouting',
+  'recalculateBomStandardCost', 'decideBomApproval',
   'createManufacturingRoute', 'createManufacturingRouteRevision', 'setManufacturingRouteOperations',
   'approveManufacturingRoute', 'archiveManufacturingRoute', 'assignManufacturingRouteToBom',
   'createProductionOrder', 'updateProductionOrder', 'releaseOrder', 'requestOrderApproval',
   'approveProductionOrder', 'rejectProductionOrder', 'assignOrderToShift', 'startOrder',
   'completeOperation', 'startOperation', 'skipOperation', 'setOperationOperator',
-  'consumeMaterial', 'returnMaterial', 'completeOrder', 'createReworkOrder', 'cancelOrder',
+  'consumeMaterial', 'returnMaterial', 'recordMaterialLoss', 'backflushOrderMaterials', 'completeOrder', 'reverseProductionReceipt', 'createReworkOrder', 'cancelOrder',
   'createProductionOrderFromSalesItem', 'createPurchaseRequestsFromShortages', 'recordDowntime',
+  'updateDowntime', 'classifyDowntime', 'requestDowntimeClassification', 'cancelDowntime',
+  'linkDowntimeToMaintenance', 'replaceDowntimeParts', 'replaceDowntimeCorrectiveActions',
+  'updateDowntimeCorrectiveAction', 'saveDowntimeAutoSettings', 'detectAutomaticDowntime',
   'createProductionOrdersFromMrp', 'createPurchaseRequestsFromMrp', 'createPurchaseOrdersFromMrp',
   'createMpsEntry', 'cancelMpsEntry',
   'createHseIncident', 'updateHseIncidentStatus', 'createHsePermit', 'approveHsePermit', 'cancelHsePermit',
-  'createHseInspection', 'createHseTraining',
+  'createHseInspection', 'createHseTraining', 'saveRisk', 'saveJsa', 'setWorkCenterPermitRequirement',
+  'applyLockoutTag', 'removeLockoutTag', 'savePpeItem', 'issuePpe', 'saveContractor', 'checkInVisitor',
+  'checkOutVisitor', 'saveEmergencyPlan', 'saveFireSystemTest', 'saveEnvironmentalReading', 'saveViolation',
+  'updateIncidentInvestigation', 'approveIncidentClosure',
   'createQualityCheck', 'updateQualityCheck', 'recordQualityDisposition', 'createDefectCode',
+  'saveQualitySpec', 'deleteQualitySpec', 'saveSamplingPlan', 'saveControlPlan', 'approveControlPlan',
+  'recordQualityReadings', 'createNcr', 'updateNcr', 'createCapa', 'updateCapa', 'issueCertificate',
+  'revokeCertificate', 'saveCalibrationRecord', 'approveScrapDisposition', 'saveScrapThreshold',
+  'deleteScrapThreshold', 'linkScrapToCapa', 'saveReworkFollowup',
   'createMaintenance', 'updateMaintenance', 'setWorkCenterControllerRef',
+  'saveMaintenancePlan', 'deactivateMaintenancePlan', 'generateWorkOrderFromPlan', 'requestMaintenancePart',
+  'issueMaintenancePart', 'addMaintenanceTechnician', 'saveMaintenanceContract', 'approveMaintenanceCompletion',
   'deactivateDefectCode', 'activateBom', 'archiveBom',
   'setIdealCycleTime', 'deleteIdealCycleTime', 'saveOeeSettings', 'saveDowntimeReasonCode', 'freezeStandardCost',
-  'runMultiLevelMrp', 'createProductionOrdersFromRun', 'setProductPolicy', 'setBomItemPhantom',
+  'runMultiLevelMrp', 'createProductionOrdersFromRun', 'approveMrpRun', 'updateMrpProposal', 'setProductPolicy', 'setBomItemPhantom',
   'saveMachineGatewayConfig', 'pollMachineGateway', 'reportMachineStatus', 'ingestMachineTelemetry',
+  'updateMachineAsset', 'saveMachineComponent', 'deleteMachineComponent', 'saveMachineConnection',
+  'deleteMachineConnection', 'saveMachineSensor', 'deleteMachineSensor', 'recordMachineSensorReading',
+  'saveMachineOperatingLimit', 'deleteMachineOperatingLimit', 'recordMachineEnergy', 'saveMachineCompliance',
+  'deleteMachineCompliance', 'transferMachine', 'assessMachineCondition',
   // Persisted APS schedule plans.
   'createSchedulePlan', 'approveSchedulePlan', 'publishSchedulePlan', 'archiveSchedulePlan',
   'updateScheduleEntry', 'deleteScheduleEntry',
   // Subcontracting.
   'createSubcontract', 'updateSubcontract', 'sendSubcontract', 'recordSubcontractReceipt',
   'closeSubcontract', 'cancelSubcontract',
+  'saveSubcontractSupplier', 'saveSubcontractRate', 'deactivateSubcontractRate', 'matchSupplierInvoice',
+  'returnSubcontractMaterials', 'evaluateSuppliers',
   'createMaterialIssueForSubcontract', 'approveSubcontractMaterialIssue', 'postSubcontractMaterialIssue',
   // Engineering change notices and first-article inspections.
   'createEcn', 'updateEcn', 'submitEcn', 'approveEcn', 'rejectEcn', 'implementEcn', 'cancelEcn',
@@ -45,13 +66,14 @@ export const MANUFACTURING_LAN_OPS = [
   'saveTransferPriceRule', 'deleteTransferPriceRule', 'createInterplantTransfer',
   'sendInterplantTransfer', 'receiveInterplantTransfer', 'cancelInterplantTransfer',
   'createBatchRecord', 'recordBatchReading', 'addBatchGenealogy', 'closeBatchRecord',
+  'createRecallRecord', 'updateRecallStatus', 'resolveBatchDeviation',
   'createSerialNumber', 'registerAssemblyComponent',
   'createRecipe', 'updateRecipe', 'activateRecipe',
 ] as const satisfies readonly (keyof ManufacturingService)[];
 
 /** Ops that await (machine-gateway network call): served through the serialised async path. */
 export const MANUFACTURING_ASYNC_OPS = [
-  'pollMachineGateway',
+  'pollMachineGateway', 'saveMachineGatewayConfig',
   // These run their own durable transaction (worker snapshot + awaited write).
   'createPurchaseRequestsFromShortages', 'createPurchaseRequestsFromMrp', 'createPurchaseOrdersFromMrp',
   'createProductionOrder', 'releaseOrder', 'completeOperation', 'consumeMaterial', 'returnMaterial',
@@ -61,6 +83,8 @@ export const MANUFACTURING_ASYNC_OPS = [
   'createBom', 'updateBom', 'setBomOperations', 'createManufacturingRouteRevision', 'setManufacturingRouteOperations',
   'createSchedulePlan', 'deleteScheduleEntry', 'createEcn', 'updateEcn', 'updateMaintenance',
   'createQualityCheck', 'updateQualityCheck', 'createSubcontract', 'updateSubcontract',
+  // Downtime detection/recording run their own durable transaction.
+  'recordDowntime', 'detectAutomaticDowntime',
 ] as const satisfies readonly (typeof MANUFACTURING_LAN_OPS)[number][];
 
 export type ManufacturingLanOp = typeof MANUFACTURING_LAN_OPS[number];
@@ -90,9 +114,14 @@ export function createRoutedManufacturingService(): RoutedManufacturingService {
 }
 
 /** Demand-forecast writes (forecast + MPS conversion). Served by the Host as `manufacturingForecast.<method>`. */
-export const FORECAST_LAN_OPS = ['generate', 'adjustLine', 'importLines', 'approve', 'convertToMps'] as const satisfies readonly (keyof DemandForecastService)[];
+export const FORECAST_LAN_OPS = ['generate', 'adjustLine', 'importLines', 'approve', 'convertToMps', 'saveSopScenario', 'deleteSopScenario'] as const satisfies readonly (keyof DemandForecastService)[];
 /** Work-instruction writes. Served by the Host as `manufacturingInstructions.<method>`. */
-export const WORK_INSTRUCTION_LAN_OPS = ['createInstruction', 'saveDraft', 'publishVersion', 'withdraw', 'acknowledge'] as const satisfies readonly (keyof WorkInstructionService)[];
+export const WORK_INSTRUCTION_LAN_OPS = [
+  'createInstruction', 'updateInstruction', 'saveDraft',
+  'replaceSteps', 'replaceMedia', 'replaceResources', 'replaceParameters',
+  'submitForApproval', 'decideApproval', 'publishVersion', 'withdraw',
+  'acknowledge', 'requestReacknowledgement', 'getOfflinePackage', 'revokeOfflineExports',
+] as const satisfies readonly (keyof WorkInstructionService)[];
 
 export function createRoutedForecastService(): Routed<DemandForecastService, typeof FORECAST_LAN_OPS[number]> {
   return createRoutedByOps(new DemandForecastService(), 'manufacturingForecast', FORECAST_LAN_OPS) as never;

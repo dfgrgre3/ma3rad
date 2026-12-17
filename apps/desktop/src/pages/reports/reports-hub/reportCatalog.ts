@@ -298,6 +298,39 @@ export async function runReport(id: string, params: ReportParams): Promise<Repor
     case 'manufacturing-shift-performance':
       result = await service.manufacturingShiftPerformance(params);
       break;
+    case 'manufacturing-daily-production':
+      result = await service.manufacturingDailyProduction(params);
+      break;
+    case 'manufacturing-line-productivity':
+      result = await service.manufacturingLineProductivity(params);
+      break;
+    case 'manufacturing-late-orders':
+      result = await service.manufacturingLateOrders(params);
+      break;
+    case 'manufacturing-maintenance':
+      result = await service.manufacturingMaintenance(params);
+      break;
+    case 'manufacturing-production-cost':
+      result = await service.manufacturingProductionCost(params);
+      break;
+    case 'manufacturing-traceability':
+      result = await service.manufacturingTraceability(params);
+      break;
+    case 'manufacturing-safety':
+      result = await service.manufacturingSafety(params);
+      break;
+    case 'manufacturing-factory-performance':
+      result = await service.manufacturingFactoryPerformance(params);
+      break;
+    case 'manufacturing-capacity':
+      result = await service.manufacturingCapacity(params);
+      break;
+    case 'manufacturing-plan-variance':
+      result = await service.manufacturingPlanVariance(params);
+      break;
+    case 'manufacturing-data-integrity':
+      result = await service.manufacturingDataIntegrity(params);
+      break;
     case 'inventory-availability':
       result = await service.inventoryAvailability(params);
       break;

@@ -1,7 +1,7 @@
 // Support endpoints: tickets, messages, ratings and remote-access sessions.
 import type { PlatformAdminApiCore } from './core';
 import { CentralApiError } from './core';
-import type { PlatformSupportTicket } from '../platformTypes';
+import type { PlatformCannedReply, PlatformSupportTicket } from '../platformTypes';
 
 const TICKET_PRIORITIES = new Set(['LOW', 'MEDIUM', 'HIGH', 'URGENT']);
 const TICKET_STATUSES = new Set(['OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER', 'RESOLVED', 'CLOSED']);
@@ -51,6 +51,19 @@ export interface SupportApi {
   startRemoteSession(this: PlatformAdminApiCore, ticketId: string, technicianName: string, durationMinutes?: number): Promise<any>;
   endRemoteSession(this: PlatformAdminApiCore, sessionId: string, summary?: string): Promise<any>;
   listRemoteSessions(this: PlatformAdminApiCore, ticketId: string): Promise<any[]>;
+  listCannedReplies(this: PlatformAdminApiCore): Promise<PlatformCannedReply[]>;
+  createCannedReply(this: PlatformAdminApiCore, input: { title: string; category?: string; body: string }): Promise<PlatformCannedReply>;
+}
+
+function mapCannedReply(row: any): PlatformCannedReply {
+  return {
+    id: String(row?.id ?? ''),
+    title: String(row?.title ?? ''),
+    category: String(row?.category ?? 'GENERAL'),
+    body: String(row?.body ?? ''),
+    createdAt: String(row?.createdAt ?? row?.created_at ?? ''),
+    updatedAt: String(row?.updatedAt ?? row?.updated_at ?? row?.createdAt ?? row?.created_at ?? ''),
+  };
 }
 
 export function createSupportApi(): SupportApi {
@@ -152,6 +165,17 @@ export function createSupportApi(): SupportApi {
       });
       if (envelope.success === false) throw new CentralApiError({ status: 0, envelope });
       return Array.isArray(envelope.data) ? envelope.data : [];
+    },
+
+    // ── Canned replies ───────────────────────────────────────────────────────
+    async listCannedReplies(this: PlatformAdminApiCore) {
+      const rows = await this.request<any[]>({ path: '/api/v1/admin/support/canned-replies', method: 'GET' });
+      return (Array.isArray(rows) ? rows : []).map(mapCannedReply);
+    },
+
+    async createCannedReply(this: PlatformAdminApiCore, input: { title: string; category?: string; body: string }) {
+      const row = await this.request<any>({ path: '/api/v1/admin/support/canned-replies', method: 'POST', body: input });
+      return mapCannedReply(row ?? {});
     },
   };
 }

@@ -152,9 +152,30 @@ adminRouter.put(
         version, channel, releaseNotes, downloadUrl, checksum,
         minRequiredVersion, isMandatory, rolloutStrategy, rolloutPercent, targetTenantIds,
       } = req.body || {};
+      // Enforce the same invariants as create, against the *effective* values
+      // (fields not sent keep their stored values).
+      const effectiveVersion = version !== undefined ? String(version).trim() : release.version;
+      const effectiveChannel = channel !== undefined ? channel : release.channel;
+      const effectiveStrategy = rolloutStrategy !== undefined ? rolloutStrategy : release.rollout_strategy;
+      const effectivePercent = rolloutPercent !== undefined
+        ? Math.min(100, Math.max(0, Number(rolloutPercent) || 0))
+        : Number(release.rollout_percent || 0);
+      if (version !== undefined && !/^\d+\.\d+\.\d+/.test(effectiveVersion)) {
+        return res.status(400).json({ error: 'version must look like x.y.z' });
+      }
+      if (effectiveStrategy === 'PHASED' && effectivePercent >= 100) {
+        return res.status(400).json({ error: 'PHASED rollout requires rolloutPercent < 100; use FULL for 100%' });
+      }
+      if (version !== undefined || channel !== undefined) {
+        const dup = await db.get(
+          'SELECT id FROM platform_releases WHERE version = ? AND channel = ? AND id != ?',
+          [effectiveVersion, effectiveChannel, release.id]
+        );
+        if (dup) return res.status(409).json({ error: 'A release with this version already exists for the channel' });
+      }
       const updates = [];
       const params = [];
-      if (version !== undefined) { updates.push('version = ?'); params.push(String(version).trim()); }
+      if (version !== undefined) { updates.push('version = ?'); params.push(effectiveVersion); }
       if (channel !== undefined) {
         if (!RELEASE_CHANNELS.includes(channel)) {
           return res.status(400).json({ error: `channel must be one of ${RELEASE_CHANNELS.join(', ')}` });
@@ -183,6 +204,13 @@ adminRouter.put(
       updates.push('updated_at = ?');
       params.push(nowIso(), release.id);
       await db.run(`UPDATE platform_releases SET ${updates.join(', ')} WHERE id = ?`, params);
+      await recordAuditEvent({
+        actorId: req.platformUser?.id, actorName: req.platformUser?.full_name,
+        action: 'RELEASE_UPDATED', resourceType: 'platform_releases', resourceId: release.id,
+        beforeData: { version: release.version, channel: release.channel, rolloutStrategy: release.rollout_strategy, rolloutPercent: release.rollout_percent },
+        afterData: req.body,
+        ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
       const row = await db.get('SELECT * FROM platform_releases WHERE id = ?', [release.id]);
       res.json({ data: mapReleaseRow(row), requestId: req.requestId });
     } catch (err) { next(err); }
@@ -192,7 +220,8 @@ adminRouter.put(
 adminRouter.post(
   '/:id/publish',
   authenticatePlatformUser,
-  requirePlatformPermission(['platform.releases.approve', 'platform.releases.update']),
+  // Publishing is an approval action: `update` alone must not ship a release.
+  requirePlatformPermission(['platform.releases.approve']),
   async (req, res, next) => {
     try {
       const db = getDb();
@@ -221,7 +250,8 @@ adminRouter.post(
 adminRouter.post(
   '/:id/rollback',
   authenticatePlatformUser,
-  requirePlatformPermission(['platform.releases.approve', 'platform.releases.update']),
+  // Rollback pulls a shipped release: also an approval-gated action.
+  requirePlatformPermission(['platform.releases.approve']),
   async (req, res, next) => {
     try {
       const db = getDb();
@@ -455,15 +485,19 @@ clientRouter.get('/', authenticateDevice, async (req, res, next) => {
       }
     }
 
+    // Policy travels inside `meta`: the response envelope keeps only
+    // `data` and `meta`, so a top-level `policy` key would be dropped.
     if (policy && Number(policy.freeze_updates) === 1) {
       return res.json({
         success: true,
         data: [],
-        policy: {
-          freezeUpdates: true,
-          channel: policy.channel || 'STABLE',
-          targetVersion: policy.target_version || '',
-          forceUpdatePending: false,
+        meta: {
+          policy: {
+            freezeUpdates: true,
+            channel: policy.channel || 'STABLE',
+            targetVersion: policy.target_version || '',
+            forceUpdatePending: false,
+          },
         },
       });
     }
@@ -490,14 +524,16 @@ clientRouter.get('/', authenticateDevice, async (req, res, next) => {
 
     res.json({
       success: true,
-      policy: policy
-        ? {
-            freezeUpdates: false,
-            channel: policy.channel || 'STABLE',
-            targetVersion: policy.target_version || '',
-            forceUpdatePending: forceMandatory,
-          }
-        : null,
+      meta: {
+        policy: policy
+          ? {
+              freezeUpdates: false,
+              channel: policy.channel || 'STABLE',
+              targetVersion: policy.target_version || '',
+              forceUpdatePending: forceMandatory,
+            }
+          : null,
+      },
       data: eligible.map((r) => ({
         id: r.id,
         version: r.version,

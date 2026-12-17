@@ -21,6 +21,10 @@ export interface CentralTicketRow {
   remoteAccessRequestedAt?: string | null;
   remoteAccessApprovedAt?: string | null;
   remoteAccessDurationMinutes?: number | null;
+  remoteAccessExpiresAt?: string | null;
+  remoteAccessRequestedBy?: string | null;
+  remoteAccessApprovedBy?: string | null;
+  lastMessageAt?: string | null;
   rating?: number | null;
   feedback?: string | null;
   ratedAt?: string | null;
@@ -67,6 +71,13 @@ export function mapCentralTicket(row: CentralTicketRow): PlatformSupportTicket {
     assignedTo: row.assigneeName ?? null,
     remoteAccessRequested: Boolean(row.remoteAccessRequested),
     remoteAccessApproved: Boolean(row.remoteAccessApproved),
+    remoteAccessDurationMinutes: row.remoteAccessDurationMinutes ?? undefined,
+    remoteAccessExpiresAt: row.remoteAccessExpiresAt ?? null,
+    remoteAccessRequestedBy: row.remoteAccessRequestedBy ?? null,
+    remoteAccessApprovedBy: row.remoteAccessApprovedBy ?? null,
+    remoteAccessRequestedAt: row.remoteAccessRequestedAt ?? null,
+    remoteAccessApprovedAt: row.remoteAccessApprovedAt ?? null,
+    lastMessageAt: row.lastMessageAt ?? null,
     rating: row.rating ?? null,
     feedback: row.feedback ?? null,
     ratedAt: row.ratedAt ?? null,

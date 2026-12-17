@@ -248,7 +248,7 @@ test('SoD: conflicting-permission scanner and preset', async () => {
 
   for (const r of sod.getRules()) if (r.kind !== 'SELF_ACTION') setMode(sod, r.code, 'OFF');
   const changed = sod.applyRecommendedPreset();
-  assert.equal(changed, 4);
+  assert.equal(changed, sod.getRules().filter((r) => r.kind !== 'SELF_ACTION').length);
   assert.ok(sod.getRules().every((r) => r.mode === 'BLOCK'));
   for (const r of sod.getRules()) if (r.kind !== 'SELF_ACTION') setMode(sod, r.code, 'OFF');
 });

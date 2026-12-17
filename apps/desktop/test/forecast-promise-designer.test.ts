@@ -7,6 +7,7 @@ import { PermissionService } from '../src/services/domains/auth/PermissionServic
 import { ProductService } from '../src/services/domains/products/ProductService.ts';
 import { ModuleRegistryService } from '../src/services/domains/config/ModuleRegistryService.ts';
 import { DemandForecastService, addMonths } from '../src/services/domains/manufacturing/ManufacturingService/forecast.ts';
+import { ManufacturingService } from '../src/services/domains/manufacturing/ManufacturingService.ts';
 import { AvailabilityPromiseService } from '../src/services/domains/sales/AvailabilityPromiseService.ts';
 import { ReportDesignerService, type ReportDefinition } from '../src/services/domains/reports/ReportDesignerService.ts';
 import type { User } from '../src/types/auth/identity.ts';
@@ -324,4 +325,99 @@ test('BI-03: whitelisted sources, strict validation, injection-safe filters, lif
   // Source permission is enforced.
   as(sales);
   assert.throws(() => rd.execute({ source: 'production_orders', dimensions: ['status'], measures: [], filters: [] }), /صلاحية/);
+});
+
+// ── S&OP balancing + ATP/CTP ────────────────────────────────────────────────
+
+test('S&OP de-duplicates forecast vs committed demand, projects stock and CTP checks capacity', async () => {
+  const db = await boot();
+  as(admin);
+  const fc = new DemandForecastService();
+  const mfg = new ManufacturingService();
+  const product = createProduct('SOP');
+  const component = createProduct('SOP-CMP');
+  const next = addMonths(cur, 1);
+
+  db.run(`INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2)
+          VALUES ('ws_sop_1', 'wh_main', ?, 100, 0)`, [product]);
+  // Prices are stored in minor units: 10.00 selling / 4.00 cost per unit.
+  db.run(`UPDATE products SET selling_price_m2 = 1000, cost_price = 400 WHERE id = ?`, [product]);
+  // Approved forecast: 20 next month.
+  db.run(`INSERT INTO demand_forecasts (id, code, name, scenario, method, start_period, horizon_months, version, status, branch_id, approved_at)
+          VALUES ('dfc_sop_1', 'FC-SOP-1', 'SOP forecast', 'BASE', 'MANUAL', ?, 1, 99, 'APPROVED', 'br_main', '2026-01-01T00:00:00Z')`, [next]);
+  db.run(`INSERT INTO demand_forecast_lines (id, forecast_id, product_id, period, qty_system, source)
+          VALUES ('dfl_sop_1', 'dfc_sop_1', ?, ?, 20, 'MANUAL')`, [product, next]);
+  // Committed sales order: 50 next month (same product/month → demand = max(20, 50) = 50).
+  db.run(`INSERT INTO orders (id, order_number, date, customer_id, branch_id, warehouse_id, expected_delivery_date, status, created_by)
+          VALUES ('ord_sop_1', 'ORD-SOP-1', ?, 'cus_fpd', 'br_main', 'wh_main', ?, 'CONFIRMED', ?)`,
+    [`${cur}-01`, `${next}-15`, admin.id]);
+  db.run(`INSERT INTO order_items (id, order_id, product_id, product_name, grade, quantity_m2, delivered_m2, unit_price, total_price)
+          VALUES ('oi_sop_1', 'ord_sop_1', ?, 'SOP item', 'A', 50, 0, 10, 500)`, [product]);
+  const center = mfg.createWorkCenter({ code: 'WC-SOP', name: 'SOP line', capacityPerDay: 8 });
+
+  const balance = fc.getSopBalance({ horizonMonths: 2, productId: product, forecastId: 'dfc_sop_1' });
+  assert.equal(balance.openingStock, 100);
+  const bucket = balance.buckets.find((row) => row.period === next)!;
+  assert.equal(bucket.forecastDemand, 20);
+  assert.equal(bucket.committedDemand, 50);
+  assert.equal(bucket.demand, 50);
+  assert.equal(bucket.projectedStock, 50);
+  assert.equal(bucket.demandValue, 500);
+  assert.equal(bucket.supplyValue, 0);
+  assert.ok(bucket.capacityMinutes > 0);
+  assert.ok(bucket.capacityGapMinutes <= 0);
+  assert.equal(balance.totals.projectedMargin, 500);
+  const productRow = balance.productRows.find((row) => row.productId === product)!;
+  assert.equal(productRow.demand, 50);
+  assert.equal(productRow.projectedStock, 50);
+  assert.equal(productRow.margin, 500);
+
+  const scenario = fc.getSopBalance({ horizonMonths: 2, productId: product, forecastId: 'dfc_sop_1', scenarios: [{ name: '+10', demandDeltaPercent: 10 }] });
+  assert.equal(scenario.scenarios[0].demand, Math.round(balance.totals.demand * 1.1 * 1000) / 1000);
+  assert.equal(scenario.scenarios[0].demandValue, 550);
+  assert.equal(scenario.scenarios[0].projectedMargin, 550);
+
+  const atp = fc.getCapableToPromise({ productId: product, quantity: 40 });
+  assert.equal(atp.atpPeriod, cur);
+  assert.equal(atp.feasible, true);
+  assert.equal(atp.materialShortages.length, 0);
+  const tooMuch = fc.getCapableToPromise({ productId: product, quantity: 120 });
+  assert.equal(tooMuch.atpPeriod, null);
+  assert.equal(tooMuch.feasible, false);
+
+  // A routing that needs more minutes than the monthly capacity keeps ATP but
+  // blocks CTP: the promise must respect the work-center constraint.
+  const heavy = createProduct('SOP-HEAVY');
+  db.run(`INSERT OR REPLACE INTO warehouse_stock (id, warehouse_id, product_id, quantity_m2, reserved_m2)
+          VALUES ('ws_sop_2', 'wh_main', ?, 100, 0)`, [heavy]);
+  const bom = await mfg.createBom({
+    productId: heavy, name: 'Heavy BOM',
+    items: [{ componentProductId: component, quantity: 1 }],
+    operations: [{ workCenterId: center.id, minutesPerUnit: 5000 }],
+  });
+  mfg.activateBom(bom.id);
+  // Saved S&OP scenarios persist in system settings and update by name.
+  const saved = fc.saveSopScenario({ name: 'ضغط طلب', demandDeltaPercent: 12 });
+  assert.equal(fc.getSopScenarios().length, 1);
+  const updated = fc.saveSopScenario({ name: 'ضغط طلب', demandDeltaPercent: 20, capacityDeltaPercent: -5 });
+  assert.equal(updated.id, saved.id);
+  assert.equal(fc.getSopScenarios().length, 1);
+  assert.equal(fc.getSopScenarios()[0].demandDeltaPercent, 20);
+  assert.equal(new DemandForecastService().getSopScenarios()[0].capacityDeltaPercent, -5);
+  as(sales);
+  assert.throws(() => fc.saveSopScenario({ name: 'غير مصرح' }), /صلاحية/);
+  as(admin);
+  fc.deleteSopScenario(saved.id);
+  assert.equal(fc.getSopScenarios().length, 0);
+
+  const heavyPromise = fc.getCapableToPromise({ productId: heavy, quantity: 10 });
+  assert.equal(heavyPromise.atpPeriod, cur);
+  assert.equal(heavyPromise.requiredMinutes, 50000);
+  assert.equal(heavyPromise.ctpPeriod, null);
+  assert.equal(heavyPromise.feasible, false);
+  // The BOM leaf has no stock: CTP is also material-constrained, not just capacity.
+  assert.equal(heavyPromise.materialShortages.length, 1);
+  assert.equal(heavyPromise.materialShortages[0].productId, component);
+  assert.equal(heavyPromise.materialShortages[0].required, 10);
+  assert.ok(heavyPromise.notes.some((note) => note.includes('نقص خامات')));
 });

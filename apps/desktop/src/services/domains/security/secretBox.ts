@@ -38,7 +38,7 @@ const unb64 = (value: string): Uint8Array<ArrayBuffer> => {
 function secureStorage() {
   const api = typeof window !== 'undefined' ? window.ceramisys?.security : undefined;
   if (!api?.encryptDatabaseSecret || !api.decryptDatabaseSecret) {
-    throw new Error('تشفير أسرار المطاعم يتطلب تطبيق سطح المكتب ومخزن النظام الآمن.');
+    throw new Error('تشفير الأسرار الحساسة يتطلب تطبيق سطح المكتب ومخزن النظام الآمن.');
   }
   return api;
 }

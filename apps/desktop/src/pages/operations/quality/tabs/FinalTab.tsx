@@ -28,7 +28,34 @@ export const FinalTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
   const [holdForm, setHoldForm] = useState({ productId: '', quantity: '', reason: '', warehouseId: '' });
   const [showCert, setShowCert] = useState(false);
   const [showHold, setShowHold] = useState(false);
+  const [showCreateCheck, setShowCreateCheck] = useState(false);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [error, setError] = useState('');
+
+  const openCreateCheck = () => {
+    if (!mfg) return;
+    try {
+      setOrders(mfg.getProductionOrders().filter((order: any) => order.status !== 'CANCELLED'));
+      setSelectedOrderId('');
+      setError('');
+      setShowCreateCheck(true);
+    } catch (e: any) { setError(e?.message || 'تعذر تحميل أوامر الإنتاج'); }
+  };
+
+  const createFinalCheck = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfg || !selectedOrderId) return;
+    try {
+      const order = orders.find((row) => row.id === selectedOrderId);
+      if (!order) throw new Error('أمر الإنتاج المختار غير موجود.');
+      const check = await mfg.createQualityCheck({
+        productionOrderId: order.id, inspectionType: 'FINAL', result: 'PENDING',
+        quantityInspected: order.quantity,
+      } as any);
+      setShowCreateCheck(false); reload(); onChanged(); setActiveCheck(check); setError('');
+    } catch (e: any) { setError(e?.message || 'تعذر إنشاء الفحص النهائي'); }
+  };
 
   const reload = useCallback(() => {
     try { setQueue(qms.getFinalQueue()); } catch { setQueue({ holds: [], pendingChecks: [] }); }
@@ -87,20 +114,29 @@ export const FinalTab: React.FC<Props> = ({ services, refreshKey, onChanged }) =
 
       <div className="flex flex-wrap gap-2">
         {mfg && (
-          <button onClick={async () => {
-            const order = prompt('رقم أمر الإنتاج (order id أو order number)?');
-            if (!order) return;
-            try {
-              const ord = mfg.getProductionOrders().find((o: any) => o.id === order || o.orderNumber === order);
-              if (!ord) throw new Error('الأمر غير موجود');
-              const c = await mfg.createQualityCheck({ productionOrderId: ord.id, inspectionType: 'FINAL', result: 'PENDING', quantityInspected: ord.quantity } as any);
-              reload(); onChanged(); setActiveCheck(c);
-            } catch (e: any) { setError(e?.message); }
-          }} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><Play className="h-3.5 w-3.5" /> إنشاء فحص نهائي</button>
+          <button onClick={openCreateCheck} className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-bold text-white"><Play className="h-3.5 w-3.5" /> إنشاء فحص نهائي</button>
         )}
         <button onClick={() => setShowCert(true)} className="inline-flex items-center gap-1 rounded bg-success px-3 py-1.5 text-xs font-bold text-white"><Award className="h-3.5 w-3.5" /> إصدار شهادة جودة</button>
         <button onClick={() => setShowHold(true)} className="inline-flex items-center gap-1 rounded border border-warning bg-warning-soft px-3 py-1.5 text-xs font-bold text-warning"><Lock className="h-3.5 w-3.5" /> حجز كمية</button>
       </div>
+
+      <Modal open={showCreateCheck} onClose={() => setShowCreateCheck(false)} title="إنشاء فحص نهائي">
+        <form onSubmit={createFinalCheck} className="space-y-3">
+          <label className="flex flex-col gap-1 text-xs font-bold">
+            أمر الإنتاج
+            <select required value={selectedOrderId} onChange={(e) => setSelectedOrderId(e.target.value)}
+              className="rounded border border-line bg-surface-muted px-2.5 py-2 text-xs">
+              <option value="">اختر أمر إنتاج</option>
+              {orders.map((order) => <option key={order.id} value={order.id}>{order.orderNumber} — {order.productName}</option>)}
+            </select>
+          </label>
+          {orders.length === 0 && <p className="text-xs text-muted">لا توجد أوامر إنتاج متاحة للفحص.</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShowCreateCheck(false)} className="rounded border border-line px-4 py-1.5 text-xs font-bold text-ink-secondary">إلغاء</button>
+            <button type="submit" disabled={!selectedOrderId} className="rounded bg-primary px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50">إنشاء الفحص</button>
+          </div>
+        </form>
+      </Modal>
 
       {/* QC holds awaiting release */}
       {queue.holds.length > 0 && (

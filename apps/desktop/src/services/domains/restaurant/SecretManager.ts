@@ -10,7 +10,7 @@
 
 import { DatabaseManager } from '../../../database/repositories/databaseManager';
 import { AuthService } from '../auth/AuthService';
-import { encryptSecret, decryptSecret, isEncryptedSecret, isSecureEncryptedSecret } from './secretBox';
+import { encryptSecret, decryptSecret, isEncryptedSecret, isSecureEncryptedSecret } from '../security/secretBox';
 
 export interface SecretAuditLog {
   id: string;

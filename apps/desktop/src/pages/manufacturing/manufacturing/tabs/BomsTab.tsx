@@ -1,15 +1,25 @@
 import { RecordVersion } from '../../../../services/shared/optimisticLock';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import { ProductPicker } from '../../../../components/products/ProductPicker';
 import { Modal } from '../../../../components/ui/Modal';
 import { ArrowDown, ArrowUp, Calculator, CheckCircle2, Copy, Link2, Pencil, Plus, Printer, Send, Trash2, XCircle } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
+import { SourceGate } from '../ManufacturingSource';
+import { nextSubmitKey, resetSubmitKey } from '../../../../utils/manufacturing/submitKey';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
-import type { BillOfMaterials, BomItem, BomOperation } from '../../../../services/domains/manufacturing/ManufacturingService/types';
-import type { BomLeafRequirement } from '../../../../services/domains/manufacturing/ManufacturingService/types';
+import type {
+  BillOfMaterials, BomItem, BomOperation, BomLeafRequirement, BomApproval, BomCostAnalysis,
+  BomCycle, BomSimulation, BomStockShortage, BomTreeNode, BomWhereUsedRow,
+} from '../../../../services/domains/manufacturing/ManufacturingService/types';
 
-interface BomItemDraft { componentProductId: string; quantity: string; unit: string; wastePercent: string; substituteProductId: string; isPhantom: boolean }
+type AnalysisSection = 'tree' | 'where' | 'cost' | 'simulation' | 'stock' | 'approvals' | 'cycles';
+
+interface BomItemDraft {
+  componentProductId: string; quantity: string; unit: string; wastePercent: string;
+  substituteProductId: string; isPhantom: boolean;
+  itemType: 'COMPONENT' | 'BYPRODUCT' | 'COPRODUCT' | 'SHARED'; isShared: boolean;
+}
 interface BomOpDraft {
   workCenterId: string;
   minutesPerUnit: string;
@@ -67,12 +77,15 @@ const itemDraft = (item?: BomItem): BomItemDraft => ({
   wastePercent: item?.wastePercent != null ? String(item.wastePercent) : '',
   substituteProductId: item?.substituteProductId || '',
   isPhantom: item?.isPhantom == null ? true : Number(item.isPhantom) !== 0,
+  itemType: (item?.itemType ?? 'COMPONENT') as BomItemDraft['itemType'],
+  isShared: !!item?.isShared,
 });
 
-export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId, sites = [], loadState }) => {
   const can = usePermission();
   const canBom = canManage || can('manufacturing.bom.manage');
-  const [form, setForm] = useState({ productId: '', name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false });
+  const createKeyRef = React.useRef('');
+  const [form, setForm] = useState({ productId: '', name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false, siteId: siteId || '' });
   const [items, setItems] = useState<BomItemDraft[]>([itemDraft()]);
   const [operations, setOperations] = useState<BomOpDraft[]>([]);
   const [routingBom, setRoutingBom] = useState<BillOfMaterials | null>(null);
@@ -80,7 +93,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
   const [editingBom, setEditingBom] = useState<BillOfMaterials | null>(null);
   /** ETag of the BOM when the edit dialog was opened (BR-027). */
   const [editingVersion, setEditingVersion] = useState<number | undefined>(undefined);
-  const [editForm, setEditForm] = useState({ name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false });
+  const [editForm, setEditForm] = useState({ name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false, siteId: '' });
   const [editItems, setEditItems] = useState<BomItemDraft[]>([]);
   const [editBusy, setEditBusy] = useState(false);
   const [needsBom, setNeedsBom] = useState<BillOfMaterials | null>(null);
@@ -91,6 +104,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
   const [rejectTarget, setRejectTarget] = useState<BillOfMaterials | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectBusy, setRejectBusy] = useState(false);
+  const [analysis, setAnalysis] = useState<{ bom: BillOfMaterials; section: AnalysisSection } | null>(null);
 
   const setItem = (index: number, patch: Partial<BomItemDraft>) => {
     setItems((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -119,12 +133,15 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         wastePercent: item.wastePercent !== '' ? Number(item.wastePercent) : undefined,
         substituteProductId: item.substituteProductId || undefined,
         isPhantom: item.isPhantom,
+        itemType: item.itemType,
+        isShared: item.isShared,
       }));
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
       await service.createBom({
+        idempotencyKey: nextSubmitKey(createKeyRef),
         productId: form.productId,
         name: form.name,
         version: form.version,
@@ -132,14 +149,16 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         validFrom: form.validFrom || undefined,
         validTo: form.validTo || undefined,
         requiresFinalQc: form.requiresFinalQc,
+        siteId: form.siteId || undefined,
         items: toItemPayload(items),
         operations: operations
           .filter((op) => op.workCenterId && Number(op.minutesPerUnit) >= 0)
           .map(opToPayload),
       });
-      setForm({ productId: '', name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false });
+      setForm({ productId: '', name: '', version: '1.0', notes: '', validFrom: '', validTo: '', requiresFinalQc: false, siteId: siteId || '' });
       setItems([itemDraft()]);
       setOperations([]);
+      resetSubmitKey(createKeyRef);
       toast.success('تم إنشاء BOM.');
       reload();
     } catch (error: unknown) {
@@ -188,6 +207,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
       validFrom: bom.validFrom || '',
       validTo: bom.validTo || '',
       requiresFinalQc: !!bom.requiresFinalQc,
+      siteId: bom.siteId || '',
     });
     setEditItems((bom.items || []).map(itemDraft));
   };
@@ -204,6 +224,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         validFrom: editForm.validFrom || null,
         validTo: editForm.validTo || null,
         requiresFinalQc: editForm.requiresFinalQc,
+        siteId: editForm.siteId || null,
         items: toItemPayload(editItems),
       });
       toast.success('تم تحديث BOM.');
@@ -374,6 +395,19 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
           <button type="button" className="text-[10px] text-danger" onClick={() => onSet(index, { substituteProductId: '' })}>إزالة البديل</button>
         )}
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[10px] font-bold text-muted">نوع البند:</span>
+        <select value={item.itemType} onChange={(e) => onSet(index, { itemType: e.target.value as BomItemDraft['itemType'] })} className="rounded border border-line px-1.5 py-0.5 text-[11px]">
+          <option value="COMPONENT">مكوّن/خامة</option>
+          <option value="BYPRODUCT">منتج ثانوي By-product</option>
+          <option value="COPRODUCT">منتج مشترك Co-product</option>
+          <option value="SHARED">مادة مشتركة</option>
+        </select>
+        <label className="flex items-center gap-1 text-[10px] text-muted">
+          <input type="checkbox" checked={item.isShared} onChange={(e) => onSet(index, { isShared: e.target.checked })} />
+          مادة مشتركة بين عدة BOM
+        </label>
+      </div>
     </div>
   );
 
@@ -469,6 +503,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         </div>
       )}
       <div className="grid gap-3 lg:grid-cols-3">
+      <SourceGate loadState={loadState} sources={['boms']} compact>
       <DataTable
         ariaLabel="قوائم المواد"
         rows={data.boms}
@@ -513,6 +548,9 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
                 <button className="rounded bg-surface-sunken px-2 py-1 text-xs text-ink-secondary" title="مقارنة الإصدارات" onClick={() => openCompare(bom)}>
                   ⇄
                 </button>
+                <button className="rounded bg-accent-soft px-2 py-1 text-xs font-bold text-primary" title="تحليل BOM: الشجرة، Where-used، التكلفة، المحاكاة، المخزون، الاعتمادات" onClick={() => setAnalysis({ bom, section: 'tree' })}>
+                  تحليل
+                </button>
                 {canBom && bom.status === 'DRAFT' && bom.approvalStatus !== 'PENDING' && (
                   <>
                     <button className="flex items-center gap-1 rounded bg-accent-soft px-2 py-1 text-xs text-primary" onClick={() => openEdit(bom)}>
@@ -551,6 +589,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         ]}
         emptyTitle="لا توجد BOM."
       />
+      </SourceGate>
 
       {canBom && (
         <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs lg:col-span-2">
@@ -566,6 +605,10 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
             />
             <input required placeholder="اسم BOM" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
             <input placeholder="الإصدار" value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} className={inputCls} />
+            <select value={form.siteId} onChange={(e) => setForm({ ...form, siteId: e.target.value })} className={inputCls}>
+              <option value="">وصفة مشتركة لكل المواقع</option>
+              {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
           </div>
           <input placeholder="ملاحظات" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5" />
           <div className="grid gap-2 sm:grid-cols-2">
@@ -629,6 +672,10 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
             <input required placeholder="اسم BOM" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className={inputCls} />
             <input placeholder="الإصدار" value={editForm.version} onChange={(e) => setEditForm({ ...editForm, version: e.target.value })} className={inputCls} />
             <input placeholder="ملاحظات" value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className={inputCls} />
+            <select value={editForm.siteId} onChange={(e) => setEditForm({ ...editForm, siteId: e.target.value })} className={inputCls}>
+              <option value="">وصفة مشتركة لكل المواقع</option>
+              {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block">
@@ -720,7 +767,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
                 <thead className="bg-surface-muted text-[10px] text-ink-secondary">
                   <tr>
                     <th className="px-2 py-1.5">المكوّن</th>
-                    <th className="px-2 py-1.5">{compareBom.name} ({compareBom.version})</th>
+                    <th className="px-2 py-1.5">{compareBom?.name} ({compareBom?.version})</th>
                     <th className="px-2 py-1.5">{data.boms.find((b) => b.id === compareWith)?.name} ({data.boms.find((b) => b.id === compareWith)?.version})</th>
                     <th className="px-2 py-1.5">الحالة</th>
                   </tr>
@@ -760,6 +807,19 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
         </label>
       </Modal>
 
+      {analysis && (
+        <BomAnalysisModal
+          bom={analysis.bom}
+          initialSection={analysis.section}
+          service={service}
+          data={data}
+          canManage={canBom}
+          toast={toast}
+          onClose={() => setAnalysis(null)}
+          onChanged={reload}
+        />
+      )}
+
       {routingBom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-primary/40 p-4">
           <div className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-surface p-4 text-xs shadow-xl">
@@ -791,3 +851,265 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
     </div>
   );
 };
+
+// ── BOM analysis modal: tree, where-used, cost, simulation, stock, approvals, cycles ──
+
+const BomAnalysisModal: React.FC<{
+  bom: BillOfMaterials;
+  initialSection: AnalysisSection;
+  service: TabProps['service'];
+  data: TabProps['data'];
+  canManage: boolean;
+  toast: TabProps['toast'];
+  onClose: () => void;
+  onChanged: () => void;
+}> = ({ bom, initialSection, service, data, canManage, toast, onClose, onChanged }) => {
+  const [section, setSection] = useState<AnalysisSection>(initialSection);
+  const [busy, setBusy] = useState(false);
+  const [tree, setTree] = useState<BomTreeNode | null>(null);
+  const [whereProduct, setWhereProduct] = useState('');
+  const [whereRows, setWhereRows] = useState<BomWhereUsedRow[] | null>(null);
+  const [cost, setCost] = useState<BomCostAnalysis | null>(null);
+  const [stock, setStock] = useState<BomStockShortage[] | null>(null);
+  const [cycles, setCycles] = useState<BomCycle[] | null>(null);
+  const [approvals, setApprovals] = useState<BomApproval[]>([]);
+  const [comments, setComments] = useState<Record<string, string>>({});
+  const [simQty, setSimQty] = useState('1');
+  const [simRows, setSimRows] = useState(bom.items.map((i) => ({
+    componentProductId: i.componentProductId, componentName: i.componentName || i.componentProductId,
+    quantity: String(i.quantity), wastePercent: String(i.wastePercent ?? 0), remove: false,
+  })));
+  const [simulation, setSimulation] = useState<BomSimulation | null>(null);
+  const [newSim, setNewSim] = useState({ productId: '', quantity: '1', wastePercent: '0' });
+
+  const load = useCallback((target: AnalysisSection) => {
+    try {
+      if (target === 'tree') setTree(service.getBomTree(bom.id));
+      else if (target === 'where') setWhereRows(whereProduct ? service.getWhereUsed(whereProduct) : null);
+      else if (target === 'cost') setCost(service.getBomCostAnalysis(bom.id));
+      else if (target === 'stock') setStock(service.validateBomStock(bom.id));
+      else if (target === 'cycles') setCycles(service.detectBomCycles());
+      else if (target === 'approvals') setApprovals(service.getBomApprovals(bom.id));
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تحميل التحليل.');
+    }
+  }, [bom.id, service, toast, whereProduct]);
+
+  useEffect(() => { load(section); }, [section, load]);
+
+  const decide = async (role: BomApproval['approverRole'], decision: 'APPROVED' | 'REJECTED') => {
+    setBusy(true);
+    try {
+      await service.decideBomApproval(bom.id, role, decision, comments[role]);
+      toast.success('تم تسجيل قرار الاعتماد.');
+      load('approvals');
+      onChanged();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تسجيل الاعتماد.');
+    } finally { setBusy(false); }
+  };
+
+  const runSimulation = () => {
+    try {
+      const changes = simRows.map((r) => ({
+        componentProductId: r.componentProductId,
+        quantity: Number(r.quantity),
+        wastePercent: Number(r.wastePercent) || 0,
+        remove: r.remove,
+      }));
+      setSimulation(service.simulateBomChange(bom.id, changes, Number(simQty) || 1));
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تشغيل المحاكاة.');
+    }
+  };
+
+  const nav: Array<[AnalysisSection, string]> = [
+    ['tree', 'الشجرة الهرمية'], ['where', 'Where-used'], ['cost', 'تحليل التكلفة'],
+    ['simulation', 'محاكاة التغيير'], ['stock', 'تحقق المخزون'], ['approvals', 'الاعتمادات'], ['cycles', 'كشف الدورات'],
+  ];
+
+  const renderTree = (node: BomTreeNode, depth = 0): React.ReactNode => (
+    <div key={`${node.productId}-${depth}-${node.bomId || ''}`} className="border-r border-line pr-2" style={{ marginRight: depth ? 10 : 0 }}>
+      <div className="flex flex-wrap items-center gap-2 py-0.5">
+        <span className="font-mono text-[10px] text-muted">{node.productId}</span>
+        <span className="font-bold">{node.productName}</span>
+        <span className="rounded bg-surface-muted px-1.5 text-[10px]">{node.quantity} {node.unit}</span>
+        {node.isPhantom && <span className="rounded bg-info-soft px-1.5 text-[10px] text-info">Phantom</span>}
+        {node.itemType !== 'COMPONENT' && <span className="rounded bg-warning-soft px-1.5 text-[10px] text-warning">{node.itemType}</span>}
+        {node.bomId && <span className="text-[10px] text-muted">BOM {node.bomId}</span>}
+      </div>
+      {node.children.map((child) => renderTree(child, depth + 1))}
+    </div>
+  );
+
+  return (
+    <Modal open onClose={onClose} title={`تحليل BOM — ${bom.name} (${bom.version})`} size="xl" busy={busy}
+      description={`${bom.productName || bom.productId}${bom.siteId ? ` · مصنع ${bom.siteId}` : ' · وصفة مشتركة'}`}>
+      <div className="space-y-3 text-xs">
+        <div className="flex flex-wrap gap-1.5">
+          {nav.map(([key, label]) => (
+            <button key={key} onClick={() => setSection(key)}
+              className={`rounded px-2.5 py-1.5 font-bold ${section === key ? 'bg-primary text-white' : 'border border-line text-ink-secondary hover:bg-surface-muted'}`}>{label}</button>
+          ))}
+        </div>
+
+        {section === 'tree' && (tree ? renderTree(tree) : <p className="text-muted">جارٍ التحميل…</p>)}
+
+        {section === 'where' && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <ProductPicker value={whereProduct} selectedLabel={data.products.find((p) => p.id === whereProduct)?.name}
+                placeholder="اختر مكونًا/خامة لمعرفة كل BOM تستخدمه" ariaLabel="اختيار مكوّن Where-used"
+                onChange={(productId) => setWhereProduct(productId)} />
+              <button onClick={() => load('where')} disabled={!whereProduct} className="rounded bg-primary px-3 py-1.5 font-bold text-white">بحث</button>
+            </div>
+            {whereRows == null ? <p className="text-muted">اختر منتجًا ثم ابحث.</p> : whereRows.length === 0 ? <p className="text-muted">لا توجد BOM تستخدم هذا المكوّن.</p> : (
+              <div className="overflow-x-auto rounded border border-line">
+                <table className="w-full text-right text-[11px]">
+                  <thead className="bg-surface-muted text-muted"><tr><th className="px-2 py-1.5">BOM</th><th>المنتج النهائي</th><th>النسخة</th><th>الحالة</th><th>المصنع</th><th>الكمية</th><th>هالك</th><th>النوع</th></tr></thead>
+                  <tbody>{whereRows.map((r) => (
+                    <tr key={r.itemId} className="border-t border-line">
+                      <td className="px-2 py-1">{r.bomName}</td><td>{r.productName}</td><td>{r.bomVersion}</td>
+                      <td>{r.bomStatus}</td><td>{r.siteId || 'مشترك'}</td><td className="font-bold">{r.quantity}</td><td>{r.wastePercent}%</td><td>{r.itemType}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {section === 'cost' && (cost ? (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <Metric label="المواد" value={cost.materialCost} />
+              <Metric label="العمالة" value={cost.laborCost} />
+              <Metric label="الأوفرهيد" value={cost.overheadCost} />
+              <Metric label="رصيد المنتجات الثانوية" value={-cost.byProductCredit} />
+              <Metric label="الإجمالي" value={cost.totalCost} strong />
+            </div>
+            <table className="w-full text-right text-[11px]">
+              <thead className="bg-surface-muted text-muted"><tr><th className="px-2 py-1">المكوّن</th><th>النوع</th><th>الكمية</th><th>سعر الوحدة</th><th>التكلفة</th></tr></thead>
+              <tbody>{cost.items.map((i, idx) => (
+                <tr key={`${i.componentProductId}-${idx}`} className="border-t border-line">
+                  <td className="px-2 py-1">{i.componentName}</td><td>{i.itemType}</td><td>{i.quantity}</td>
+                  <td>{i.unitCost}</td><td className={i.lineCost < 0 ? 'font-bold text-success' : 'font-bold'}>{i.lineCost}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <p className="text-muted">جارٍ التحميل…</p>)}
+
+        {section === 'simulation' && (
+          <div className="space-y-2">
+            <p className="rounded bg-info-soft px-2 py-1 text-info">محاكاة فقط — لا تُحفظ أي تغييرات على BOM أو أوامر الشراء أو أوامر الإنتاج.</p>
+            <div className="flex items-center gap-2"><span className="font-bold">كمية المنتج النهائي:</span><input type="number" min="0.001" step="any" value={simQty} onChange={(e) => setSimQty(e.target.value)} className={`${inputCls} w-28`} /></div>
+            <div className="space-y-1">
+              {simRows.map((r, index) => (
+                <div key={r.componentProductId} className="flex flex-wrap items-center gap-1 rounded border border-line px-2 py-1">
+                  <span className="flex-1 font-bold">{r.componentName}</span>
+                  <input type="number" min="0" step="any" value={r.quantity} onChange={(e) => setSimRows((rows) => rows.map((x, i) => i === index ? { ...x, quantity: e.target.value } : x))} className={`${inputCls} w-24`} placeholder="الكمية" />
+                  <input type="number" min="0" max="100" value={r.wastePercent} onChange={(e) => setSimRows((rows) => rows.map((x, i) => i === index ? { ...x, wastePercent: e.target.value } : x))} className={`${inputCls} w-20`} placeholder="هالك %" />
+                  <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" checked={r.remove} onChange={(e) => setSimRows((rows) => rows.map((x, i) => i === index ? { ...x, remove: e.target.checked } : x))} />حذف</label>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1 rounded border border-dashed border-line px-2 py-1">
+              <ProductPicker value={newSim.productId} selectedLabel={data.products.find((p) => p.id === newSim.productId)?.name}
+                placeholder="إضافة خامة للمحاكاة" ariaLabel="إضافة خامة للمحاكاة"
+                onChange={(productId) => setNewSim({ ...newSim, productId })} />
+              <input type="number" min="0" step="any" value={newSim.quantity} onChange={(e) => setNewSim({ ...newSim, quantity: e.target.value })} className={`${inputCls} w-24`} placeholder="الكمية" />
+              <input type="number" min="0" max="100" value={newSim.wastePercent} onChange={(e) => setNewSim({ ...newSim, wastePercent: e.target.value })} className={`${inputCls} w-20`} placeholder="هالك %" />
+              <button onClick={() => {
+                if (!newSim.productId) return;
+                setSimRows((rows) => [...rows, {
+                  componentProductId: newSim.productId,
+                  componentName: data.products.find((p) => p.id === newSim.productId)?.name || newSim.productId,
+                  quantity: newSim.quantity, wastePercent: newSim.wastePercent, remove: false,
+                }]);
+                setNewSim({ productId: '', quantity: '1', wastePercent: '0' });
+              }} className="rounded border border-line px-2 py-1 text-[10px] font-bold">إضافة</button>
+            </div>
+            <button onClick={runSimulation} className="rounded bg-primary px-3 py-1.5 font-bold text-white">تشغيل المحاكاة</button>
+            {simulation && (
+              <div className="space-y-2 rounded border border-line p-2">
+                <div className="flex flex-wrap gap-3 font-bold">
+                  <span>التكلفة الحالية: {simulation.baseCost}</span>
+                  <span>بعد التغيير: {simulation.simulatedCost}</span>
+                  <span className={simulation.costDelta >= 0 ? 'text-danger' : 'text-success'}>الفرق: {simulation.costDelta}</span>
+                  <span>أثر الأوامر المفتوحة: {simulation.totalOpenOrdersCostDelta}</span>
+                </div>
+                <h4 className="font-bold">تأثير احتياجات الشراء</h4>
+                {simulation.purchaseNeedsDelta.length === 0 ? <p className="text-muted">لا تغيير في احتياجات الشراء.</p> : simulation.purchaseNeedsDelta.map((p) => (
+                  <div key={p.componentProductId} className="flex flex-wrap gap-2 border-t border-line py-0.5">
+                    <span className="flex-1">{p.componentName}</span><span className={p.deltaQty >= 0 ? 'text-danger' : 'text-success'}>Δ {p.deltaQty} {p.unit}</span>
+                    <span>مقترح شراء: {p.suggestedPurchaseQty}</span>
+                  </div>
+                ))}
+                <h4 className="font-bold">الأوامر المفتوحة المتأثرة</h4>
+                {simulation.openOrdersAffected.length === 0 ? <p className="text-muted">لا أوامر مفتوحة متأثرة.</p> : simulation.openOrdersAffected.map((o) => (
+                  <div key={o.orderId} className="flex flex-wrap gap-2 border-t border-line py-0.5">
+                    <span className="flex-1">{o.orderNumber}</span><span>متبقي {o.remainingQty}</span>
+                    <span className={o.costDelta >= 0 ? 'text-danger' : 'text-success'}>أثر التكلفة {o.costDelta}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {section === 'stock' && (stock ? (
+          <div className="space-y-1">
+            {stock.length === 0 ? <p className="text-muted">لا توجد مكوّنات.</p> : stock.map((s) => (
+              <div key={s.componentProductId} className={`flex flex-wrap items-center gap-2 rounded border px-2 py-1 ${s.shortage > 0 ? 'border-danger/40 bg-danger-soft/20' : 'border-line'}`}>
+                <span className="flex-1 font-bold">{s.componentName}</span>
+                <span>مطلوب {s.required} {s.unit}</span><span>متاح {s.available}</span>
+                <span className={s.shortage > 0 ? 'font-bold text-danger' : 'text-success'}>{s.shortage > 0 ? `نقص ${s.shortage}` : 'كافٍ'}</span>
+                {s.available <= s.reorderPoint && <span className="font-bold text-warning">عند حد الطلب ({s.reorderPoint})</span>}
+              </div>
+            ))}
+          </div>
+        ) : <p className="text-muted">جارٍ التحميل…</p>)}
+
+        {section === 'approvals' && (
+          <div className="space-y-2">
+            <p className="text-muted">اعتماد ثلاثي: الهندسة، الجودة، الإنتاج. يمنع أن يعتمد الشخص أكثر من دور.</p>
+            {approvals.length === 0 ? <p className="text-muted">لم يُرسل BOM للاعتماد بعد (استخدم «إرسال للاعتماد»).</p> : approvals.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center gap-2 rounded border border-line px-2 py-1.5">
+                <span className="w-24 font-bold">{a.approverRole === 'ENGINEERING' ? 'الهندسة' : a.approverRole === 'QUALITY' ? 'الجودة' : 'الإنتاج'}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${a.status === 'APPROVED' ? 'bg-success-soft text-success' : a.status === 'REJECTED' ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>{a.status === 'APPROVED' ? 'معتمد' : a.status === 'REJECTED' ? 'مرفوض' : 'بانتظار'}</span>
+                {a.approverName && <span className="text-muted">{a.approverName}</span>}
+                {a.comment && <span className="text-muted">«{a.comment}»</span>}
+                {a.status === 'PENDING' && canManage && (
+                  <>
+                    <input value={comments[a.approverRole] ?? ''} onChange={(e) => setComments((c) => ({ ...c, [a.approverRole]: e.target.value }))} placeholder="ملاحظة" className={`${inputCls} mr-auto w-40`} />
+                    <button onClick={() => decide(a.approverRole, 'APPROVED')} disabled={busy} className="rounded bg-success px-2 py-1 text-[10px] font-bold text-white">اعتماد</button>
+                    <button onClick={() => decide(a.approverRole, 'REJECTED')} disabled={busy} className="rounded border border-danger px-2 py-1 text-[10px] font-bold text-danger">رفض</button>
+                  </>
+                )}
+              </div>
+            ))}
+            {approvals.length > 0 && approvals.every((a) => a.status === 'APPROVED') && <p className="font-bold text-success">مكتمل الاعتماد الثلاثي — يمكن تفعيل BOM.</p>}
+          </div>
+        )}
+
+        {section === 'cycles' && (cycles ? (
+          cycles.length === 0 ? <p className="font-bold text-success">لا توجد دورات غير صحيحة في شجرة BOM.</p> : cycles.map((c, index) => (
+            <div key={index} className="rounded border border-danger/40 bg-danger-soft/20 px-2 py-1">
+              <span className="font-bold text-danger">دورة عند {c.productName}</span>
+              <span className="mr-2 text-muted">{c.path.join(' → ')}</span>
+              <div className="text-[10px] text-muted">BOM: {c.bomIds.join(', ')}</div>
+            </div>
+          ))
+        ) : <p className="text-muted">جارٍ الفحص…</p>)}
+      </div>
+    </Modal>
+  );
+};
+
+const Metric: React.FC<{ label: string; value: number | string; strong?: boolean }> = ({ label, value, strong }) => (
+  <div className="rounded bg-surface-muted/60 px-2 py-1">
+    <span className="block text-[10px] text-muted">{label}</span>
+    <span className={strong ? 'font-black text-primary' : 'font-bold'}>{typeof value === 'number' ? value.toLocaleString() : value}</span>
+  </div>
+);

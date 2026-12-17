@@ -1,6 +1,7 @@
 import React, { Profiler } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './app/App';
+// @ts-expect-error CSS is loaded by the bundler; no TypeScript module declaration is configured.
 import './index.css';
 import { reportSlowReactRender, startRendererPerformanceMonitoring } from './services/shared/rendererPerformanceMonitor';
 
@@ -24,6 +25,24 @@ window.addEventListener('error', (event) => {
 });
 window.addEventListener('unhandledrejection', (event) => {
   reportRendererError('unhandled-rejection', event.reason);
+});
+
+// Consumer for performanceMonitor alerts (previously dispatched with no
+// listener): warn always, persist only critical breaches to diagnostics.
+window.addEventListener('performance-alert', (event) => {
+  const alert = (event as CustomEvent).detail as
+    | { severity?: string; metric?: string; value?: number; threshold?: number; message?: string }
+    | undefined;
+  if (!alert) return;
+  console.warn(
+    `[performance-alert] ${alert.severity ?? 'info'} ${alert.metric ?? ''} value=${alert.value} threshold=${alert.threshold} — ${alert.message ?? ''}`
+  );
+  if (alert.severity === 'critical') {
+    reportRendererError(
+      'performance-alert',
+      new Error(`Critical performance threshold breach: ${alert.metric} = ${alert.value} (threshold ${alert.threshold})`)
+    );
+  }
 });
 
 const app = (

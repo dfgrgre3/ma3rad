@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "kind": "performance-benchmark-report",
+  "passed": true,
+  "environment": {
+    "generatedAt": "2026-12-17T14:01:50.147Z",
+    "durationMs": 56218,
+    "node": "v26.13.0",
+    "platform": "win32 10.0.26300",
+    "arch": "x64",
+    "cpuModel": "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz",
+    "cpuCount": 16,
+    "totalMemoryGB": 15.9,
+    "gitCommit": "8a167e59"
+  },
+  "testRun": {
+    "command": "node --import ./test/register-hook.mjs --test --test-force-exit --test-concurrency=1 --test-reporter=tap test/performance.test.ts test/performance-monitor.test.ts",
+    "exitCode": 0,
+    "testsPassed": 5,
+    "testsFailed": 0,
+    "benchmarkScenarios": 2
+  },
+  "standards": {
+    "path": "apps/desktop/src/config/performanceStandards.json",
+    "schemaVersion": 1,
+    "updatedAt": "2026-12-16",
+    "scale": {
+      "insertBatch": 500,
+      "catalogueProducts": 10000,
+      "catalogueInvoices": 5000,
+      "catalogueCustomers": 1200,
+      "catalogueSuppliers": 1200
+    },
+    "budgetsMs": {
+      "bulkInsert": 30000,
+      "bulkLookup": 5000,
+      "seedCatalogue": 120000,
+      "productList": 5000,
+      "productOptions": 5000,
+      "customerOptions": 3000,
+      "supplierOptions": 3000,
+      "productSearch": 5000,
+      "annualReport": 3000,
+      "customerAging": 15000,
+      "invoiceList": 10000
+    },
+    "runtimeThresholds": {
+      "maxDbAccessTimeMs": 500,
+      "maxDbSizeMB": 500,
+      "maxMemoryMB": 2048,
+      "maxLegacyBuildMemoryMB": 256,
+      "maxErrorRatePercent": 5,
+      "slowQueryMs": 250,
+      "longTaskMs": 300,
+      "slowRenderMs": 250,
+      "diagnosticsQueryMs": 250
+    }
+  },
+  "results": [
+    {
+      "scenario": "bulk-product-insert",
+      "metric": "bulkInsert",
+      "valueMs": 648,
+      "budgetMs": 30000,
+      "marginPercent": 97.8,
+      "status": "PASS"
+    },
+    {
+      "scenario": "bulk-product-insert",
+      "metric": "bulkLookup",
+      "valueMs": 29,
+      "budgetMs": 5000,
+      "marginPercent": 99.4,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "seedCatalogue",
+      "valueMs": 4594,
+      "budgetMs": 120000,
+      "marginPercent": 96.2,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "productList",
+      "valueMs": 799,
+      "budgetMs": 5000,
+      "marginPercent": 84,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "productOptions",
+      "valueMs": 35,
+      "budgetMs": 5000,
+      "marginPercent": 99.3,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "customerOptions",
+      "valueMs": 7,
+      "budgetMs": 3000,
+      "marginPercent": 99.8,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "supplierOptions",
+      "valueMs": 3,
+      "budgetMs": 3000,
+      "marginPercent": 99.9,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "productSearch",
+      "valueMs": 51,
+      "budgetMs": 5000,
+      "marginPercent": 99,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "annualReport",
+      "valueMs": 2,
+      "budgetMs": 3000,
+      "marginPercent": 99.9,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "customerAging",
+      "valueMs": 42,
+      "budgetMs": 15000,
+      "marginPercent": 99.7,
+      "status": "PASS"
+    },
+    {
+      "scenario": "catalogue-and-invoice-volume",
+      "metric": "invoiceList",
+      "valueMs": 347,
+      "budgetMs": 10000,
+      "marginPercent": 96.5,
+      "status": "PASS"
+    }
+  ]
+}

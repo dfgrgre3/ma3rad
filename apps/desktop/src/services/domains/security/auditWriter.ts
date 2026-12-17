@@ -21,6 +21,12 @@ export interface AuditWriteEntry {
   /** Branch and device that produced the entry; filled automatically when omitted. */
   branchId?: string | null;
   deviceCode?: string | null;
+  /** Factory scope of the operation (sites.id), when the event belongs to a plant. */
+  siteId?: string | null;
+  /** Kind of entity the record id refers to (production order, machine, batch…). */
+  entityType?: string | null;
+  /** Approval / authorization document the operation was performed under. */
+  approvalReference?: string | null;
 }
 
 /**
@@ -84,13 +90,17 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
       createdAt,
       branchId: entry.branchId ?? null,
       deviceCode: entry.deviceCode ?? null,
+      entityType: entry.entityType ?? null,
+      approvalReference: entry.approvalReference ?? null,
+      siteId: entry.siteId ?? null,
     });
 
     db.run(
       `INSERT INTO audit_logs
          (id, user_id, user_name, action, module, record_id, old_values, new_values,
-          ip_address, page, reason, session_id, source, status, prev_hash, record_hash, created_at, branch_id, device_code)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ip_address, page, reason, session_id, source, status, prev_hash, record_hash, created_at,
+          branch_id, device_code, entity_type, approval_reference, site_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         userId,
@@ -111,6 +121,9 @@ export function writeAuditLog(entry: AuditWriteEntry): void {
         createdAt,
         entry.branchId ?? null,
         entry.deviceCode ?? null,
+        entry.entityType ?? null,
+        entry.approvalReference ?? null,
+        entry.siteId ?? null,
       ]
     );
   } catch (error) {

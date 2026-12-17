@@ -18,6 +18,11 @@ export interface AuditLogEntry {
   reason?: string | null;
   sessionId?: string | null;
   createdAt: string;
+  source?: string | null;
+  status?: string | null;
+  siteId?: string | null;
+  entityType?: string | null;
+  approvalReference?: string | null;
 }
 
 export interface AuditFilters {
@@ -229,6 +234,11 @@ export class AuditService {
     page?: string;
     reason?: string;
     sessionId?: string;
+    source?: string;
+    status?: string;
+    siteId?: string | null;
+    entityType?: string | null;
+    approvalReference?: string | null;
   }): void {
     writeAuditLog(entry);
   }

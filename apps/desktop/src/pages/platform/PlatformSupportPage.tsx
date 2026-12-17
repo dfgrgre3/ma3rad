@@ -36,6 +36,7 @@ import { RatingModal } from './PlatformSupportPage/RatingModal';
 export const PlatformSupportPage: React.FC = () => {
   const toast = useToast();
   const canManageSupport = canPlatform('support', 'platform.support.update');
+  const canDeleteSupport = canPlatform('support', 'platform.support.delete');
   const centralActive = getCentralDataSourceState().active;
   const [tickets, setTickets] = useState<PlatformSupportTicket[]>([]);
   const [tenants, setTenants] = useState<PlatformTenant[]>([]);
@@ -91,9 +92,11 @@ export const PlatformSupportPage: React.FC = () => {
         .then(([rows, tens]) => {
           setTickets((rows as CentralTicketRow[]).map(mapCentralTicket));
           setTenants(tens as PlatformTenant[]);
-          setCannedReplies([]);
           setError(null);
         })
+        .then(() => centralPlatformClient.listCannedReplies()
+          .then(setCannedReplies)
+          .catch(() => setCannedReplies([])))
         .catch((err) => setError(err instanceof Error ? err.message : 'تعذر تحميل تذاكر الدعم.'))
         .finally(() => setLoading(false));
       return;
@@ -448,6 +451,25 @@ export const PlatformSupportPage: React.FC = () => {
     }
   };
 
+  // Delete Ticket (permission-gated; messages and sessions cascade)
+  const handleDeleteTicket = async () => {
+    if (!canDeleteSupport) { toast.warning('لا تملك صلاحية حذف تذاكر الدعم.'); return; }
+    if (!selectedTicketId) return;
+    if (!confirm('حذف التذكرة وكل رسائلها وجلساتها نهائيًا؟ لا يمكن التراجع.')) return;
+    try {
+      if (centralActive) {
+        await centralPlatformClient.deleteSupportTicket(selectedTicketId);
+      } else {
+        platformAdminService.deleteSupportTicket(selectedTicketId);
+      }
+      setSelectedTicketId(null);
+      setDetails(null);
+      loadTickets();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر حذف التذكرة.');
+    }
+  };
+
   // Insert canned reply into message body
   const insertCannedReply = (replyBody: string) => {
     setMessageBody((prev) => (prev ? `${prev}\n${replyBody}` : replyBody));
@@ -520,6 +542,8 @@ export const PlatformSupportPage: React.FC = () => {
           onApproveRemoteAccess={handleApproveRemoteAccess}
           onStartSession={() => setIsRemoteSessionOpen(true)}
           onEndRemoteSession={(sessionId) => setEndSessionModal({ sessionId })}
+          canDeleteSupport={canDeleteSupport}
+          onDeleteTicket={handleDeleteTicket}
         />
       </div>
 

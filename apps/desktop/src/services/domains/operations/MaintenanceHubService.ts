@@ -30,43 +30,9 @@ export interface MaintenanceOrder {
 
 export class MaintenanceHubService {
   private db = DatabaseManager.getInstance();
-  private initialized = false;
-
-  private ensureSchema(): void {
-    if (this.initialized) return;
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS maintenance_equipment (
-        id TEXT PRIMARY KEY,
-        code TEXT NOT NULL,
-        name TEXT NOT NULL,
-        category TEXT NOT NULL,
-        location TEXT NOT NULL,
-        manufacturer TEXT NOT NULL,
-        model TEXT NOT NULL,
-        warranty_until TEXT,
-        status TEXT NOT NULL DEFAULT 'OPERATIONAL',
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `);
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS maintenance_orders_hub (
-        id TEXT PRIMARY KEY,
-        order_number TEXT NOT NULL,
-        equipment_name TEXT NOT NULL,
-        type TEXT NOT NULL,
-        description TEXT NOT NULL,
-        cost REAL NOT NULL DEFAULT 0,
-        order_date TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'OPEN',
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `);
-    this.initialized = true;
-  }
 
   public getEquipment(): EquipmentItem[] {
     AuthService.requireAuth();
-    this.ensureSchema();
     return this.db.query<EquipmentItem>(`
       SELECT id, code, name, category, location, manufacturer, model,
              COALESCE(warranty_until, '—') AS warrantyUntil, status
@@ -77,7 +43,6 @@ export class MaintenanceHubService {
 
   public addEquipment(input: Omit<EquipmentItem, 'id' | 'code' | 'status'>): EquipmentItem {
     AuthService.requireAuth();
-    this.ensureSchema();
     const countRow = this.db.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM maintenance_equipment')[0];
     const code = `EQ-${String((countRow?.cnt ?? 0) + 1).padStart(4, '0')}`;
     const id = uuidv4();
@@ -91,7 +56,6 @@ export class MaintenanceHubService {
 
   public getOrders(): MaintenanceOrder[] {
     AuthService.requireAuth();
-    this.ensureSchema();
     return this.db.query<MaintenanceOrder>(`
       SELECT id, order_number AS orderNumber, equipment_name AS equipmentName,
              type, description, cost, order_date AS date, status
@@ -102,7 +66,6 @@ export class MaintenanceHubService {
 
   public addOrder(input: Omit<MaintenanceOrder, 'id' | 'orderNumber' | 'date' | 'status'>): MaintenanceOrder {
     AuthService.requireAuth();
-    this.ensureSchema();
     const countRow = this.db.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM maintenance_orders_hub')[0];
     const orderNumber = `MNT-${String((countRow?.cnt ?? 0) + 1).padStart(4, '0')}`;
     const id = uuidv4();

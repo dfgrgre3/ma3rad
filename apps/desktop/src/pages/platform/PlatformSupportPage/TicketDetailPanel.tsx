@@ -33,6 +33,8 @@ interface TicketDetailPanelProps {
   onApproveRemoteAccess: (approved: boolean) => void;
   onStartSession: () => void;
   onEndRemoteSession: (sessionId: string) => void;
+  canDeleteSupport?: boolean;
+  onDeleteTicket?: () => void;
 }
 
 export const TicketDetailPanel: React.FC<TicketDetailPanelProps> = ({
@@ -58,6 +60,8 @@ export const TicketDetailPanel: React.FC<TicketDetailPanelProps> = ({
   onApproveRemoteAccess,
   onStartSession,
   onEndRemoteSession,
+  canDeleteSupport,
+  onDeleteTicket,
 }) => (
   <div className="lg:col-span-7 flex flex-col rounded-xl border border-line-strong bg-primary/90 shadow-sm overflow-hidden min-h-[620px]">
     {!selectedTicketId ? (
@@ -82,6 +86,8 @@ export const TicketDetailPanel: React.FC<TicketDetailPanelProps> = ({
           onPriorityChange={onPriorityChange}
           onAssignChange={onAssignChange}
           onOpenRateModal={onOpenRateModal}
+          canDeleteSupport={canDeleteSupport}
+          onDeleteTicket={onDeleteTicket}
         />
 
         {/* Remote Access Banner / Panel */}

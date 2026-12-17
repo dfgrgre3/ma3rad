@@ -2,6 +2,9 @@ import React, { useState } from 'react';
 import { ShieldAlert, Plus } from 'lucide-react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import type { TabProps } from './OverviewTab';
+import { HseControlPanel } from './hse/HseControlPanel';
+import { SourceGate } from '../ManufacturingSource';
+import { nextSubmitKey, resetSubmitKey } from '../../../../utils/manufacturing/submitKey';
 
 const INCIDENT_TYPES = [
   { value: 'INJURY', label: 'إصابة' }, { value: 'NEAR_MISS', label: 'قريبة من الحادث' },
@@ -34,12 +37,13 @@ const TRAINING_STATUSES: Record<string, string> = { SCHEDULED: 'مجدول', COM
 const inputCls = 'w-full rounded-lg border border-line px-2 py-1.5 text-xs';
 const labelCls = 'mb-1 block text-[11px] font-bold text-muted';
 
-export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId, loadState }) => {
   const [incidentForm, setIncidentForm] = useState({ incidentDate: '', incidentType: 'INJURY', severity: 'MINOR', description: '', location: '', workCenterId: '', injuredEmployeeId: '', lostTimeHours: '', correctiveAction: '', branchId: '' });
   const [permitForm, setPermitForm] = useState({ permitType: 'HOT_WORK', title: '', location: '', workCenterId: '', validFrom: '', validTo: '', conditions: '', branchId: '' });
   const [inspectionForm, setInspectionForm] = useState({ inspectionDate: '', area: '', inspectionType: 'GENERAL', result: 'PASS', findings: '', correctiveAction: '', inspectorId: '', workCenterId: '', branchId: '' });
   const [trainingForm, setTrainingForm] = useState({ employeeId: '', trainingName: '', provider: '', trainingDate: '', expiryDate: '', certificateRef: '', status: 'COMPLETED', branchId: '' });
   const [section, setSection] = useState<'incidents' | 'permits' | 'inspections' | 'trainings'>('incidents');
+  const incidentKeyRef = React.useRef('');
 
   const run = async (action: () => unknown, success: string) => {
     try { await action(); toast.success(success); reload(); }
@@ -48,12 +52,16 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
 
   const alerts = data.hsePermitAlerts || { expiring: [], expired: [] };
   const wcName = (id: string | null) => data.workCenters.find((wc) => wc.id === id)?.name || '—';
-  const empName = (id: string | null) => data.employees.find((e: any) => e.id === id)?.fullName || data.employees.find((e: any) => e.id === id)?.name || '—';
+  const empName = (id: string | null) => {
+    const employee = data.employees.find((e) => e.id === id) as (typeof data.employees)[number] & { fullName?: string } | undefined;
+    return employee?.fullName || employee?.name || '—';
+  };
 
   const submitIncident = (e: React.FormEvent) => {
     e.preventDefault();
     run(async () => {
       await service.createHseIncident({
+        idempotencyKey: nextSubmitKey(incidentKeyRef),
         incidentDate: incidentForm.incidentDate, incidentType: incidentForm.incidentType, severity: incidentForm.severity,
         description: incidentForm.description, location: incidentForm.location || undefined,
         workCenterId: incidentForm.workCenterId || undefined, injuredEmployeeId: incidentForm.injuredEmployeeId || undefined,
@@ -61,6 +69,7 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
         correctiveAction: incidentForm.correctiveAction || undefined, branchId: incidentForm.branchId || undefined,
       });
       setIncidentForm({ incidentDate: '', incidentType: 'INJURY', severity: 'MINOR', description: '', location: '', workCenterId: '', injuredEmployeeId: '', lostTimeHours: '', correctiveAction: '', branchId: '' });
+      resetSubmitKey(incidentKeyRef);
     }, 'تم تسجيل الحادث.');
   };
 
@@ -116,6 +125,8 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
           {alerts.expiring.length > 0 && <div className={alerts.expired.length > 0 ? 'mt-1' : 'font-bold'}>{alerts.expiring.length} تصريح ينتهي خلال 7 أيام: {alerts.expiring.map((p) => `${p.permitNumber} (${p.validTo})`).join('، ')}</div>}
         </div>
       )}
+      <HseControlPanel service={service} data={data} reload={reload} canManage={canManage} toast={toast} siteId={siteId} />
+
       <div className="flex flex-wrap gap-1">
         {SECTIONS.map((s) => (
           <button key={s.key} onClick={() => setSection(s.key)}
@@ -128,6 +139,7 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
       <div className="grid gap-3 lg:grid-cols-3">
         <div className="lg:col-span-2">
           {section === 'incidents' && (
+            <SourceGate loadState={loadState} sources={['hseIncidents', 'workCenters', 'employees']} compact>
             <DataTable ariaLabel="حوادث السلامة" rows={data.hseIncidents}
               rowKey={(row) => row.id}
               columns={[
@@ -151,8 +163,10 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
               ]}
               emptyTitle="لا توجد حوادث مسجلة."
             />
+            </SourceGate>
           )}
           {section === 'permits' && (
+            <SourceGate loadState={loadState} sources={['hsePermits']} compact>
             <DataTable ariaLabel="تصاريح الأعمال الخطرة" rows={data.hsePermits}
               rowKey={(row) => row.id}
               columns={[
@@ -175,8 +189,10 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
               ]}
               emptyTitle="لا توجد تصاريح."
             />
+            </SourceGate>
           )}
           {section === 'inspections' && (
+            <SourceGate loadState={loadState} sources={['hseInspections', 'employees']} compact>
             <DataTable ariaLabel="فحوصات السلامة" rows={data.hseInspections}
               rowKey={(row) => row.id}
               columns={[
@@ -189,8 +205,10 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
               ]}
               emptyTitle="لا توجد فحوصات."
             />
+            </SourceGate>
           )}
           {section === 'trainings' && (
+            <SourceGate loadState={loadState} sources={['hseTrainings', 'employees']} compact>
             <DataTable ariaLabel="تدريبات السلامة" rows={data.hseTrainings}
               rowKey={(row) => row.id}
               columns={[
@@ -203,6 +221,7 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
               ]}
               emptyTitle="لا توجد تدريبات."
             />
+            </SourceGate>
           )}
         </div>
 

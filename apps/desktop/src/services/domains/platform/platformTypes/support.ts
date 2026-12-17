@@ -13,6 +13,11 @@ export interface PlatformSupportTicket {
   remoteAccessApproved: boolean;
   remoteAccessDurationMinutes?: number;
   remoteAccessExpiresAt?: string | null;
+  remoteAccessRequestedBy?: string | null;
+  remoteAccessApprovedBy?: string | null;
+  remoteAccessRequestedAt?: string | null;
+  remoteAccessApprovedAt?: string | null;
+  lastMessageAt?: string | null;
   slaDueAt?: string | null;
   firstRespondedAt?: string | null;
   rating?: number | null;

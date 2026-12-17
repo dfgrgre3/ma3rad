@@ -22,6 +22,7 @@ export interface SupportApi {
     assignedTo?: string | null;
   }): PlatformSupportTicket;
   setSupportTicketStatus(id: string, status: PlatformSupportTicket['status']): PlatformSupportTicket;
+  deleteSupportTicket(id: string): { id: string; deleted: true };
   assignSupportTicket(id: string, assignedTo: string | null): PlatformSupportTicket;
   setSupportTicketPriority(id: string, priority: PlatformSupportTicket['priority']): PlatformSupportTicket;
   rateSupportTicket(id: string, rating: number, feedback?: string): PlatformSupportTicket;
@@ -78,6 +79,10 @@ export function createSupportApi(): SupportApi {
 
     setSupportTicketStatus(id: string, status: PlatformSupportTicket['status']) {
       return platformSupportService.setSupportTicketStatus(id, status);
+    },
+
+    deleteSupportTicket(id: string) {
+      return platformSupportService.deleteSupportTicket(id);
     },
 
     assignSupportTicket(id: string, assignedTo: string | null) {

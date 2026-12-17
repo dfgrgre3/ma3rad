@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { ManufacturingContext } from './context';
+import { assertWorkCenterEligible } from './workCenters';
 import type {
   CreateManufacturingRouteDTO,
   BomOperationInput,
@@ -179,6 +180,7 @@ export class ManufacturingRoutesModule {
       [operation.workCenterId]
     )[0];
     if (!workCenter) throw new Error('مركز العمل المحدد في المسار غير موجود أو غير نشط.');
+    assertWorkCenterEligible(this.ctx, operation.workCenterId, { skillRequired: operation.skillRequired, operators: operation.laborCount });
     if (!workCenter.branchId) throw new Error('مركز العمل غير مرتبط بفرع صالح.');
     this.ctx.branchAccess.requireBranchAccess(workCenter.branchId, actor);
     if (workCenter.branchId !== route.branchId) throw new Error('مركز العمل لا يتبع نطاق مسار التصنيع.');

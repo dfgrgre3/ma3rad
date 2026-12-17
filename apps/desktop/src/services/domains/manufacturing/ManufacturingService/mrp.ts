@@ -920,6 +920,14 @@ export class MrpModule {
       d.setUTCDate(d.getUTCDate() - Math.ceil(days));
       return d.toISOString().slice(0, 10);
     };
+    const today = localDateString();
+    const plannedExceptions = (neededBy: string | null, startBy: string | null): Array<{ code: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; message: string }> => {
+      const rows: Array<{ code: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; message: string }> = [];
+      if (!neededBy) rows.push({ code: 'NO_NEED_DATE', severity: 'WARNING', message: 'لا يوجد موعد احتياج معلوم لهذا المقترح.' });
+      if (neededBy && neededBy < today) rows.push({ code: 'NEED_DATE_PAST', severity: 'CRITICAL', message: `موعد الاحتياج ${neededBy} مضى — أولوية قصوى.` });
+      if (startBy && startBy < today && (!neededBy || neededBy >= today)) rows.push({ code: 'START_NOW', severity: 'CRITICAL', message: `يجب البدء فورًا (أحدث بدء ${startBy}).` });
+      return rows;
+    };
     const routingDays = (bomId: string, quantity: number): number => {
       const perCenter = new Map<string, number>();
       for (const op of this.boms.loadBomOperations(bomId)) {
@@ -948,6 +956,7 @@ export class MrpModule {
          FROM production_orders WHERE status IN ('PLANNED','RELEASED','IN_PROGRESS') GROUP BY product_id`
       )) openProd.set(r.productId, Math.max(0, Number(r.qty) || 0));
     }
+    const openProdTotal = new Map(openProd);
     const openPo = new Map<string, number>();
     if (useOpenPo) {
       try {
@@ -964,6 +973,7 @@ export class MrpModule {
     const plannedOrders: MrpPlannedOrder[] = [];
     const gross = new Map<string, {
       productId: string; warehouseId: string; qty: number; neededBys: string[]; pegs: Map<string, MrpPeg>;
+      wastePercents: number[];
     }>();
     let seq = 0;
 
@@ -1000,13 +1010,15 @@ export class MrpModule {
               onHandCovered: round3(fromStock), openOrdersCovered: round3(fromOpen),
               warehouseId, neededBy, startBy,
               pegging: [...pegs, ...(parentPlanId ? [{ kind: 'PARENT' as const, ref: parentPlanId, label: `أمر أب ${parentPlanId}` }] : [])],
+              exceptions: plannedExceptions(neededBy, startBy),
             });
             explode(line.subBomId, lot, warehouseId, startBy || neededBy, planId, level + 1, pegs, trail);
           }
         } else if (warehouseId) {
           const key = `${line.componentProductId}|${warehouseId}`;
-          const g = gross.get(key) || { productId: line.componentProductId, warehouseId, qty: 0, neededBys: [] as string[], pegs: new Map<string, MrpPeg>() };
+          const g = gross.get(key) || { productId: line.componentProductId, warehouseId, qty: 0, neededBys: [] as string[], pegs: new Map<string, MrpPeg>(), wastePercents: [] as number[] };
           g.qty += need;
+          if (line.wastePercent > 0) g.wastePercents.push(line.wastePercent);
           if (neededBy) g.neededBys.push(neededBy);
           for (const p of pegs) g.pegs.set(`${p.kind}:${p.ref}`, p);
           gross.set(key, g);
@@ -1035,6 +1047,7 @@ export class MrpModule {
         planId, parentPlanId: null, level: 0, productId, productName: productInfo(productId).name,
         bomId, quantity: round3(qty), grossQty: round3(qty), onHandCovered: 0, openOrdersCovered: 0,
         warehouseId: wh, neededBy, startBy, pegging: [peg], orderItemId: orderItemId ?? null,
+        exceptions: plannedExceptions(neededBy, startBy),
       });
       explode(bomId, qty, wh, startBy || neededBy, planId, 1, [peg], new Set());
     };
@@ -1064,22 +1077,47 @@ export class MrpModule {
       const poAvail = openPo.get(skey) || 0;
       const fromPo = Math.min(g.qty - fromStock, poAvail);
       openPo.set(skey, poAvail - fromPo);
-      const net = g.qty - fromStock - fromPo;
+      const prodAvail = openProd.get(g.productId) || 0;
+      const fromProd = Math.min(g.qty - fromStock - fromPo, prodAvail);
+      openProd.set(g.productId, prodAvail - fromProd);
+      const net = g.qty - fromStock - fromPo - fromProd;
       if (net <= 1e-9) continue;
       const planned = this.lotSize(net, policy).reduce((a, b) => a + b, 0);
       const info = productInfo(g.productId);
       const neededBy = g.neededBys.length ? [...g.neededBys].sort()[0] : null;
+      const orderByDate = minusDays(neededBy, info.leadTimeDays);
+      const stockRow = g.warehouseId
+        ? this.ctx.db.query<{ qty: number; reserved: number }>(
+            `SELECT COALESCE(quantity_m2, 0) AS qty, COALESCE(reserved_m2, 0) AS reserved
+             FROM warehouse_stock WHERE warehouse_id = ? AND product_id = ?`,
+            [g.warehouseId, g.productId])[0]
+        : undefined;
+      const stockOnHandQty = Number(stockRow?.qty) || 0;
+      const reservedQty = Number(stockRow?.reserved) || 0;
+      const exceptions: Array<{ code: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; message: string }> = [];
+      if (!neededBy) exceptions.push({ code: 'NO_NEED_DATE', severity: 'WARNING', message: 'لا يوجد موعد احتياج معلوم لهذه الخامة.' });
+      if (orderByDate && orderByDate < today) exceptions.push({ code: 'ORDER_LATE', severity: 'CRITICAL', message: `موعد طلب الشراء ${orderByDate} مضى — تأخر التوريد محتمل.` });
+      if (neededBy && info.leadTimeDays > 0 && orderByDate && orderByDate < today) exceptions.push({ code: 'LEAD_TIME_SHORT', severity: 'CRITICAL', message: `مهلة التوريد ${info.leadTimeDays} يوم لا تكفي للوصول قبل ${neededBy}.` });
+      if (safety > 0 && stockOnHandQty < safety) exceptions.push({ code: 'BELOW_SAFETY', severity: 'WARNING', message: `المخزون الفعلي ${stockOnHandQty} أقل من مخزون الأمان ${safety}.` });
+      if (planned > net + 1e-6) exceptions.push({ code: 'LOT_ROUNDING', severity: 'INFO', message: `الكمية المخططة ${planned} أكبر من الصافي ${net} وفق قاعدة الدفعة.` });
+      const wastePercent = g.wastePercents.length ? Math.max(...g.wastePercents) : 0;
       materials.push({
         componentProductId: g.productId, componentName: info.name, warehouseId: g.warehouseId,
-        grossQty: round3(g.qty), onHandQty: round3(onHand), safetyStock: safety,
-        openPoQty: round3(fromPo), netQty: round3(net), plannedQty: round3(planned),
+        grossQty: round3(g.qty), onHandQty: round3(onHand), stockOnHandQty: round3(stockOnHandQty),
+        reservedQty: round3(reservedQty), availableQty: round3(Math.max(0, stockOnHandQty - reservedQty)),
+        safetyStock: safety,
+        openPoQty: round3(fromPo), openProductionQty: round3(openProdTotal.get(g.productId) || 0),
+        netQty: round3(net), plannedQty: round3(planned),
         lotRule: policy?.lotRule || 'LOT_FOR_LOT', neededBy, leadTimeDays: info.leadTimeDays,
-        orderByDate: minusDays(neededBy, info.leadTimeDays), pegging: [...g.pegs.values()],
+        orderByDate, pegging: [...g.pegs.values()],
+        minOrderQty: policy?.minQty ?? null, multipleQty: policy?.multipleQty ?? null, fixedOrderQty: policy?.fixedQty ?? null,
+        wastePercent, yieldFactor: wastePercent > 0 && wastePercent < 100 ? round3(100 / (100 - wastePercent)) : 1,
+        exceptions,
       });
     }
     materials.sort((a, b) => (a.orderByDate || '9999').localeCompare(b.orderByDate || '9999'));
 
-    const result: MrpRunResult = { plannedOrders, materials };
+    const result: MrpRunResult = { plannedOrders, materials, approval: { status: 'DRAFT' } };
     const now = new Date().toISOString();
     const record: MrpRunRecord = {
       id: `mrprun_${uuidv4().replace(/-/g, '').slice(0, 12)}`,
@@ -1127,6 +1165,86 @@ export class MrpModule {
     try { return raw ? JSON.parse(String(raw)) : fallback; } catch { return fallback; }
   }
 
+  /** Review decision: approve a saved MRP run before its proposals can be converted. */
+  public approveMrpRun(runId: string, note?: string): MrpRunRecord {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    const run = this.getMrpRun(runId);
+    const result: MrpRunResult = run.result ?? { plannedOrders: [], materials: [] };
+    result.approval = {
+      status: 'APPROVED',
+      approvedBy: actor.id,
+      approvedByName: actor.fullName || actor.username || null,
+      approvedAt: new Date().toISOString(),
+      note: note?.trim() || null,
+    };
+    this.ctx.db.run(`UPDATE mrp_runs SET result = ? WHERE id = ?`, [JSON.stringify(result), runId]);
+    this.ctx.audit('اعتماد تشغيل MRP', runId, { note: note?.trim() || null });
+    return this.getMrpRun(runId);
+  }
+
+  /**
+   * Postpone / advance / cancel one proposal inside a saved run. Every decision
+   * requires a reason and is audited; conversion uses the adjusted values.
+   */
+  public updateMrpProposal(runId: string, input: {
+    planId?: string;
+    componentProductId?: string;
+    warehouseId?: string;
+    neededBy?: string | null;
+    startBy?: string | null;
+    orderByDate?: string | null;
+    plannedQty?: number | null;
+    cancel?: boolean;
+    reason: string;
+  }): MrpRunRecord {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
+    const reason = input.reason?.trim();
+    if (!reason) throw new Error('سبب القرار على المقترح مطلوب.');
+    const validDate = (value: string | null | undefined) => value == null || value === '' || /^\d{4}-\d{2}-\d{2}$/.test(value);
+    if (!validDate(input.neededBy) || !validDate(input.startBy) || !validDate(input.orderByDate)) {
+      throw new Error('التواريخ يجب أن تكون بصيغة YYYY-MM-DD.');
+    }
+    if (input.plannedQty != null && (!Number.isFinite(Number(input.plannedQty)) || Number(input.plannedQty) < 0)) {
+      throw new Error('الكمية يجب أن تكون رقمًا غير سالب.');
+    }
+    const run = this.getMrpRun(runId);
+    const result: MrpRunResult = run.result ?? { plannedOrders: [], materials: [] };
+    if (input.planId) {
+      const plan = result.plannedOrders.find((row) => row.planId === input.planId);
+      if (!plan) throw new Error('مقترح أمر الإنتاج غير موجود في هذا التشغيل.');
+      if (input.cancel) {
+        plan.cancelled = true;
+        plan.cancelReason = reason;
+      } else {
+        if (input.neededBy !== undefined) plan.neededBy = input.neededBy || null;
+        if (input.startBy !== undefined) plan.startBy = input.startBy || null;
+      }
+      plan.decisionNote = reason;
+    } else if (input.componentProductId) {
+      const material = result.materials.find((row) =>
+        row.componentProductId === input.componentProductId
+        && (!input.warehouseId || row.warehouseId === input.warehouseId));
+      if (!material) throw new Error('مقترح شراء الخامة غير موجود في هذا التشغيل.');
+      if (input.cancel) {
+        material.plannedQty = 0;
+        material.exceptions = [...(material.exceptions || []), { code: 'CANCELLED', severity: 'INFO', message: `أُلغي بواسطة المشرف: ${reason}` }];
+      } else {
+        if (input.orderByDate !== undefined) material.orderByDate = input.orderByDate || null;
+        if (input.plannedQty !== undefined && input.plannedQty !== null) material.plannedQty = Number(input.plannedQty);
+      }
+    } else {
+      throw new Error('حدد مقترح إنتاج أو خامة.');
+    }
+    this.ctx.db.run(`UPDATE mrp_runs SET result = ? WHERE id = ?`, [JSON.stringify(result), runId]);
+    this.ctx.audit('قرار على مقترح MRP', runId, {
+      planId: input.planId || null, componentProductId: input.componentProductId || null,
+      cancel: !!input.cancel, reason,
+    });
+    return this.getMrpRun(runId);
+  }
+
   /**
    * Convert the planned orders of a saved run into real PLANNED production
    * orders, parents before children. Children carry parent_order_id and
@@ -1140,14 +1258,25 @@ export class MrpModule {
     this.ctx.requireAny(['manufacturing.manage', 'manufacturing.orders.create']);
     this.boms.ensureMrpSchema();
     const run = this.getMrpRun(runId);
+    if (run.result?.approval?.status !== 'APPROVED') {
+      throw new Error('اعتمد تشغيل MRP قبل إنشاء أوامر الإنتاج.');
+    }
     const plans = run.result?.plannedOrders || [];
     const created: Array<{ planId: string; orderId: string; orderNumber: string; parentOrderId: string | null }> = [];
     const skipped: Array<{ planId: string; reason: string }> = [];
     const orderByPlan = new Map<string, string>();
     for (const plan of [...plans].sort((a, b) => a.level - b.level)) {
-      if (plan.parentPlanId && !orderByPlan.has(plan.parentPlanId)) {
-        skipped.push({ planId: plan.planId, reason: 'تعذر إنشاء الأمر الأب.' });
+      if (plan.productionOrderId || plan.cancelled) {
+        skipped.push({ planId: plan.planId, reason: plan.productionOrderId ? 'محوَّل مسبقًا' : 'ملغى بقرار المشرف' });
         continue;
+      }
+      if (plan.parentPlanId && !orderByPlan.has(plan.parentPlanId)) {
+        const parent = plans.find((row) => row.planId === plan.parentPlanId);
+        if (parent?.productionOrderId) orderByPlan.set(parent.planId, parent.productionOrderId);
+        else {
+          skipped.push({ planId: plan.planId, reason: 'تعذر إنشاء الأمر الأب.' });
+          continue;
+        }
       }
       try {
         const peg = plan.pegging.filter((p) => p.kind !== 'PARENT').map((p) => p.label).join(' | ');
@@ -1170,6 +1299,14 @@ export class MrpModule {
       } catch (error: any) {
         skipped.push({ planId: plan.planId, reason: error?.message || String(error) });
       }
+    }
+    // Persist the created order ids so re-running the conversion can never duplicate them.
+    if (created.length > 0 && run.result) {
+      for (const row of created) {
+        const plan = run.result.plannedOrders.find((candidate) => candidate.planId === row.planId);
+        if (plan) plan.productionOrderId = row.orderId;
+      }
+      this.ctx.db.run(`UPDATE mrp_runs SET result = ? WHERE id = ?`, [JSON.stringify(run.result), runId]);
     }
     this.ctx.audit('تحويل تشغيل MRP إلى أوامر إنتاج متعددة المستويات', runId, { created: created.length, skipped: skipped.length });
     return { created, skipped };

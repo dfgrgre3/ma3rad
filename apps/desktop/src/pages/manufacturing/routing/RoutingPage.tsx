@@ -97,6 +97,8 @@ export const RoutingPage: React.FC = () => {
   const [routeOps, setRouteOps] = useState<OpDraft[]>([]);
   const [routeCode, setRouteCode] = useState('');
   const [routeName, setRouteName] = useState('');
+  const [routeNotes, setRouteNotes] = useState('');
+  const [analysisQty, setAnalysisQty] = useState('100');
   const [assignmentBomId, setAssignmentBomId] = useState('');
   const [assignmentRouteId, setAssignmentRouteId] = useState('');
   const [saving, setSaving] = useState(false);
@@ -198,9 +200,10 @@ export const RoutingPage: React.FC = () => {
     if (routeBusy) return;
     setRouteBusy(true);
     try {
-      const route = await service.createManufacturingRoute({ code: routeCode, name: routeName });
+      const route = await service.createManufacturingRoute({ code: routeCode, name: routeName, notes: routeNotes || undefined });
       setRouteCode('');
       setRouteName('');
+      setRouteNotes('');
       setSelectedRouteId(route.id);
       toast.success('تم إنشاء إصدار المسار 1.0 كمسودة.');
       load();
@@ -332,7 +335,7 @@ export const RoutingPage: React.FC = () => {
           {detailField('المهارة المطلوبة', 'skillRequired', 'مثال: لحام', op, index, setter)}
           {detailField('أدوات التشغيل', 'tools', 'مثال: قالب، خلاط', op, index, setter)}
           {detailField('تعليمات السلامة', 'safetyInstructions', 'مثال: قفازات ووقاية', op, index, setter)}
-          {detailField('نقاط الفحص الإلزامية', 'qcPoints', 'مثال: فحص الأبعاد، الوزن', op, index, setter)}
+          {detailField('نقاط إيقاف/اعتماد الجودة الإلزامية', 'qcPoints', 'مثال: فحص الأبعاد، الوزن', op, index, setter)}
           <label className="block sm:col-span-2">
             <span className="mb-1 block text-[11px] font-bold text-muted">تعليمات التشغيل</span>
             <input value={op.instructions} placeholder="خطوات تنفيذ العملية" onChange={(e) => setOp(index, { instructions: e.target.value }, setter)} className={inputCls} />
@@ -341,6 +344,91 @@ export const RoutingPage: React.FC = () => {
       )}
     </div>
   );
+
+  /** تقدير التكلفة والمدة والطاقة والاختناقات لمسار قبل اعتماده. */
+  const renderAnalysis = (list: OpDraft[], title: string) => {
+    const usable = list.filter((op) => op.workCenterId);
+    if (usable.length === 0) return null;
+    const qty = Math.max(1, Number(analysisQty) || 1);
+    let setupTotal = 0;
+    let runTotal = 0;
+    let costTotal = 0;
+    const centerMap = new Map<string, { id: string; name: string; minutes: number; setup: number; run: number; operations: number; capacityPerDay: number }>();
+    for (const op of usable) {
+      const center = workCenters.find((row) => row.id === op.workCenterId);
+      const setup = Number(op.setupMinutes) || 0;
+      const run = (Number(op.minutesPerUnit) || 0) * qty;
+      const minutes = setup + run;
+      setupTotal += setup;
+      runTotal += run;
+      costTotal += (minutes / 60) * ((Number(center?.costPerHour) || 0) + (Number(center?.overheadPerHour) || 0));
+      const current = centerMap.get(op.workCenterId) ?? {
+        id: op.workCenterId, name: center?.name || op.workCenterId,
+        minutes: 0, setup: 0, run: 0, operations: 0,
+        capacityPerDay: Number(center?.capacityPerDay) || 480,
+      };
+      current.minutes += minutes;
+      current.setup += setup;
+      current.run += run;
+      current.operations += 1;
+      centerMap.set(op.workCenterId, current);
+    }
+    const centers = [...centerMap.values()]
+      .map((row) => ({ ...row, days: row.capacityPerDay > 0 ? row.minutes / row.capacityPerDay : null }))
+      .sort((a, b) => b.minutes - a.minutes);
+    const bottleneck = centers[0];
+    const totalMinutes = setupTotal + runTotal;
+    return (
+      <section className="space-y-2 rounded-xl border border-line bg-surface p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-ink">تحليل التكلفة والمدة والطاقة قبل الاعتماد</h3>
+            <p className="text-[11px] text-muted">{title} · للكمية المحددة</p>
+          </div>
+          <label className="flex items-center gap-1 text-[11px] font-bold text-muted">
+            كمية التحليل
+            <input type="number" min="1" step="any" value={analysisQty} onChange={(event) => setAnalysisQty(event.target.value)} className={`${inputCls} w-24`} />
+          </label>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-lg border border-line p-2"><div className="text-[10px] text-muted">إجمالي المدة</div><div className="font-black text-ink">{Math.round(totalMinutes).toLocaleString()} د</div><div className="text-[10px] text-muted">تجهيز {Math.round(setupTotal)} + تشغيل {Math.round(runTotal)}</div></div>
+          <div className="rounded-lg border border-line p-2"><div className="text-[10px] text-muted">التكلفة التقديرية</div><div className="font-black text-primary">{costTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div><div className="text-[10px] text-muted">مركز + أعباء</div></div>
+          <div className="rounded-lg border border-line p-2"><div className="text-[10px] text-muted">أيام الطاقة المطلوبة</div><div className="font-black text-ink">{bottleneck?.days == null ? '—' : bottleneck.days.toFixed(1)}</div><div className="text-[10px] text-muted">على أطول مركز</div></div>
+          <div className={`rounded-lg border p-2 ${bottleneck && (bottleneck.days ?? 0) > 1 ? 'border-danger-border bg-danger-soft' : 'border-success-border bg-success-soft'}`}>
+            <div className="text-[10px] text-muted">الاختناق المتوقع</div>
+            <div className={`font-black ${bottleneck && (bottleneck.days ?? 0) > 1 ? 'text-danger' : 'text-success'}`}>{bottleneck?.name || '—'}</div>
+            <div className="text-[10px] text-muted">{bottleneck ? `${Math.round(bottleneck.minutes)} د / ${bottleneck.operations} عملية` : ''}</div>
+          </div>
+        </div>
+        <div className="overflow-x-auto rounded-lg border border-line">
+          <table className="ui-data-table erp-table--dense text-[11px]">
+            <caption className="sr-only">توزيع الأحمال على مراكز العمل</caption>
+            <thead><tr><th>مركز العمل</th><th>عمليات</th><th>تجهيز (د)</th><th>تشغيل (د)</th><th>الإجمالي (د)</th><th>السعة/يوم</th><th>أيام</th><th>الحالة</th></tr></thead>
+            <tbody>
+              {centers.map((row) => (
+                <tr key={row.id}>
+                  <td className="font-bold">{row.name}</td>
+                  <td>{row.operations}</td>
+                  <td>{Math.round(row.setup)}</td>
+                  <td>{Math.round(row.run)}</td>
+                  <td className="font-mono">{Math.round(row.minutes)}</td>
+                  <td>{row.capacityPerDay}</td>
+                  <td className="font-mono">{row.days == null ? '—' : row.days.toFixed(1)}</td>
+                  <td>{(row.days ?? 0) > 1 ? <span className="font-bold text-danger">اختناق</span> : <span className="text-success">سليم</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[10px] text-muted">التقدير يعتمد على زمن التجهيز والتشغيل لكل وحدة وسعة المركز اليومية؛ لا يشمل أوقات الانتظار أو العمليات المتوازية (غير ممثلة حاليًا في نموذج المسار).</p>
+      </section>
+    );
+  };
+
+  const analysisList = selectedRoute?.status === 'DRAFT' ? routeOps : ops;
+  const analysisTitle = selectedRoute?.status === 'DRAFT'
+    ? `إصدار المسار ${selectedRoute.code} v${selectedRoute.version}`
+    : selected ? `قالب BOM ${selected.name}` : '';
 
   return (
     <div className="erp-page space-y-4">
@@ -360,11 +448,14 @@ export const RoutingPage: React.FC = () => {
         <div>
           <h2 className="text-sm font-black text-ink">مسارات مستقلة بإصدارات</h2>
           <p className="mt-1 text-[11px] text-muted">الإصدار المعتمد ثابت؛ أنشئ إصدارًا جديدًا لتعديل التسلسل. يمكن ربط الإصدار المعتمد اختياريًا بـBOM مسودة.</p>
+          <p className="mt-1 text-[10px] text-muted">أوامر الإنتاج الجديدة تنسخ عمليات الإصدار المعتمد تلقائيًا (مركز العمل، الزمن، التعليمات، نقاط الجودة).</p>
+          {selectedRoute?.notes && <p className="mt-1 rounded-lg bg-surface-muted px-2 py-1 text-[11px] text-ink-secondary">ملاحظات الإصدار: {selectedRoute.notes}</p>}
         </div>
         {canManage && (
-          <form onSubmit={createRoute} className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
+          <form onSubmit={createRoute} className="grid gap-2 sm:grid-cols-[1fr_2fr_2fr_auto]">
             <input required value={routeCode} onChange={(event) => setRouteCode(event.target.value)} placeholder="رمز المسار" className={inputCls} />
             <input required value={routeName} onChange={(event) => setRouteName(event.target.value)} placeholder="اسم المسار" className={inputCls} />
+            <input value={routeNotes} onChange={(event) => setRouteNotes(event.target.value)} placeholder="ملاحظات الإصدار" className={inputCls} />
             <Button type="submit" variant="primary" size="sm" disabled={routeBusy} leadingIcon={<Plus className="h-3.5 w-3.5" />}>إنشاء مسار</Button>
           </form>
         )}
@@ -485,6 +576,8 @@ export const RoutingPage: React.FC = () => {
           )}
         </>
       )}
+
+      {renderAnalysis(analysisList, analysisTitle)}
     </div>
   );
 };

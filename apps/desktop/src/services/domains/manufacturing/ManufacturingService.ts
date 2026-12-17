@@ -1,13 +1,25 @@
 import { localDateString } from '../../../utils/shared/date';
+import type { ConsumeMaterialOptions, ReturnMaterialOptions } from './ManufacturingService/productionOrders';
 import type {
   ApsCapacityRow,
   BillOfMaterials,
+  BomApproval,
+  BomApproverRole,
+  BomCostAnalysis,
+  BomCycle,
+  BomSimulation,
+  BomSimulationItemChange,
+  BomStockShortage,
+  BomTreeNode,
+  BomWhereUsedRow,
   EnergyConsumptionReport,
   ProductEnergyReport,
   BomOperation,
   BomOperationInput,
   CreateBomDTO,
   CreateDowntimeDTO,
+  ClassifyDowntimeDTO,
+  CorrectiveActionStatus,
   CreateMaintenanceDTO,
   CreateMpsEntryDTO,
   CreateProductionLineDTO,
@@ -17,11 +29,61 @@ import type {
   CreateQualityCheckDTO,
   CreateWorkCenterDTO,
   DailyProductionSnapshot,
+  DowntimeAnalytics,
+  DowntimeAutoSettings,
+  DowntimeCorrectiveAction,
+  DowntimeCorrectiveActionInput,
+  DowntimeFilter,
+  DowntimeParetoRow,
+  DowntimePart,
+  DowntimePartInput,
   DowntimeRecord,
+  DowntimeReportRow,
+  DowntimeScheduleImpact,
   MaintenanceRecord,
+  MaintenancePlan,
+  MaintenancePlanDueRow,
+  MaintenancePart,
+  MaintenanceTechnician,
+  MaintenanceContract,
+  MaintenanceReliabilityRow,
+  MaintenanceCostRow,
+  MaintenanceRecurringFailureRow,
+  MaintenanceRcmPriorityRow,
+  MaintenanceScheduleConflictRow,
+  SaveMaintenancePlanDTO,
+  SaveMaintenancePartDTO,
+  SaveMaintenanceTechnicianDTO,
+  SaveMaintenanceContractDTO,
   MachineAssetRow,
+  MachineDetail,
+  MachinePredictiveInsight,
+  MachineComponent,
+  MachineConnection,
+  MachineSensor,
+  MachineOperatingLimit,
+  MachineEnergyLog,
+  MachineComplianceRecord,
+  MachineConditionAssessment,
+  UpdateMachineAssetDTO,
+  SaveMachineComponentDTO,
+  SaveMachineConnectionDTO,
+  SaveMachineSensorDTO,
+  RecordMachineSensorReadingDTO,
+  SaveMachineOperatingLimitDTO,
+  RecordMachineEnergyDTO,
+  SaveMachineComplianceDTO,
+  TransferMachineDTO,
+  AssessMachineConditionDTO,
   MpsEntry,
   ProductionCostReport,
+  CostingSummary,
+  CostDistributionRow,
+  WipAgingRow,
+  ProductProfitabilityRow,
+  CostSimulationInput,
+  CostSimulationResult,
+  PeriodCostAdjustment,
   ProductionLine,
   ProductionOrder,
   ProductionOrderCost,
@@ -34,6 +96,36 @@ import type {
   ManufacturingRouteOperation,
   QualityCheck,
   QualityDefectCode,
+  QualitySpec,
+  SaveQualitySpecDTO,
+  SamplingPlan,
+  SaveSamplingPlanDTO,
+  ControlPlan,
+  SaveControlPlanDTO,
+  QualityReading,
+  RecordQualityReadingDTO,
+  SpcAnalysis,
+  Ncr,
+  NcrStatus,
+  CreateNcrDTO,
+  UpdateNcrDTO,
+  Capa,
+  CapaStatus,
+  CreateCapaDTO,
+  UpdateCapaDTO,
+  QualityCertificate,
+  CalibrationRecord,
+  SaveCalibrationDTO,
+  SupplierQualityScore,
+  CostOfPoorQuality,
+  QualityPerformanceRow,
+  ScrapParetoRow,
+  ScrapRateRow,
+  ScrapThreshold,
+  SaveScrapThresholdDTO,
+  ScrapEarlyWarning,
+  ReworkFollowup,
+  SaveReworkFollowupDTO,
   OeeAnalyticsOptions,
   OeeAnalyticsResult,
   OperatorLaborDailyRow,
@@ -42,12 +134,28 @@ import type {
   SalesOrderProductionCandidate,
   MaterialTraceability,
   OrderTraceability,
+  TraceabilitySearchHit,
+  GenealogyMap,
+  RecallSimulation,
+  RecallRecord,
+  RecallSourceInput,
+  CreateRecallDTO,
   UpdateBomDTO,
+  UpdateDowntimeDTO,
   UpdateMaintenanceDTO,
   UpdateProductionLineDTO,
   UpdateProductionOrderDTO,
   UpdateQualityCheckDTO,
   UpdateWorkCenterDTO,
+  WorkCenterCapacity,
+  WorkCenterCapacityHistory,
+  WorkCenterDetail,
+  WorkCenterResource,
+  WorkCenterSkill,
+  WorkCenterCalendarException,
+  SaveWorkCenterResourceDTO,
+  SaveWorkCenterSkillDTO,
+  SaveWorkCenterCalendarExceptionDTO,
   WipOrder,
   WorkCenter,
   WorkCenterLoad,
@@ -74,6 +182,7 @@ import { TraceabilityModule } from './ManufacturingService/traceability';
 import { HseModule, type HseIncident, type HseInspection, type HsePermit, type HseTraining } from './ManufacturingService/hse';
 import { MachineMonitorModule } from './ManufacturingService/monitor';
 import { ManufacturingSchedulingModule } from './ManufacturingService/scheduling';
+import { ApsModule, type FiniteApsOptions, type FiniteApsResult } from './ManufacturingService/aps';
 import { SubcontractingModule } from './ManufacturingService/subcontracting';
 import { EngineeringChangesModule } from './ManufacturingService/engineeringChanges';
 import { FirstArticleModule } from './ManufacturingService/firstArticle';
@@ -89,6 +198,7 @@ export type {
 } from './ManufacturingService/interplant';
 import { InterplantModule } from './ManufacturingService/interplant';
 import { BatchAssemblyModule } from './ManufacturingService/batchAssembly';
+import { ManufacturingIntegrityModule, type ManufacturingIntegrityReport } from './ManufacturingService/integrity';
 export type { BatchRecord, SerialAssembly, ManufacturingRecipe } from './ManufacturingService/batchAssembly';
 import type {
   FactoryMonitorSnapshot,
@@ -111,6 +221,13 @@ export type {
   OeeBreakdownRow,
 } from './ManufacturingService/monitor';
 export type { HseIncident, HseInspection, HsePermit, HseTraining } from './ManufacturingService/hse';
+export type {
+  FiniteApsOptions,
+  FiniteApsResult,
+  FiniteApsOperationRow,
+  FiniteApsCenterLoad,
+  ApsDispatchRule,
+} from './ManufacturingService/aps';
 export type {
   SchedulePlanSummary,
   SchedulePlan,
@@ -174,11 +291,13 @@ export class ManufacturingService {
   private hse = new HseModule(this.ctx);
   private monitor = new MachineMonitorModule(this.ctx);
   private scheduling = new ManufacturingSchedulingModule(this.ctx, this.costing);
+  private aps = new ApsModule(this.ctx);
   private subcontracting = new SubcontractingModule(this.ctx);
   private engineeringChanges = new EngineeringChangesModule(this.ctx);
   private firstArticle = new FirstArticleModule(this.ctx);
   private interplant = new InterplantModule(this.ctx);
   private batchAssembly = new BatchAssemblyModule(this.ctx);
+  private integrity = new ManufacturingIntegrityModule(this.ctx);
 
   /**
    * Opens the automatic kitchen→production link for `fn`. Only the restaurant
@@ -207,6 +326,36 @@ export class ManufacturingService {
   public updateWorkCenter(id: string, input: UpdateWorkCenterDTO): WorkCenter {
     return this.workCenters.updateWorkCenter(id, input);
   }
+  public getWorkCenterCapacity(workCenterId?: string): WorkCenterCapacity[] {
+    return this.workCenters.getWorkCenterCapacity(workCenterId);
+  }
+  public getBottleneckWorkCenters(): WorkCenterCapacity[] {
+    return this.workCenters.getBottleneckWorkCenters();
+  }
+  public getWorkCenterDetail(id: string): WorkCenterDetail {
+    return this.workCenters.getWorkCenterDetail(id);
+  }
+  public getWorkCenterCapacityHistory(workCenterId: string): WorkCenterCapacityHistory[] {
+    return this.workCenters.getWorkCenterCapacityHistory(workCenterId);
+  }
+  public saveWorkCenterResource(input: SaveWorkCenterResourceDTO): WorkCenterResource {
+    return this.workCenters.saveWorkCenterResource(input);
+  }
+  public deleteWorkCenterResource(id: string): void {
+    this.workCenters.deleteWorkCenterResource(id);
+  }
+  public saveWorkCenterSkill(input: SaveWorkCenterSkillDTO): WorkCenterSkill {
+    return this.workCenters.saveWorkCenterSkill(input);
+  }
+  public deleteWorkCenterSkill(id: string): void {
+    this.workCenters.deleteWorkCenterSkill(id);
+  }
+  public saveWorkCenterCalendarException(input: SaveWorkCenterCalendarExceptionDTO): WorkCenterCalendarException {
+    return this.workCenters.saveWorkCenterCalendarException(input);
+  }
+  public deleteWorkCenterCalendarException(id: string): void {
+    this.workCenters.deleteWorkCenterCalendarException(id);
+  }
 
   // ── Production lines ──────────────────────────────────────────────────────
 
@@ -222,8 +371,35 @@ export class ManufacturingService {
 
   // ── Bills of materials ────────────────────────────────────────────────────
 
-  public getBoms(productId?: string): BillOfMaterials[] {
-    return this.boms.getBoms(productId);
+  public getBoms(productId?: string, siteId?: string): BillOfMaterials[] {
+    return this.boms.getBoms(productId, siteId);
+  }
+  public detectBomCycles(): BomCycle[] {
+    return this.boms.detectBomCycles();
+  }
+  public getBomTree(bomId: string, quantity = 1): BomTreeNode {
+    return this.boms.getBomTree(bomId, quantity);
+  }
+  public getWhereUsed(productId: string): BomWhereUsedRow[] {
+    return this.boms.getWhereUsed(productId);
+  }
+  public validateBomStock(bomId: string, quantity = 1): BomStockShortage[] {
+    return this.boms.validateBomStock(bomId, quantity);
+  }
+  public getBomCostAnalysis(bomId: string): BomCostAnalysis {
+    return this.boms.getBomCostAnalysis(bomId);
+  }
+  public recalculateBomStandardCost(bomId: string): BillOfMaterials {
+    return this.boms.recalculateBomStandardCost(bomId);
+  }
+  public simulateBomChange(bomId: string, changes: BomSimulationItemChange[], quantity = 1): BomSimulation {
+    return this.boms.simulateBomChange(bomId, changes, quantity);
+  }
+  public getBomApprovals(bomId: string): BomApproval[] {
+    return this.boms.getBomApprovals(bomId);
+  }
+  public decideBomApproval(bomId: string, role: BomApproverRole, decision: 'APPROVED' | 'REJECTED', comment?: string): BillOfMaterials {
+    return this.boms.decideBomApproval(bomId, role, decision, comment);
   }
 
   public getBom(id: string): BillOfMaterials {
@@ -390,18 +566,34 @@ export class ManufacturingService {
     return this.orders.setOperationOperator(operationId, employeeId);
   }
 
-  public async consumeMaterial(materialId: string, quantity: number): Promise<ProductionOrderMaterial> {
-    return this.orders.consumeMaterial(materialId, quantity);
+  public async consumeMaterial(materialId: string, quantity: number, options?: ConsumeMaterialOptions): Promise<ProductionOrderMaterial> {
+    return this.orders.consumeMaterial(materialId, quantity, options);
   }
 
   /** Return issued-but-unused material from the line back to the warehouse. */
-  public async returnMaterial(materialId: string, quantity: number, notes?: string): Promise<ProductionOrderMaterial> {
-    return this.orders.returnMaterial(materialId, quantity, notes);
+  public async returnMaterial(materialId: string, quantity: number, notes?: string, options?: ReturnMaterialOptions): Promise<ProductionOrderMaterial> {
+    return this.orders.returnMaterial(materialId, quantity, notes, options);
+  }
+
+  public getMaterialMovements(orderId: string): Array<Record<string, unknown>> {
+    return this.orders.getMaterialMovements(orderId);
+  }
+
+  public async recordMaterialLoss(materialId: string, quantity: number, kind: 'DAMAGE' | 'LOSS', notes?: string): Promise<ProductionOrderMaterial> {
+    return this.orders.recordMaterialLoss(materialId, quantity, kind, notes);
+  }
+
+  public async backflushOrderMaterials(orderId: string): Promise<{ issued: number; skipped: number }> {
+    return this.orders.backflushOrderMaterials(orderId);
   }
 
   /** Receive produced output; omit quantity to complete the remaining amount. */
   public async completeOrder(id: string, outputQuantity?: number, details?: ProductionReceiptDetails): Promise<ProductionOrder> {
     return this.orders.completeOrder(id, outputQuantity, details);
+  }
+
+  public async reverseProductionReceipt(batchId: string, reason: string): Promise<ProductionOrder> {
+    return this.orders.reverseProductionReceipt(batchId, reason);
   }
 
   /** Quantity of an order's output currently held pending final QC. */
@@ -459,6 +651,11 @@ export class ManufacturingService {
     return this.orders.getSalesOrderProductionCandidates(siteId);
   }
 
+  /** Make-to-order overview: ordered/converted/produced/delivered per sales item. */
+  public getSalesOrderProductionOverview(siteId?: string) {
+    return this.orders.getSalesOrderProductionOverview(siteId);
+  }
+
   /** Create a production order from a sales order item. */
   public async createProductionOrderFromSalesItem(
     orderItemId: string,
@@ -482,6 +679,24 @@ export class ManufacturingService {
   /** Cost report across all non-cancelled production orders. */
   public getProductionCostReport(siteId?: string): ProductionCostReport {
     return this.costing.getProductionCostReport(siteId);
+  }
+  public getCostingSummary(siteId?: string): CostingSummary {
+    return this.costing.getCostingSummary(siteId);
+  }
+  public getCostDistribution(siteId?: string): CostDistributionRow[] {
+    return this.costing.getCostDistribution(siteId);
+  }
+  public getWipAging(siteId?: string): WipAgingRow[] {
+    return this.costing.getWipAging(siteId);
+  }
+  public getProductProfitability(siteId?: string): ProductProfitabilityRow[] {
+    return this.costing.getProductProfitability(siteId);
+  }
+  public simulateCostChange(input: CostSimulationInput): CostSimulationResult {
+    return this.costing.simulateCostChange(input);
+  }
+  public getPeriodCostAdjustment(from: string, to: string): PeriodCostAdjustment {
+    return this.costing.getPeriodCostAdjustment(from, to);
   }
 
   /** Per-work-center planned/actual load for active orders. */
@@ -527,6 +742,13 @@ export class ManufacturingService {
     return this.costing.getApsCapacityReport(horizonDays, siteId);
   }
 
+  /** Finite-capacity APS: forward-loads operations into real center capacity
+   *  (calendars, holidays, maintenance), respecting routing precedence,
+   *  operators and changeover setup. What-if options never persist anything. */
+  public getFiniteApsSchedule(options?: FiniteApsOptions): FiniteApsResult {
+    return this.aps.getFiniteSchedule(options);
+  }
+
   /** Metered utility consumption & cost per work center for a period.
    *  Defaults to the last 30 days; pass { from, to, siteId } to narrow. */
   public getEnergyConsumptionReport(options?: { from?: string; to?: string; siteId?: string }): EnergyConsumptionReport {
@@ -553,6 +775,57 @@ export class ManufacturingService {
   public getMachineAssets(siteId?: string): MachineAssetRow[] {
     return this.machines.getMachineAssets(siteId);
   }
+  public updateMachineAsset(assetId: string, input: UpdateMachineAssetDTO): MachineAssetRow {
+    return this.machines.updateMachineAsset(assetId, input);
+  }
+  public getMachineDetail(assetId: string): MachineDetail {
+    return this.machines.getMachineDetail(assetId);
+  }
+  public getPredictiveMaintenanceInsights(assetId?: string): MachinePredictiveInsight[] {
+    return this.machines.getPredictiveMaintenanceInsights(assetId);
+  }
+  public saveMachineComponent(input: SaveMachineComponentDTO): MachineComponent {
+    return this.machines.saveMachineComponent(input);
+  }
+  public deleteMachineComponent(id: string): void {
+    this.machines.deleteMachineComponent(id);
+  }
+  public saveMachineConnection(input: SaveMachineConnectionDTO): MachineConnection {
+    return this.machines.saveMachineConnection(input);
+  }
+  public deleteMachineConnection(id: string): void {
+    this.machines.deleteMachineConnection(id);
+  }
+  public saveMachineSensor(input: SaveMachineSensorDTO): MachineSensor {
+    return this.machines.saveMachineSensor(input);
+  }
+  public deleteMachineSensor(id: string): void {
+    this.machines.deleteMachineSensor(id);
+  }
+  public recordMachineSensorReading(input: RecordMachineSensorReadingDTO): MachineSensor {
+    return this.machines.recordMachineSensorReading(input);
+  }
+  public saveMachineOperatingLimit(input: SaveMachineOperatingLimitDTO): MachineOperatingLimit {
+    return this.machines.saveMachineOperatingLimit(input);
+  }
+  public deleteMachineOperatingLimit(id: string): void {
+    this.machines.deleteMachineOperatingLimit(id);
+  }
+  public recordMachineEnergy(input: RecordMachineEnergyDTO): MachineEnergyLog {
+    return this.machines.recordMachineEnergy(input);
+  }
+  public saveMachineCompliance(input: SaveMachineComplianceDTO): MachineComplianceRecord {
+    return this.machines.saveMachineCompliance(input);
+  }
+  public deleteMachineCompliance(id: string): void {
+    this.machines.deleteMachineCompliance(id);
+  }
+  public transferMachine(input: TransferMachineDTO): MachineAssetRow {
+    return this.machines.transferMachine(input);
+  }
+  public assessMachineCondition(input: AssessMachineConditionDTO): MachineConditionAssessment {
+    return this.machines.assessMachineCondition(input);
+  }
 
   /** Operator production minutes reconciled against HR attendance. */
   public getOperatorLaborSummary(siteId?: string): OperatorLaborRow[] {
@@ -569,6 +842,8 @@ export class ManufacturingService {
   public listMrpRuns(...a: Parameters<MrpModule['listMrpRuns']>) { return this.mrp.listMrpRuns(...a); }
   public getMrpRun(...a: Parameters<MrpModule['getMrpRun']>) { return this.mrp.getMrpRun(...a); }
   public createProductionOrdersFromRun(...a: Parameters<MrpModule['createProductionOrdersFromRun']>) { return this.mrp.createProductionOrdersFromRun(...a); }
+  public approveMrpRun(...a: Parameters<MrpModule['approveMrpRun']>) { return this.mrp.approveMrpRun(...a); }
+  public updateMrpProposal(...a: Parameters<MrpModule['updateMrpProposal']>) { return this.mrp.updateMrpProposal(...a); }
   public getProductPolicies() { return this.mrp.getProductPolicies(); }
   public setProductPolicy(...a: Parameters<MrpModule['setProductPolicy']>) { return this.mrp.setProductPolicy(...a); }
   public setBomItemPhantom(bomItemId: string, isPhantom: boolean): void { return this.boms.setBomItemPhantom(bomItemId, isPhantom); }
@@ -597,14 +872,62 @@ export class ManufacturingService {
     return this.downtime.recordDowntime(input);
   }
 
-  public getDowntimeRecords(filter?: {
-    workCenterId?: string;
-    productionOrderId?: string;
-    siteId?: string;
-    from?: string;
-    to?: string;
-  }): DowntimeRecord[] {
+  public getDowntimeRecords(filter?: DowntimeFilter): DowntimeRecord[] {
     return this.downtime.getDowntimeRecords(filter);
+  }
+  public updateDowntime(id: string, input: UpdateDowntimeDTO): DowntimeRecord {
+    return this.downtime.updateDowntime(id, input);
+  }
+  public classifyDowntime(id: string, input: ClassifyDowntimeDTO): DowntimeRecord {
+    return this.downtime.classifyDowntime(id, input);
+  }
+  public requestDowntimeClassification(id: string): DowntimeRecord {
+    return this.downtime.requestClassification(id);
+  }
+  public cancelDowntime(id: string, reason: string): DowntimeRecord {
+    return this.downtime.cancelDowntime(id, reason);
+  }
+  public linkDowntimeToMaintenance(downtimeId: string, maintenanceId: string | null): DowntimeRecord {
+    return this.downtime.linkDowntimeToMaintenance(downtimeId, maintenanceId);
+  }
+  public getDowntimeParts(downtimeId: string): DowntimePart[] {
+    return this.downtime.getDowntimeParts(downtimeId);
+  }
+  public replaceDowntimeParts(downtimeId: string, parts: DowntimePartInput[]): DowntimePart[] {
+    return this.downtime.replaceDowntimeParts(downtimeId, parts);
+  }
+  public getDowntimeCorrectiveActions(downtimeId?: string): DowntimeCorrectiveAction[] {
+    return this.downtime.getCorrectiveActions(downtimeId);
+  }
+  public replaceDowntimeCorrectiveActions(downtimeId: string, actions: DowntimeCorrectiveActionInput[]): DowntimeCorrectiveAction[] {
+    return this.downtime.replaceCorrectiveActions(downtimeId, actions);
+  }
+  public updateDowntimeCorrectiveAction(actionId: string, status: CorrectiveActionStatus, notes?: string): DowntimeCorrectiveAction {
+    return this.downtime.updateCorrectiveActionStatus(actionId, status, notes);
+  }
+  public getDowntimePareto(filter?: DowntimeFilter): DowntimeParetoRow[] {
+    return this.downtime.getDowntimePareto(filter);
+  }
+  public getRecurringDowntimeReasons(minEvents = 3, filter?: DowntimeFilter): DowntimeParetoRow[] {
+    return this.downtime.getRecurringDowntimeReasons(minEvents, filter);
+  }
+  public getDowntimeAnalytics(filter?: DowntimeFilter): DowntimeAnalytics {
+    return this.downtime.getDowntimeAnalytics(filter);
+  }
+  public getDowntimeReport(filter?: DowntimeFilter): DowntimeReportRow[] {
+    return this.downtime.getDowntimeReport(filter);
+  }
+  public getDowntimeScheduleImpact(downtimeId: string): DowntimeScheduleImpact | null {
+    return this.downtime.getScheduleImpact(downtimeId);
+  }
+  public getDowntimeAutoSettings(): DowntimeAutoSettings {
+    return this.downtime.getAutoSettings();
+  }
+  public saveDowntimeAutoSettings(input: Partial<DowntimeAutoSettings>): DowntimeAutoSettings {
+    return this.downtime.saveAutoSettings(input);
+  }
+  public detectAutomaticDowntime(options?: { workCenterId?: string }): Promise<DowntimeRecord[]> {
+    return this.downtime.detectAutomaticDowntime(options);
   }
 
   // ── MRP (materials requirements planning) ─────────────────────────────────
@@ -678,6 +1001,32 @@ export class ManufacturingService {
     return this.traceability.getMaterialTraceability(filter);
   }
 
+  /** Unified investigation: seed lot/serial/order → siblings, quality, deviations, shared component lots. */
+  public investigateGenealogy(input: Parameters<TraceabilityModule['investigateGenealogy']>[0]) {
+    return this.traceability.investigateGenealogy(input);
+  }
+  public searchTraceability(term: string): TraceabilitySearchHit[] {
+    return this.traceability.searchTraceability(term);
+  }
+  public getGenealogyMap(orderId: string): GenealogyMap {
+    return this.traceability.getGenealogyMap(orderId);
+  }
+  public simulateRecall(input: RecallSourceInput): RecallSimulation {
+    return this.traceability.simulateRecall(input);
+  }
+  public createRecallRecord(input: CreateRecallDTO): RecallRecord {
+    return this.traceability.createRecallRecord(input);
+  }
+  public getRecallRecords(filter?: { status?: RecallRecord['status']; sourceType?: RecallRecord['sourceType'] }): RecallRecord[] {
+    return this.traceability.getRecallRecords(filter);
+  }
+  public getRecallRecord(id: string): RecallRecord | null {
+    return this.traceability.getRecallRecord(id);
+  }
+  public updateRecallStatus(id: string, status: RecallRecord['status'], notes?: string): RecallRecord {
+    return this.traceability.updateRecallStatus(id, status, notes);
+  }
+
   // ── HSE (health, safety & environment) ────────────────────────────────────
 
   public getHseIncidents(filter?: { status?: string; branchId?: string; siteId?: string }): HseIncident[] {
@@ -715,6 +1064,93 @@ export class ManufacturingService {
   }
   public createHseTraining(input: Parameters<HseModule['createHseTraining']>[0]): Promise<HseTraining> {
     return this.hse.createHseTraining(input);
+  }
+  public getRiskRegister(filter?: Parameters<HseModule['getRiskRegister']>[0]): ReturnType<HseModule['getRiskRegister']> {
+    return this.hse.getRiskRegister(filter);
+  }
+  public saveRisk(input: Parameters<HseModule['saveRisk']>[0]): ReturnType<HseModule['saveRisk']> {
+    return this.hse.saveRisk(input);
+  }
+  public getJsa(riskId?: string): ReturnType<HseModule['getJsa']> {
+    return this.hse.getJsa(riskId);
+  }
+  public saveJsa(input: Parameters<HseModule['saveJsa']>[0]): ReturnType<HseModule['saveJsa']> {
+    return this.hse.saveJsa(input);
+  }
+  public setWorkCenterPermitRequirement(workCenterId: string, permitType: string | null, riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'): ReturnType<HseModule['setWorkCenterPermitRequirement']> {
+    return this.hse.setWorkCenterPermitRequirement(workCenterId, permitType, riskLevel);
+  }
+  public getLockoutTags(workCenterId?: string): ReturnType<HseModule['getLockoutTags']> {
+    return this.hse.getLockoutTags(workCenterId);
+  }
+  public applyLockoutTag(input: Parameters<HseModule['applyLockoutTag']>[0]): ReturnType<HseModule['applyLockoutTag']> {
+    return this.hse.applyLockoutTag(input);
+  }
+  public removeLockoutTag(id: string, notes?: string): ReturnType<HseModule['removeLockoutTag']> {
+    return this.hse.removeLockoutTag(id, notes);
+  }
+  public getPpeItems(): ReturnType<HseModule['getPpeItems']> {
+    return this.hse.getPpeItems();
+  }
+  public savePpeItem(input: Parameters<HseModule['savePpeItem']>[0]): ReturnType<HseModule['savePpeItem']> {
+    return this.hse.savePpeItem(input);
+  }
+  public issuePpe(input: Parameters<HseModule['issuePpe']>[0]): ReturnType<HseModule['issuePpe']> {
+    return this.hse.issuePpe(input);
+  }
+  public getPpeIssues(employeeId?: string): ReturnType<HseModule['getPpeIssues']> {
+    return this.hse.getPpeIssues(employeeId);
+  }
+  public getPpeAlerts(withinDays = 30): ReturnType<HseModule['getPpeAlerts']> {
+    return this.hse.getPpeAlerts(withinDays);
+  }
+  public getContractors(): ReturnType<HseModule['getContractors']> {
+    return this.hse.getContractors();
+  }
+  public saveContractor(input: Parameters<HseModule['saveContractor']>[0]): ReturnType<HseModule['saveContractor']> {
+    return this.hse.saveContractor(input);
+  }
+  public getVisitors(openOnly = false): ReturnType<HseModule['getVisitors']> {
+    return this.hse.getVisitors(openOnly);
+  }
+  public checkInVisitor(input: Parameters<HseModule['checkInVisitor']>[0]): ReturnType<HseModule['checkInVisitor']> {
+    return this.hse.checkInVisitor(input);
+  }
+  public checkOutVisitor(id: string): ReturnType<HseModule['checkOutVisitor']> {
+    return this.hse.checkOutVisitor(id);
+  }
+  public getEmergencyPlans(): ReturnType<HseModule['getEmergencyPlans']> {
+    return this.hse.getEmergencyPlans();
+  }
+  public saveEmergencyPlan(input: Parameters<HseModule['saveEmergencyPlan']>[0]): ReturnType<HseModule['saveEmergencyPlan']> {
+    return this.hse.saveEmergencyPlan(input);
+  }
+  public getFireSystemTests(): ReturnType<HseModule['getFireSystemTests']> {
+    return this.hse.getFireSystemTests();
+  }
+  public saveFireSystemTest(input: Parameters<HseModule['saveFireSystemTest']>[0]): ReturnType<HseModule['saveFireSystemTest']> {
+    return this.hse.saveFireSystemTest(input);
+  }
+  public getEnvironmentalReadings(filter?: Parameters<HseModule['getEnvironmentalReadings']>[0]): ReturnType<HseModule['getEnvironmentalReadings']> {
+    return this.hse.getEnvironmentalReadings(filter);
+  }
+  public saveEnvironmentalReading(input: Parameters<HseModule['saveEnvironmentalReading']>[0]): ReturnType<HseModule['saveEnvironmentalReading']> {
+    return this.hse.saveEnvironmentalReading(input);
+  }
+  public getViolations(status?: string): ReturnType<HseModule['getViolations']> {
+    return this.hse.getViolations(status);
+  }
+  public saveViolation(input: Parameters<HseModule['saveViolation']>[0]): ReturnType<HseModule['saveViolation']> {
+    return this.hse.saveViolation(input);
+  }
+  public updateIncidentInvestigation(id: string, input: Parameters<HseModule['updateIncidentInvestigation']>[1]): ReturnType<HseModule['updateIncidentInvestigation']> {
+    return this.hse.updateIncidentInvestigation(id, input);
+  }
+  public approveIncidentClosure(id: string, decision: 'APPROVED' | 'REJECTED', notes?: string): ReturnType<HseModule['approveIncidentClosure']> {
+    return this.hse.approveIncidentClosure(id, decision, notes);
+  }
+  public getHseKpis(siteId?: string, hoursWorked?: number): ReturnType<HseModule['getHseKpis']> {
+    return this.hse.getHseKpis(siteId, hoursWorked);
   }
 
   // ── Quality checks ────────────────────────────────────────────────────────
@@ -756,6 +1192,123 @@ export class ManufacturingService {
   public getScrapReworkReport(siteId?: string) {
     return this.quality.getScrapReworkReport(siteId);
   }
+  public approveScrapDisposition(qualityCheckId: string, notes?: string): QualityCheck {
+    return this.quality.approveScrapDisposition(qualityCheckId, notes);
+  }
+  public getScrapPareto(siteId?: string): ScrapParetoRow[] {
+    return this.quality.getScrapPareto(siteId);
+  }
+  public getScrapRateByScope(siteId?: string): ScrapRateRow[] {
+    return this.quality.getScrapRateByScope(siteId);
+  }
+  public getRecurringScrapCauses(minEvents = 3, siteId?: string): ScrapParetoRow[] {
+    return this.quality.getRecurringScrapCauses(minEvents, siteId);
+  }
+  public getScrapThresholds(): ScrapThreshold[] {
+    return this.quality.getScrapThresholds();
+  }
+  public saveScrapThreshold(input: SaveScrapThresholdDTO): ScrapThreshold {
+    return this.quality.saveScrapThreshold(input);
+  }
+  public deleteScrapThreshold(id: string): void {
+    this.quality.deleteScrapThreshold(id);
+  }
+  public getScrapEarlyWarnings(siteId?: string): ScrapEarlyWarning[] {
+    return this.quality.getScrapEarlyWarnings(siteId);
+  }
+  public linkScrapToCapa(qualityCheckId: string, capaId: string | null): QualityCheck {
+    return this.quality.linkScrapToCapa(qualityCheckId, capaId);
+  }
+  public getReworkFollowups(qualityCheckId?: string): ReworkFollowup[] {
+    return this.quality.getReworkFollowups(qualityCheckId);
+  }
+  public saveReworkFollowup(input: SaveReworkFollowupDTO): ReworkFollowup {
+    return this.quality.saveReworkFollowup(input);
+  }
+  public getQualitySpecs(productId?: string, operationId?: string): QualitySpec[] {
+    return this.quality.getQualitySpecs(productId, operationId);
+  }
+  public saveQualitySpec(input: SaveQualitySpecDTO): QualitySpec {
+    return this.quality.saveQualitySpec(input);
+  }
+  public deleteQualitySpec(id: string): void {
+    this.quality.deleteQualitySpec(id);
+  }
+  public getSamplingPlans(): SamplingPlan[] {
+    return this.quality.getSamplingPlans();
+  }
+  public saveSamplingPlan(input: SaveSamplingPlanDTO): SamplingPlan {
+    return this.quality.saveSamplingPlan(input);
+  }
+  public resolveSamplingPlan(lotSize: number, aql?: number): SamplingPlan | null {
+    return this.quality.resolveSamplingPlan(lotSize, aql);
+  }
+  public getControlPlans(productId?: string): ControlPlan[] {
+    return this.quality.getControlPlans(productId);
+  }
+  public saveControlPlan(input: SaveControlPlanDTO): ControlPlan {
+    return this.quality.saveControlPlan(input);
+  }
+  public approveControlPlan(id: string): ControlPlan {
+    return this.quality.approveControlPlan(id);
+  }
+  public getQualityReadings(qualityCheckId: string): QualityReading[] {
+    return this.quality.getQualityReadings(qualityCheckId);
+  }
+  public recordQualityReadings(qualityCheckId: string, readings: RecordQualityReadingDTO[]): QualityReading[] {
+    return this.quality.recordQualityReadings(qualityCheckId, readings);
+  }
+  public getSpcAnalysis(filter: { qualityCheckId?: string; specId?: string }): SpcAnalysis {
+    return this.quality.getSpcAnalysis(filter);
+  }
+  public getNcrs(filter?: { status?: NcrStatus; productionOrderId?: string }): Ncr[] {
+    return this.quality.getNcrs(filter);
+  }
+  public createNcr(input: CreateNcrDTO): Ncr {
+    return this.quality.createNcr(input);
+  }
+  public updateNcr(id: string, input: UpdateNcrDTO): Ncr {
+    return this.quality.updateNcr(id, input);
+  }
+  public getCapas(status?: CapaStatus): Capa[] {
+    return this.quality.getCapas(status);
+  }
+  public createCapa(input: CreateCapaDTO): Capa {
+    return this.quality.createCapa(input);
+  }
+  public updateCapa(id: string, input: UpdateCapaDTO): Capa {
+    return this.quality.updateCapa(id, input);
+  }
+  public issueCertificate(productionOrderId: string, notes?: string): QualityCertificate {
+    return this.quality.issueCertificate(productionOrderId, notes);
+  }
+  public getCertificates(productionOrderId?: string): QualityCertificate[] {
+    return this.quality.getCertificates(productionOrderId);
+  }
+  public revokeCertificate(id: string, reason: string): QualityCertificate {
+    return this.quality.revokeCertificate(id, reason);
+  }
+  public getCalibrationRecords(dueWithinDays?: number): CalibrationRecord[] {
+    return this.quality.getCalibrationRecords(dueWithinDays);
+  }
+  public saveCalibrationRecord(input: SaveCalibrationDTO): CalibrationRecord {
+    return this.quality.saveCalibrationRecord(input);
+  }
+  public getSupplierQualityScorecard(supplierId?: string): SupplierQualityScore[] {
+    return this.quality.getSupplierQualityScorecard(supplierId);
+  }
+  public getCostOfPoorQuality(siteId?: string): CostOfPoorQuality {
+    return this.quality.getCostOfPoorQuality(siteId);
+  }
+  public getQualityPerformance(siteId?: string): QualityPerformanceRow[] {
+    return this.quality.getQualityPerformance(siteId);
+  }
+  public getQcHolds(productionOrderId?: string) {
+    return this.quality.getQcHolds(productionOrderId);
+  }
+  public canReleaseOrderToStock(productionOrderId: string): { allowed: boolean; reasons: string[] } {
+    return this.quality.canReleaseOrderToStock(productionOrderId);
+  }
 
   // ── Maintenance ───────────────────────────────────────────────────────────
 
@@ -778,6 +1331,63 @@ export class ManufacturingService {
   /** Overdue and upcoming preventive-maintenance schedules. */
   public getMaintenanceAlerts(withinDays = 7, siteId?: string): { overdue: MaintenanceRecord[]; dueSoon: MaintenanceRecord[] } {
     return this.maintenance.getMaintenanceAlerts(withinDays, siteId);
+  }
+  public getMaintenancePlans(siteId?: string): MaintenancePlan[] {
+    return this.maintenance.getMaintenancePlans(siteId);
+  }
+  public saveMaintenancePlan(input: SaveMaintenancePlanDTO): MaintenancePlan {
+    return this.maintenance.saveMaintenancePlan(input);
+  }
+  public deactivateMaintenancePlan(id: string): void {
+    this.maintenance.deactivateMaintenancePlan(id);
+  }
+  public getDueMaintenancePlans(siteId?: string): MaintenancePlanDueRow[] {
+    return this.maintenance.getDueMaintenancePlans(siteId);
+  }
+  public generateWorkOrderFromPlan(planId: string): MaintenanceRecord {
+    return this.maintenance.generateWorkOrderFromPlan(planId);
+  }
+  public getMaintenanceParts(maintenanceId: string): MaintenancePart[] {
+    return this.maintenance.getMaintenanceParts(maintenanceId);
+  }
+  public requestMaintenancePart(input: SaveMaintenancePartDTO): MaintenancePart {
+    return this.maintenance.requestMaintenancePart(input);
+  }
+  public issueMaintenancePart(partId: string, issuedQty?: number): MaintenancePart {
+    return this.maintenance.issueMaintenancePart(partId, issuedQty);
+  }
+  public getMaintenanceTechnicians(maintenanceId: string): MaintenanceTechnician[] {
+    return this.maintenance.getMaintenanceTechnicians(maintenanceId);
+  }
+  public addMaintenanceTechnician(input: SaveMaintenanceTechnicianDTO): MaintenanceTechnician {
+    return this.maintenance.addMaintenanceTechnician(input);
+  }
+  public getMaintenanceContracts(): MaintenanceContract[] {
+    return this.maintenance.getMaintenanceContracts();
+  }
+  public saveMaintenanceContract(input: SaveMaintenanceContractDTO): MaintenanceContract {
+    return this.maintenance.saveMaintenanceContract(input);
+  }
+  public approveMaintenanceCompletion(
+    id: string,
+    input: { releaseToProduction?: boolean; releaseCheckResult?: 'PASS' | 'CONDITIONAL' | 'FAIL'; effectivenessScore?: number; notes?: string },
+  ): MaintenanceRecord {
+    return this.maintenance.approveMaintenanceCompletion(id, input);
+  }
+  public getMaintenanceReliability(siteId?: string): MaintenanceReliabilityRow[] {
+    return this.maintenance.getReliabilityMetrics(siteId);
+  }
+  public getMaintenanceCosts(siteId?: string): MaintenanceCostRow[] {
+    return this.maintenance.getMaintenanceCosts(siteId);
+  }
+  public getRecurringFailures(siteId?: string): MaintenanceRecurringFailureRow[] {
+    return this.maintenance.getRecurringFailures(siteId);
+  }
+  public getRcmPriorities(siteId?: string): MaintenanceRcmPriorityRow[] {
+    return this.maintenance.getRcmPriorities(siteId);
+  }
+  public getMaintenanceScheduleConflicts(from: string, to: string, siteId?: string): MaintenanceScheduleConflictRow[] {
+    return this.maintenance.getMaintenanceScheduleConflicts(from, to, siteId);
   }
 
   // ── Live machine monitoring (PLC/SCADA/IoT telemetry) ────────────────────
@@ -808,17 +1418,17 @@ export class ManufacturingService {
     return this.monitor.getGatewayConfig();
   }
 
-  public saveMachineGatewayConfig(input: {
+  public async saveMachineGatewayConfig(input: {
     enabled?: boolean;
     url?: string;
     token?: string;
     pollSeconds?: number;
-  }): MachineGatewayConfig {
+  }): Promise<MachineGatewayConfig> {
     return this.monitor.saveGatewayConfig(input);
   }
 
   /** Pull pending events from the configured gateway and ingest them. */
-  public async pollMachineGateway(): Promise<{ polled: boolean; ingested: number; error: string | null }> {
+  public async pollMachineGateway(): Promise<{ polled: boolean; ingested: number; duplicates: number; unresolved: number; error: string | null }> {
     return this.monitor.pollMachineGateway();
   }
 
@@ -842,8 +1452,8 @@ export class ManufacturingService {
       };
       snapshot.lines.forEach((line) => line.machines.forEach(apply));
       snapshot.unassignedMachines.forEach(apply);
-    } catch {
-      // OEE enrichment is best-effort; the snapshot still renders without it.
+    } catch (error) {
+      console.warn('[manufacturing] Unable to enrich factory snapshot with OEE data.', error);
     }
     return snapshot;
   }
@@ -862,7 +1472,9 @@ export class ManufacturingService {
           oeePercent: row.oeePercent,
         };
       }
-    } catch { /* best-effort */ }
+    } catch (error) {
+      console.warn('[manufacturing] Unable to enrich machine detail with OEE data.', error);
+    }
     return detail;
   }
 
@@ -918,6 +1530,22 @@ export class ManufacturingService {
     return this.scheduling.getSchedulePlanVariance(planId);
   }
 
+  public compareSchedulePlans(planAId: string, planBId: string) {
+    return this.scheduling.compareSchedulePlans(planAId, planBId);
+  }
+
+  public getSetupMatrix() {
+    return this.scheduling.getSetupMatrix();
+  }
+
+  public saveSetupMatrixEntry(input: Parameters<ManufacturingSchedulingModule['saveSetupMatrixEntry']>[0]) {
+    return this.scheduling.saveSetupMatrixEntry(input);
+  }
+
+  public deleteSetupMatrixEntry(id: string) {
+    return this.scheduling.deleteSetupMatrixEntry(id);
+  }
+
   // ── Subcontracting (operations sent to a supplier) ───────────────────────
 
   public getSubcontracts(filter?: Parameters<SubcontractingModule['getSubcontracts']>[0]) {
@@ -956,6 +1584,50 @@ export class ManufacturingService {
     return this.subcontracting.getSubcontractAnalytics(filter);
   }
 
+  public getSubcontractSuppliers(filter?: Parameters<SubcontractingModule['getSubcontractSuppliers']>[0]) {
+    return this.subcontracting.getSubcontractSuppliers(filter);
+  }
+
+  public saveSubcontractSupplier(input: Parameters<SubcontractingModule['saveSubcontractSupplier']>[0]) {
+    return this.subcontracting.saveSubcontractSupplier(input);
+  }
+
+  public getSubcontractRates(supplierId?: string) {
+    return this.subcontracting.getSubcontractRates(supplierId);
+  }
+
+  public saveSubcontractRate(input: Parameters<SubcontractingModule['saveSubcontractRate']>[0]) {
+    return this.subcontracting.saveSubcontractRate(input);
+  }
+
+  public deactivateSubcontractRate(id: string) {
+    return this.subcontracting.deactivateSubcontractRate(id);
+  }
+
+  public matchSupplierInvoice(id: string, input: Parameters<SubcontractingModule['matchSupplierInvoice']>[1]) {
+    return this.subcontracting.matchSupplierInvoice(id, input);
+  }
+
+  public getSubcontractableOperations() {
+    return this.subcontracting.getSubcontractableOperations();
+  }
+
+  public getSubcontractSettlement(id: string) {
+    return this.subcontracting.getSubcontractSettlement(id);
+  }
+
+  public returnSubcontractMaterials(id: string, input?: Parameters<SubcontractingModule['returnSubcontractMaterials']>[1]) {
+    return this.subcontracting.returnSubcontractMaterials(id, input);
+  }
+
+  public evaluateSuppliers(period?: { from?: string; to?: string }) {
+    return this.subcontracting.evaluateSuppliers(period);
+  }
+
+  public getSupplierEvaluations(supplierId?: string, limit?: number) {
+    return this.subcontracting.getSupplierEvaluations(supplierId, limit);
+  }
+
   /** Issues the contract's materials from stock (a real material-issue voucher). */
   public createMaterialIssueForSubcontract(
     id: string,
@@ -986,6 +1658,26 @@ export class ManufacturingService {
 
   public async createEcn(input: Parameters<EngineeringChangesModule['createEcn']>[0]) {
     return this.engineeringChanges.createEcn(input);
+  }
+
+  public analyzeEcnImpact(id: string) {
+    return this.engineeringChanges.analyzeEcnImpact(id);
+  }
+
+  public getEcnImpact(id: string) {
+    return this.engineeringChanges.getEcnImpact(id);
+  }
+
+  public getEcnApprovals(id: string) {
+    return this.engineeringChanges.getEcnApprovals(id);
+  }
+
+  public signEcnApproval(id: string, input: Parameters<EngineeringChangesModule['signEcnApproval']>[1]) {
+    return this.engineeringChanges.signEcnApproval(id, input);
+  }
+
+  public rollbackEcn(id: string, note: string) {
+    return this.engineeringChanges.rollbackEcn(id, note);
   }
 
   public async updateEcn(
@@ -1094,8 +1786,20 @@ export class ManufacturingService {
     return this.interplant.createInterplantTransfer(input);
   }
 
-  public sendInterplantTransfer(id: string) {
-    return this.interplant.sendInterplantTransfer(id);
+  public sendInterplantTransfer(id: string, payload?: Parameters<InterplantModule['sendInterplantTransfer']>[1]) {
+    return this.interplant.sendInterplantTransfer(id, payload);
+  }
+
+  public approveInterplantTransfer(id: string) {
+    return this.interplant.approveInterplantTransfer(id);
+  }
+
+  public closeInterplantTransfer(id: string, notes?: string) {
+    return this.interplant.closeInterplantTransfer(id, notes);
+  }
+
+  public getInterplantNetwork() {
+    return this.interplant.getInterplantNetwork();
   }
 
   public receiveInterplantTransfer(id: string, payload?: Parameters<InterplantModule['receiveInterplantTransfer']>[1]) {
@@ -1132,6 +1836,14 @@ export class ManufacturingService {
     return this.batchAssembly.closeBatchRecord(id, input);
   }
 
+  public getBatchDeviations(batchId: string) {
+    return this.batchAssembly.getBatchDeviations(batchId);
+  }
+
+  public resolveBatchDeviation(id: string, input: Parameters<BatchAssemblyModule['resolveBatchDeviation']>[1]) {
+    return this.batchAssembly.resolveBatchDeviation(id, input);
+  }
+
   public createSerialNumber(input: Parameters<BatchAssemblyModule['createSerialNumber']>[0]) {
     return this.batchAssembly.createSerialNumber(input);
   }
@@ -1166,6 +1878,23 @@ export class ManufacturingService {
 
   public getBatchRecords(productionOrderId?: string, limit = 300) {
     return this.batchAssembly.getBatchRecords(productionOrderId, limit);
+  }
+
+  public getBatchMaterialReconciliation(batchId: string) {
+    return this.batchAssembly.getBatchMaterialReconciliation(batchId);
+  }
+
+  public getBatchCertificate(batchId: string) {
+    return this.batchAssembly.getBatchCertificate(batchId);
+  }
+
+  /** فحص سلامة العلاقات بين سجلات التصنيع (صفوف يتيمة). */
+  public getDataIntegrityReport(): ManufacturingIntegrityReport {
+    return this.integrity.getDataIntegrityReport();
+  }
+
+  public getBatchAuditTrail(batchId: string) {
+    return this.batchAssembly.getBatchAuditTrail(batchId);
   }
 
   public getSerialAssemblies(productionOrderId?: string, limit = 300) {

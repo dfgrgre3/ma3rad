@@ -14,6 +14,14 @@ import type {
   ProductionScheduleRow,
   PurchaseSuggestion,
   WorkCenterLoad,
+  CostingSummary,
+  CostDistributionRow,
+  WipAgingRow,
+  ProductProfitabilityRow,
+  CostSimulationInput,
+  CostSimulationResult,
+  CostSimulationComponents,
+  PeriodCostAdjustment,
 } from './types';
 import { PurchaseRequestService, type RequestPriority } from '../../purchases/PurchaseRequestService';
 import { localDateString } from '../../../../utils/shared/date';
@@ -983,6 +991,270 @@ export class CostingModule {
       checkInAt: row.checkInAt ?? null,
       checkOutAt: row.checkOutAt ?? null,
     }));
+  }
+
+  // ── Costing cockpit: summary, distribution, WIP aging, profitability ─────
+
+  public getCostingSummary(siteId?: string): CostingSummary {
+    const report = this.getProductionCostReport(siteId);
+    const orders = report.orders;
+    const laborRows = this.ctx.db.query<any>(
+      `SELECT l.minutes AS minutes, COALESCE(e.base_salary, 0) / (30.0 * 8 * 60) AS perMinute
+       FROM production_operation_labor l LEFT JOIN employees e ON e.id = l.employee_id`
+    );
+    const directLaborCost = round2(laborRows.reduce((sum, r) => sum + (Number(r.minutes) || 0) * (Number(r.perMinute) || 0), 0));
+    const machineCost = round2(orders.reduce((sum, o) => sum + (o.directLaborCost || 0), 0));
+    const overheadCost = round2(orders.reduce((sum, o) => sum + (o.overheadCost || 0), 0));
+    const materialCost = report.totalMaterialCost;
+    const energyCost = round2(orders.reduce((sum, o) => sum + (o.energyCost || 0), 0));
+    const subcontractCost = round2(orders.reduce((sum, o) => sum + (o.subcontractCost || 0), 0));
+    const scrapRework = this.ctx.db.query<any>(
+      `SELECT COALESCE(SUM(scrap_cost), 0) AS scrapCost, COALESCE(SUM(rework_cost), 0) AS reworkCost
+       FROM manufacturing_quality_checks`)[0];
+    let utilities: CostingSummary['utilities'] = [];
+    try {
+      const energyReport = this.energy?.getEnergyConsumptionReport();
+      const byType = new Map<string, { cost: number; consumption: number; unitOfMeasure: string | null; meterCount: number }>();
+      for (const center of energyReport?.workCenters ?? []) {
+        for (const item of center.byType || []) {
+          const current = byType.get(item.utilityType) || { cost: 0, consumption: 0, unitOfMeasure: item.unitOfMeasure ?? null, meterCount: 0 };
+          current.cost += Number(item.cost) || 0;
+          current.consumption += Number(item.consumption) || 0;
+          current.meterCount += 1;
+          byType.set(item.utilityType, current);
+        }
+      }
+      utilities = [...byType.entries()].map(([utilityType, v]) => ({
+        utilityType, cost: round2(v.cost), consumption: round2(v.consumption), unitOfMeasure: v.unitOfMeasure, meterCount: v.meterCount,
+      }));
+    } catch { utilities = []; }
+    const maintenanceCost = report.maintenanceCost || 0;
+    const scrapCost = round2(Number(scrapRework?.scrapCost) || 0);
+    const reworkCost = round2(Number(scrapRework?.reworkCost) || 0);
+    return {
+      materialCost, directLaborCost, machineCost, overheadCost, energyCost, maintenanceCost, scrapCost, reworkCost, subcontractCost,
+      totalCost: round2(materialCost + directLaborCost + machineCost + overheadCost + energyCost + maintenanceCost + scrapCost + reworkCost + subcontractCost),
+      utilities,
+    };
+  }
+
+  public getCostDistribution(siteId?: string): CostDistributionRow[] {
+    const report = this.getProductionCostReport(siteId);
+    const groups = new Map<string, CostDistributionRow>();
+    const add = (scope: CostDistributionRow['scope'], id: string | null, name: string, order: ProductionOrderCost) => {
+      const key = `${scope}|${id || ''}`;
+      const row = groups.get(key) || {
+        scope, id, name, materialCost: 0, laborCost: 0, machineCost: 0, overheadCost: 0, energyCost: 0,
+        maintenanceCost: 0, scrapCost: 0, reworkCost: 0, subcontractCost: 0, totalCost: 0,
+        quantity: 0, unitCost: 0, orders: 0,
+      };
+      row.materialCost += order.materialCost;
+      row.laborCost += order.directLaborCost || 0;
+      row.machineCost += (order.laborCost || 0) - (order.overheadCost || 0);
+      row.overheadCost += order.overheadCost || 0;
+      row.energyCost += order.energyCost || 0;
+      row.subcontractCost += order.subcontractCost || 0;
+      row.quantity += order.quantity;
+      row.orders += 1;
+      const qc = this.ctx.db.query<any>(
+        `SELECT COALESCE(SUM(scrap_cost),0) AS scrapCost, COALESCE(SUM(rework_cost),0) AS reworkCost
+         FROM manufacturing_quality_checks WHERE production_order_id = ?`, [order.orderId])[0];
+      row.scrapCost += Number(qc?.scrapCost) || 0;
+      row.reworkCost += Number(qc?.reworkCost) || 0;
+      groups.set(key, row);
+    };
+    for (const order of report.orders) {
+      const header = this.ctx.db.query<any>(
+        `SELECT o.site_id AS siteId, s.name AS siteName, o.cost_center_id AS costCenterId, cc.name AS costCenterName,
+                (SELECT wc.production_line_id FROM production_order_operations op JOIN work_centers wc ON wc.id = op.work_center_id
+                 WHERE op.order_id = o.id AND wc.production_line_id IS NOT NULL LIMIT 1) AS lineId,
+                (SELECT pl.name FROM production_order_operations op JOIN work_centers wc ON wc.id = op.work_center_id
+                 JOIN production_lines pl ON pl.id = wc.production_line_id WHERE op.order_id = o.id AND wc.production_line_id IS NOT NULL LIMIT 1) AS lineName,
+                (SELECT MAX(op.completed_at) FROM production_order_operations op WHERE op.order_id = o.id) AS completedAt
+         FROM production_orders o LEFT JOIN sites s ON s.id = o.site_id
+         LEFT JOIN cost_centers cc ON cc.id = o.cost_center_id WHERE o.id = ?`, [order.orderId])[0];
+      add('SITE', header?.siteId ?? null, header?.siteName || 'بدون مصنع', order);
+      add('LINE', header?.lineId ?? null, header?.lineName || 'بدون خط', order);
+      add('PRODUCT', order.productId, order.productName, order);
+      const hour = header?.completedAt ? new Date(header.completedAt).getHours() : null;
+      const shift = hour == null ? 'غير محددة' : hour < 8 ? 'ليلية' : hour < 16 ? 'صباحية' : 'مسائية';
+      add('SHIFT', shift, shift, order);
+      if (header?.costCenterId) add('COST_CENTER', header.costCenterId, header.costCenterName || header.costCenterId, order);
+    }
+    return [...groups.values()].map((row) => {
+      const total = row.materialCost + row.laborCost + row.machineCost + row.overheadCost + row.energyCost + row.scrapCost + row.reworkCost + row.subcontractCost;
+      return {
+        ...row, materialCost: round2(row.materialCost), laborCost: round2(row.laborCost), machineCost: round2(row.machineCost),
+        overheadCost: round2(row.overheadCost), energyCost: round2(row.energyCost), scrapCost: round2(row.scrapCost),
+        reworkCost: round2(row.reworkCost), subcontractCost: round2(row.subcontractCost), totalCost: round2(total),
+        quantity: round2(row.quantity), unitCost: row.quantity > 0 ? round2(total / row.quantity) : 0,
+      };
+    }).sort((a, b) => b.totalCost - a.totalCost);
+  }
+
+  public getWipAging(siteId?: string): WipAgingRow[] {
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
+    const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const site = this.ctx.siteScope(siteId, 'o');
+    const rows = this.ctx.db.query<ProductionOrder>(
+      `SELECT o.*, p.name AS product_name, b.name AS bom_name
+       FROM production_orders o JOIN products p ON p.id = o.product_id JOIN bills_of_materials b ON b.id = o.bom_id
+       WHERE o.status IN ('PLANNED','RELEASED','IN_PROGRESS') AND ${scope.clause}${site ? ` AND ${site.clause}` : ''}
+       ORDER BY o.created_at`,
+      [...scope.params, ...(site?.params ?? [])]
+    );
+    const today = Date.now();
+    return rows.map((order) => {
+      const cost = this.computeOrderCost(order);
+      const enteredAt = String(order.createdAt || order.startDate || localDateString());
+      const ageDays = Math.max(0, Math.floor((today - Date.parse(enteredAt)) / 86400000));
+      const bucket: WipAgingRow['bucket'] = ageDays <= 7 ? '0-7' : ageDays <= 30 ? '8-30' : ageDays <= 60 ? '31-60' : ageDays <= 90 ? '61-90' : '90+';
+      return {
+        orderId: order.id, orderNumber: order.orderNumber, productName: order.productName || order.productId,
+        status: order.status, enteredAt, ageDays, bucket,
+        materialCost: cost.materialCost, laborCost: cost.laborCost, overheadCost: cost.overheadCost || 0, totalCost: cost.totalCost,
+      };
+    }).sort((a, b) => b.ageDays - a.ageDays);
+  }
+
+  public getProductProfitability(siteId?: string): ProductProfitabilityRow[] {
+    const report = this.getProductionCostReport(siteId);
+    const groups = new Map<string, { productId: string; productName: string; quantity: number; productionCost: number }>();
+    for (const order of report.orders) {
+      const current = groups.get(order.productId) || { productId: order.productId, productName: order.productName, quantity: 0, productionCost: 0 };
+      current.quantity += order.quantity;
+      current.productionCost += order.totalCost;
+      groups.set(order.productId, current);
+    }
+    const ids = [...groups.keys()];
+    const prices = new Map(
+      ids.length === 0 ? [] : this.ctx.db.query<any>(
+        `SELECT id, COALESCE(selling_price_m2, 0) AS price FROM products WHERE id IN (${ids.map(() => '?').join(',')})`, ids
+      ).map((r) => [r.id, Number(r.price) / 100])
+    );
+    return [...groups.values()].map((row) => {
+      const sellingPrice = prices.get(row.productId) || 0;
+      const revenue = round2(sellingPrice * row.quantity);
+      const grossMargin = round2(revenue - row.productionCost);
+      return {
+        productId: row.productId, productName: row.productName, quantity: round2(row.quantity),
+        productionCost: round2(row.productionCost), unitCost: row.quantity > 0 ? round2(row.productionCost / row.quantity) : 0,
+        sellingPrice, revenue, grossMargin, marginPercent: revenue > 0 ? round2((grossMargin / revenue) * 100) : null,
+      };
+    }).sort((a, b) => (b.marginPercent ?? -1) - (a.marginPercent ?? -1));
+  }
+
+  public simulateCostChange(input: CostSimulationInput): CostSimulationResult {
+    this.ctx.requireAny(['manufacturing.view', 'manufacturing.bom.view', 'manufacturing.orders.view']);
+    if (!input.productId) throw new Error('اختر المنتج للمحاكاة.');
+    const product = this.ctx.db.query<any>('SELECT id, name, COALESCE(selling_price_m2, 0) AS price FROM products WHERE id = ?', [input.productId])[0];
+    if (!product) throw new Error('المنتج غير موجود.');
+    const bom = input.bomId
+      ? this.ctx.db.query<any>('SELECT id, site_id AS siteId FROM bills_of_materials WHERE id = ?', [input.bomId])[0]
+      : this.ctx.db.query<any>(
+        `SELECT id, site_id AS siteId FROM bills_of_materials WHERE product_id = ? AND status = 'ACTIVE'
+         ORDER BY created_at DESC LIMIT 1`, [input.productId])[0];
+    if (!bom) throw new Error('لا توجد قائمة مواد فعّالة للمنتج.');
+    const items = this.ctx.db.query<any>(
+      `SELECT i.quantity, COALESCE(i.waste_percent, 0) AS wastePercent, COALESCE(p.cost_price, 0) AS costPrice
+       FROM bom_items i JOIN products p ON p.id = i.component_product_id
+       WHERE i.bom_id = ? AND COALESCE(i.item_type, 'COMPONENT') NOT IN ('BYPRODUCT','COPRODUCT')`, [bom.id]);
+    const ops = this.ctx.db.query<any>(
+      `SELECT o.minutes_per_unit AS minutesPerUnit, o.setup_minutes AS setupMinutes, COALESCE(o.labor_count, 0) AS laborCount,
+              wc.cost_per_hour AS costPerHour, COALESCE(wc.overhead_per_hour, 0) AS overheadPerHour
+       FROM bom_operations o JOIN work_centers wc ON wc.id = o.work_center_id WHERE o.bom_id = ?`, [bom.id]);
+    const laborRatePerMinute = Number(this.ctx.db.query<any>(
+      `SELECT COALESCE(AVG(base_salary), 0) / (30.0 * 8 * 60) AS rate FROM employees`)[0]?.rate) || 0;
+    let energyRatePerMinute = 0;
+    try {
+      const energy = this.energy?.getEnergyConsumptionReport();
+      const totalCost = (energy?.workCenters ?? []).reduce((s, w) => s + Number(w.totalCost || 0), 0);
+      const totalRun = (energy?.workCenters ?? []).reduce((s, w) => s + Number(w.runMinutes || 0), 0);
+      energyRatePerMinute = totalRun > 0 ? totalCost / totalRun : 0;
+    } catch { energyRatePerMinute = 0; }
+
+    const materialCost = items.reduce((s, i) => s + Number(i.quantity) * (1 + Number(i.wastePercent) / 100) * (Number(i.costPrice) / 100), 0);
+    let laborCost = 0;
+    let machineCost = 0;
+    let overheadCost = 0;
+    let energyCost = 0;
+    for (const op of ops) {
+      const minutes = Number(op.minutesPerUnit) || 0;
+      laborCost += (minutes / 60) * Math.max(1, Number(op.laborCount) || 1) * laborRatePerMinute * 60;
+      machineCost += (minutes / 60) * (Number(op.costPerHour) / 100);
+      overheadCost += (minutes / 60) * (Number(op.overheadPerHour) / 100);
+      energyCost += minutes * energyRatePerMinute;
+    }
+    const quantity = Math.max(0.0001, Number(input.quantity) || 1);
+    const base: CostSimulationComponents = {
+      materialCost: round2(materialCost), laborCost: round2(laborCost), machineCost: round2(machineCost),
+      overheadCost: round2(overheadCost), energyCost: round2(energyCost),
+      totalCost: round2(materialCost + laborCost + machineCost + overheadCost + energyCost),
+      unitCost: round2((materialCost + laborCost + machineCost + overheadCost + energyCost) / quantity),
+    };
+    const runFactor = 1 + (Number(input.runTimeDeltaPercent) || 0) / 100;
+    const simMaterial = materialCost * (1 + (Number(input.materialPriceDeltaPercent) || 0) / 100);
+    const simLabor = laborCost * runFactor * (1 + (Number(input.laborRateDeltaPercent) || 0) / 100);
+    const simMachine = machineCost * runFactor;
+    const simOverhead = overheadCost * runFactor * (1 + (Number(input.overheadDeltaPercent) || 0) / 100);
+    const simEnergy = energyCost * runFactor * (1 + (Number(input.energyCostDeltaPercent) || 0) / 100);
+    const simulated: CostSimulationComponents = {
+      materialCost: round2(simMaterial), laborCost: round2(simLabor), machineCost: round2(simMachine),
+      overheadCost: round2(simOverhead), energyCost: round2(simEnergy),
+      totalCost: round2(simMaterial + simLabor + simMachine + simOverhead + simEnergy),
+      unitCost: round2((simMaterial + simLabor + simMachine + simOverhead + simEnergy) / quantity),
+    };
+    const sellingPrice = Number(product.price) / 100;
+    const baseMargin = round2(sellingPrice - base.unitCost);
+    const simulatedMargin = round2(sellingPrice - simulated.unitCost);
+    return {
+      productId: product.id, productName: product.name, bomId: bom.id, quantity,
+      base, simulated, totalDelta: round2(simulated.totalCost - base.totalCost),
+      unitCostDelta: round2(simulated.unitCost - base.unitCost), sellingPrice,
+      baseMargin, simulatedMargin, marginDelta: round2(simulatedMargin - baseMargin),
+      baseMarginPercent: sellingPrice > 0 ? round2((baseMargin / sellingPrice) * 100) : null,
+      simulatedMarginPercent: sellingPrice > 0 ? round2((simulatedMargin / sellingPrice) * 100) : null,
+    };
+  }
+
+  /** End-of-period cost adjustment: standard vs actual plus scrap/rework/maintenance/energy. */
+  public getPeriodCostAdjustment(from: string, to: string): PeriodCostAdjustment {
+    if (!from || !to || from > to) throw new Error('نطاق الفترة غير صالح.');
+    const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view']);
+    const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
+    const orders = this.ctx.db.query<ProductionOrder>(
+      `SELECT o.*, p.name AS product_name, b.name AS bom_name
+       FROM production_orders o JOIN products p ON p.id = o.product_id JOIN bills_of_materials b ON b.id = o.bom_id
+       WHERE o.status = 'COMPLETED' AND o.completed_at >= ? AND o.completed_at <= ? AND ${scope.clause}`,
+      [`${from}T00:00:00`, `${to}T23:59:59`, ...scope.params]
+    );
+    let actual = 0;
+    let standard = 0;
+    for (const order of orders) {
+      const cost = this.computeOrderCost(order);
+      actual += cost.totalCost;
+      standard += cost.standardCost ?? cost.totalCost;
+    }
+    const qc = this.ctx.db.query<any>(
+      `SELECT COALESCE(SUM(q.scrap_cost),0) AS scrapCost, COALESCE(SUM(q.rework_cost),0) AS reworkCost
+       FROM manufacturing_quality_checks q JOIN production_orders o ON o.id = q.production_order_id
+       WHERE q.created_at >= ? AND q.created_at <= ? AND ${scope.clause}`,
+      [`${from}T00:00:00`, `${to}T23:59:59`, ...scope.params])[0];
+    const maintenance = Number(this.ctx.db.query<any>(
+      `SELECT COALESCE(SUM(cost),0)/100.0 AS cost FROM manufacturing_maintenance
+       WHERE status = 'COMPLETED' AND completed_date >= ? AND completed_date <= ?`, [from, to])[0]?.cost) || 0;
+    let energy = 0;
+    try {
+      energy = this.energy?.getEnergyConsumptionReport({ from, to }).workCenters.reduce((s, w) => s + Number(w.totalCost || 0), 0) || 0;
+    } catch { energy = 0; }
+    const scrapCost = Number(qc?.scrapCost) || 0;
+    const reworkCost = Number(qc?.reworkCost) || 0;
+    return {
+      from, to, standardCost: round2(standard), actualCost: round2(actual), variance: round2(actual - standard),
+      scrapCost: round2(scrapCost), reworkCost: round2(reworkCost), maintenanceCost: round2(maintenance),
+      energyCost: round2(energy), adjustmentAmount: round2(actual - standard + scrapCost + reworkCost + maintenance + energy),
+      orders: orders.length,
+    };
   }
 
   private computeOrderCost(order: ProductionOrder): ProductionOrderCost {

@@ -69,6 +69,8 @@ export interface FaiMeasurementInput {
 }
 
 export interface CreateFaiDTO {
+  /** Stable key for a submit attempt: retries return the same FAI instead of duplicating it. */
+  idempotencyKey?: string;
   productionOrderId: string;
   productId?: string;
   operationId?: string;
@@ -153,6 +155,8 @@ export class FirstArticleModule {
   public createFirstArticle(input: CreateFaiDTO): Fai {
     this.ctx.guardWrites();
     this.ctx.requireAny(WRITE_PERMISSIONS);
+    const prior = this.ctx.idempotentPrior('FAI_CREATE', input.idempotencyKey);
+    if (prior) return this.getFirstArticle(prior)!;
     const productionOrderId = input?.productionOrderId?.trim();
     if (!productionOrderId) throw new Error('أمر الإنتاج مطلوب.');
     const order = this.ctx.db.query<any>(`SELECT * FROM production_orders WHERE id = ?`, [productionOrderId])[0];
@@ -196,6 +200,7 @@ export class FirstArticleModule {
           requestNote, siteId, branchId, companyId, now, now]
       );
       this.insertMeasurements(db, id, input.measurements);
+      this.ctx.rememberIdempotent('FAI_CREATE', input.idempotencyKey, id);
     });
 
     this.ctx.audit('إنشاء عينة أولى', id, { inspectionNumber, productionOrderId, productId, sampleSize });

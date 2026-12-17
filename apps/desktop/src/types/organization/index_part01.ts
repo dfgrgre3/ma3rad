@@ -103,6 +103,8 @@ export type SiteType =
  * أوامر الإنتاج ومراكز التكلفة. `branchId` قد يكون null لمواقع على مستوى
  * الشركة (مثل المقر الرئيسي أو موقع مشروع خارجي).
  */
+export type FactoryStatus = 'PLANNING' | 'SETUP' | 'ACTIVE' | 'STOPPED' | 'MAINTENANCE' | 'CLOSED';
+
 export interface OrgSite {
   id: string;
   companyId: string;
@@ -123,6 +125,19 @@ export interface OrgSite {
   branchName?: string | null;
   companyName?: string | null;
   parentSiteName?: string | null;
+  managerName?: string | null;
+  factoryStatus?: FactoryStatus | null;
+  plantType?: string | null;
+  zone?: string | null;
+  capacityHoursPerDay?: number | null;
+  capacityHoursPerShift?: number | null;
+  shiftsPerDay?: number | null;
+  capacityUnitsPerDay?: number | null;
+  capacityUnit?: string | null;
+  workingDays?: number[] | null;
+  defaultCostCenterId?: string | null;
+  defaultWarehouseId?: string | null;
+  accountingLink?: string | null;
 }
 
 export interface OrgSiteInput {
@@ -137,4 +152,16 @@ export interface OrgSiteInput {
   phone?: string;
   managerEmployeeId?: string | null;
   notes?: string;
+  factoryStatus?: FactoryStatus;
+  plantType?: string;
+  zone?: string;
+  capacityHoursPerDay?: number | null;
+  capacityHoursPerShift?: number | null;
+  shiftsPerDay?: number | null;
+  capacityUnitsPerDay?: number | null;
+  capacityUnit?: string;
+  workingDays?: number[];
+  defaultCostCenterId?: string | null;
+  defaultWarehouseId?: string | null;
+  accountingLink?: string;
 }

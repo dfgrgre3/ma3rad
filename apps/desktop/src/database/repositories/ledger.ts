@@ -24,6 +24,10 @@ export interface LedgerPosting {
    * the posting company). When omitted the company is derived from branchId.
    */
   companyId?: string | null;
+  accountMappingScope?: {
+    siteId?: string | null;
+    productCategoryId?: string | null;
+  };
   lines: LedgerPostingLine[];
 }
 
@@ -164,7 +168,36 @@ function resolvePostingCompanyId(db: Database, branchId: string | null): string 
  *      company (company_id set and different) are rejected so company books
  *      cannot post into a sibling's local accounts.
  */
-function resolveLedgerAccountId(db: Database, accountCode: string, companyId: string): string {
+function resolveLedgerAccountId(
+  db: Database,
+  accountCode: string,
+  companyId: string,
+  scope?: LedgerPosting['accountMappingScope']
+): string {
+  if (scope) {
+    const manufacturingMapping = queryLedgerRows<{ account_id: string; is_active: number; account_company_id: string | null }>(
+      db,
+      `SELECT m.account_id, a.is_active, a.company_id AS account_company_id
+       FROM manufacturing_account_mappings m
+       JOIN chart_of_accounts a ON a.id = m.account_id
+       WHERE m.company_id = ? AND m.source_account_code = ?
+         AND m.site_id IN (?, '')
+         AND m.product_category_id IN (?, '')
+       ORDER BY (m.site_id <> '') DESC, (m.product_category_id <> '') DESC
+       LIMIT 1`,
+      [companyId, accountCode, scope.siteId || '', scope.productCategoryId || '']
+    )[0];
+    if (manufacturingMapping) {
+      if (manufacturingMapping.is_active !== 1) {
+        throw new Error(`Mapped manufacturing ledger account for ${accountCode} is inactive.`);
+      }
+      if (manufacturingMapping.account_company_id && manufacturingMapping.account_company_id !== companyId) {
+        throw new Error(`Mapped manufacturing ledger account for ${accountCode} belongs to another company.`);
+      }
+      return manufacturingMapping.account_id;
+    }
+  }
+
   const mapped = queryLedgerRows<{ account_id: string }>(
     db,
     `SELECT m.account_id
@@ -348,7 +381,7 @@ export function postLedgerEntry(db: Database, posting: LedgerPosting): string {
     if ((roundedDebit > 0) === (roundedCredit > 0)) {
       throw new Error('Each ledger line must contain either a debit or a credit.');
     }
-    const accountId = resolveLedgerAccountId(db, line.accountCode, companyId);
+    const accountId = resolveLedgerAccountId(db, line.accountCode, companyId, posting.accountMappingScope);
     return { ...line, accountId, debit: roundedDebit, credit: roundedCredit };
   }).filter((line) => line.debit > 0 || line.credit > 0);
 

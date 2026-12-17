@@ -39,6 +39,8 @@ function mapTicketRow(row) {
     remoteAccessApproved: Boolean(row.remote_access_approved),
     remoteAccessRequestedAt: row.remote_access_requested_at ?? null,
     remoteAccessApprovedAt: row.remote_access_approved_at ?? null,
+    remoteAccessRequestedBy: row.remote_access_requested_by ?? null,
+    remoteAccessApprovedBy: row.remote_access_approved_by ?? null,
     remoteAccessDurationMinutes: row.remote_access_duration_minutes ?? null,
     rating: row.rating ?? null,
     feedback: row.feedback ?? null,
@@ -132,6 +134,7 @@ router.post(
       const {
         tenantId, subject, category = 'GENERAL', priority = 'NORMAL',
         requesterName = '', requesterEmail = '', requesterPhone = '', body = '',
+        assigneeId, assigneeName,
       } = req.body || {};
       if (!tenantId) return res.status(400).json({ error: 'tenantId is required' });
       if (!subject || String(subject).trim().length < 3) {
@@ -158,7 +161,9 @@ router.post(
           [
             ticketId, tenantId, String(subject).trim(), category, priority,
             requesterName || null, requesterEmail || null, requesterPhone || null,
-            req.platformUser?.id ?? null, req.platformUser?.full_name ?? null,
+            // Honour an explicit assignee from the client; fall back to the creator.
+            assigneeId ? String(assigneeId) : (assigneeName ? null : (req.platformUser?.id ?? null)),
+            assigneeName ? String(assigneeName).trim() || null : (req.platformUser?.full_name ?? null),
             now, now, now,
           ]
         );
@@ -177,7 +182,7 @@ router.post(
       await recordAuditEvent({
         actorId: req.platformUser?.id, actorName: req.platformUser?.full_name, tenantId,
         action: 'SUPPORT_TICKET_CREATED', resourceType: 'platform_support_tickets', resourceId: ticketId,
-        afterData: { subject, category, priority },
+        afterData: { subject, category, priority, assigneeId: assigneeId ?? null, assigneeName: assigneeName ?? null },
         ipAddress: req.ip, userAgent: req.headers['user-agent'],
       });
       const row = await getTicketOr404(db, ticketId);
@@ -214,6 +219,59 @@ router.post(
       });
       const row = await getTicketOr404(db, ticket.id);
       res.json({ data: mapTicketRow(row), requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+// ── Canned Replies ─────────────────────────────────────────────────────────
+// Defined before GET /:id so the literal segment is never captured as a ticket id.
+function mapCannedReplyRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id, title: row.title, category: row.category, body: row.body,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+router.get(
+  '/canned-replies',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.support.view']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const rows = await db.all(
+        'SELECT * FROM platform_support_canned_replies ORDER BY category ASC, title ASC'
+      );
+      res.json({ data: rows.map(mapCannedReplyRow), meta: { total: rows.length }, requestId: req.requestId });
+    } catch (err) { next(err); }
+  }
+);
+
+router.post(
+  '/canned-replies',
+  authenticatePlatformUser,
+  requirePlatformPermission(['platform.support.update']),
+  async (req, res, next) => {
+    try {
+      const db = getDb();
+      const { title, category = 'GENERAL', body } = req.body || {};
+      if (!title || !String(title).trim()) return res.status(400).json({ error: 'title is required' });
+      if (!body || !String(body).trim()) return res.status(400).json({ error: 'body is required' });
+      const id = `cr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const now = nowIso();
+      await db.run(
+        'INSERT INTO platform_support_canned_replies (id, title, category, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, String(title).trim(), String(category || 'GENERAL'), String(body).trim(), now, now]
+      );
+      await recordAuditEvent({
+        actorId: req.platformUser?.id, actorName: req.platformUser?.full_name,
+        action: 'CANNED_REPLY_CREATED', resourceType: 'platform_support_canned_replies', resourceId: id,
+        afterData: { title: String(title).trim(), category: String(category || 'GENERAL') },
+        ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
+      const row = await db.get('SELECT * FROM platform_support_canned_replies WHERE id = ?', [id]);
+      res.status(201).json({ data: mapCannedReplyRow(row), requestId: req.requestId });
     } catch (err) { next(err); }
   }
 );
@@ -315,6 +373,12 @@ router.post(
          WHERE id = ?`,
         [now, now, ticket.id]
       );
+      await recordAuditEvent({
+        actorId: req.platformUser?.id, actorName: req.platformUser?.full_name, tenantId: ticket.tenant_id,
+        action: 'SUPPORT_MESSAGE_ADDED', resourceType: 'platform_support_tickets', resourceId: ticket.id,
+        afterData: { messageId, internal: Boolean(internal) },
+        ipAddress: req.ip, userAgent: req.headers['user-agent'],
+      });
       const row = await db.get('SELECT * FROM platform_support_messages WHERE id = ?', [messageId]);
       res.status(201).json({ data: mapMessageRow(row), requestId: req.requestId });
     } catch (err) { next(err); }
@@ -363,14 +427,15 @@ router.post(
       if (requested) {
         await db.run(
           `UPDATE platform_support_tickets SET remote_access_requested = 1, remote_access_requested_at = ?,
-             remote_access_duration_minutes = ?, updated_at = ? WHERE id = ?`,
-          [now, duration, now, ticket.id]
+             remote_access_requested_by = ?, remote_access_duration_minutes = ?, updated_at = ? WHERE id = ?`,
+          [now, req.platformUser?.id ?? null, duration, now, ticket.id]
         );
       } else {
         // Cancelling the request must revoke any previously granted approval.
         await db.run(
           `UPDATE platform_support_tickets SET remote_access_requested = 0, remote_access_requested_at = ?,
-             remote_access_approved = 0, remote_access_approved_at = NULL,
+             remote_access_requested_by = NULL,
+             remote_access_approved = 0, remote_access_approved_at = NULL, remote_access_approved_by = NULL,
              remote_access_duration_minutes = NULL, updated_at = ? WHERE id = ?`,
           [now, now, ticket.id]
         );
@@ -402,10 +467,17 @@ router.post(
       if (approved && !ticket.remote_access_requested) {
         return res.status(400).json({ error: 'Cannot approve remote access without a pending request' });
       }
+      // Four-eyes: whoever requested remote access cannot approve their own
+      // request. (Legacy tickets without a recorded requester fall through.)
+      if (approved && ticket.remote_access_requested_by && req.platformUser?.id
+        && String(ticket.remote_access_requested_by) === String(req.platformUser.id)) {
+        return res.status(403).json({ error: 'Requester cannot approve their own remote-access request' });
+      }
       const now = nowIso();
       await db.run(
-        `UPDATE platform_support_tickets SET remote_access_approved = ?, remote_access_approved_at = ?, updated_at = ? WHERE id = ?`,
-        [approved ? 1 : 0, now, now, ticket.id]
+        `UPDATE platform_support_tickets SET remote_access_approved = ?, remote_access_approved_at = ?,
+           remote_access_approved_by = ?, updated_at = ? WHERE id = ?`,
+        [approved ? 1 : 0, approved ? now : null, approved ? (req.platformUser?.id ?? null) : null, now, ticket.id]
       );
       await recordAuditEvent({
         actorId: req.platformUser?.id, actorName: req.platformUser?.full_name, tenantId: ticket.tenant_id,
@@ -441,8 +513,23 @@ router.post(
         : (Number.isFinite(requestedDuration) && requestedDuration > 0
             ? Math.min(480, Math.max(1, Math.round(requestedDuration)))
             : 60);
+      // One live session per approval: expire stale rows, then refuse a
+      // second concurrent ACTIVE session for the same ticket.
+      const startNow = nowIso();
+      await db.run(
+        `UPDATE platform_remote_sessions SET status = 'EXPIRED', ended_at = COALESCE(ended_at, ?)
+         WHERE ticket_id = ? AND status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at < ?`,
+        [startNow, ticket.id, startNow]
+      );
+      const activeSession = await db.get(
+        "SELECT id FROM platform_remote_sessions WHERE ticket_id = ? AND status = 'ACTIVE' LIMIT 1",
+        [ticket.id]
+      );
+      if (activeSession) {
+        return res.status(409).json({ error: 'An active remote session already exists for this ticket' });
+      }
       const sessionId = `rs_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-      const now = nowIso();
+      const now = startNow;
       const expiresAt = new Date(Date.now() + duration * 60 * 1000).toISOString();
       await db.run(
         `INSERT INTO platform_remote_sessions (id, ticket_id, tenant_id, staff_id, technician_name, status, started_at, duration_minutes, expires_at)

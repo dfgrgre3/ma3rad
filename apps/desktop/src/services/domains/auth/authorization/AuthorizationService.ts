@@ -35,6 +35,8 @@ export interface AuthContext {
   companyId?: string;
   siteId?: string;
   projectId?: string;
+  /** أصل/ماكينة محددة — تُطابَق مع user_permissions.asset_id. */
+  assetId?: string;
   /** قيمة العملية المالية — تُقارن بحدود permission_amount_limits. */
   amount?: number;
   currency?: string;
@@ -108,6 +110,7 @@ interface ScopedGrantRow {
   companyId: string;
   siteId: string;
   projectId: string;
+  assetId: string;
 }
 
 export class AuthorizationService {
@@ -686,11 +689,11 @@ export class AuthorizationService {
         .query<ScopedGrantRow>(
           `SELECT permission_code AS code, COALESCE(effect, 'GRANT') AS effect,
                   COALESCE(company_id, '') AS companyId, COALESCE(site_id, '') AS siteId,
-                  COALESCE(project_id, '') AS projectId
+                  COALESCE(project_id, '') AS projectId, COALESCE(asset_id, '') AS assetId
            FROM user_permissions WHERE user_id = ?`,
           [user.id]
         )
-        .filter((row) => row.companyId || row.siteId || row.projectId);
+        .filter((row) => row.companyId || row.siteId || row.projectId || row.assetId);
     } catch {
       rows = [];
     }
@@ -764,7 +767,9 @@ export class AuthorizationService {
     const matches = (row: ScopedGrantRow) =>
       (!row.companyId || row.companyId === dims.companyId)
       && (!row.siteId || row.siteId === dims.siteId)
-      && (!row.projectId || row.projectId === dims.projectId);
+      && (!row.projectId || row.projectId === dims.projectId)
+      // بُعد الأصل صارم: منحة مقيّدة بأصل لا تطابق استدعاءً بلا سياق أصل.
+      && (!row.assetId || row.assetId === (ctx.assetId ?? null));
     if (relevant.some((row) => String(row.effect).toUpperCase() === 'DENY' && matches(row))) return 'deny';
     if (relevant.some((row) => String(row.effect).toUpperCase() !== 'DENY' && matches(row))) return 'grant';
     return null;

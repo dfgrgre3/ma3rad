@@ -7,6 +7,9 @@ import { Modal } from '../../../../components/ui/Modal';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import { statusBadge } from './OverviewTab';
 import type { TabProps } from './OverviewTab';
+import { SourceGate } from '../ManufacturingSource';
+import { nextSubmitKey, resetSubmitKey } from '../../../../utils/manufacturing/submitKey';
+import { ScrapControlPanel } from './scrap/ScrapControlPanel';
 
 const DISP: Record<string, { label: string; className: string }> = {
   NONE: { label: 'بانتظار القرار', className: 'bg-warning-soft text-warning' },
@@ -30,7 +33,7 @@ type ModalKind = 'scrap' | 'rework' | 'qcRequest';
  * its quality disposition, posted scrap cost, linked rework orders and a
  * defect root-cause analysis.
  */
-export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId, loadState }) => {
   const can = usePermission();
   const canQuality = canManage || can('manufacturing.quality.manage') || can('manufacturing.disposition.manage');
 
@@ -45,8 +48,17 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
   const [qty, setQty] = useState('');
   const [reason, setReason] = useState('');
   const [defectId, setDefectId] = useState('');
+  const [machineId, setMachineId] = useState('');
+  const [operatorId, setOperatorId] = useState('');
+  const [shiftName, setShiftName] = useState('');
+  const [productBatchId, setProductBatchId] = useState('');
+  const [scrapCost, setScrapCost] = useState('');
+  const [reworkCost, setReworkCost] = useState('');
+  const [repairability, setRepairability] = useState('');
+  const [useAsIsQty, setUseAsIsQty] = useState('');
   const [busy, setBusy] = useState(false);
-  const [decision, setDecision] = useState<{ entry: any; disposition: 'SCRAP' | 'REWORK' } | null>(null);
+  const qualityKeyRef = React.useRef('');
+  const [decision, setDecision] = useState<{ entry: any; disposition: 'SCRAP' | 'REWORK' | 'RETURN' | 'ACCEPT' } | null>(null);
   const [decisionQty, setDecisionQty] = useState('');
 
   const eligibleOrders = useMemo(
@@ -60,6 +72,14 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
     setQty('');
     setReason('');
     setDefectId('');
+    setMachineId('');
+    setOperatorId('');
+    setShiftName('');
+    setProductBatchId('');
+    setScrapCost('');
+    setReworkCost('');
+    setRepairability('');
+    setUseAsIsQty('');
   };
 
   const submitAction = async () => {
@@ -69,16 +89,19 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
       const n = Number(qty);
       if (modal.kind === 'qcRequest') {
         await service.createQualityCheck({
+          idempotencyKey: nextSubmitKey(qualityKeyRef),
           productionOrderId: orderId,
           inspectionType: 'FINAL',
           result: 'PENDING',
           quantityInspected: n || undefined,
           notes: reason || undefined,
         });
+        resetSubmitKey(qualityKeyRef);
         toast.success('تم إنشاء طلب فحص جودة.');
       } else {
         const disposition = modal.kind === 'scrap' ? 'SCRAP' : 'REWORK';
         const check = await service.createQualityCheck({
+          idempotencyKey: nextSubmitKey(qualityKeyRef),
           productionOrderId: orderId,
           inspectionType: 'IN_PROCESS',
           result: 'FAIL',
@@ -86,8 +109,17 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
           quantityRejected: n,
           defects: defectId ? [{ defectCodeId: defectId, quantity: n }] : undefined,
           notes: reason || undefined,
+          machineId: machineId || undefined,
+          operatorId: operatorId || undefined,
+          shiftName: shiftName || undefined,
+          productBatchId: productBatchId || undefined,
+          scrapCost: scrapCost === '' ? undefined : Number(scrapCost),
+          reworkCost: reworkCost === '' ? undefined : Number(reworkCost),
+          repairability: (repairability || undefined) as any,
+          useAsIsQty: useAsIsQty === '' ? undefined : Number(useAsIsQty),
         });
         await service.recordQualityDisposition(check.id, disposition, n, reason || undefined);
+        resetSubmitKey(qualityKeyRef);
         toast.success(modal.kind === 'scrap' ? 'تم تسجيل الهالك.' : 'تم تسجيل إعادة التشغيل وإنشاء أمر إعادة عمل.');
       }
       setModal(null);
@@ -109,7 +141,11 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
     setBusy(true);
     try {
       await service.recordQualityDisposition(decision.entry.checkId, decision.disposition, n, decision.entry.notes || undefined);
-      toast.success(decision.disposition === 'SCRAP' ? 'تم اعتماد الإتلاف.' : 'تم اعتماد إعادة التشغيل.');
+      toast.success(
+        decision.disposition === 'SCRAP' ? 'تم اعتماد الإتلاف.'
+          : decision.disposition === 'REWORK' ? 'تم اعتماد إعادة التشغيل.'
+            : decision.disposition === 'RETURN' ? 'تم اعتماد الإرجاع.'
+              : 'تم اعتماد الاستخدام كما هو (Use-as-is).');
       setDecision(null);
       reload();
     } catch (error: any) {
@@ -140,6 +176,8 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
         ))}
       </div>
 
+      <ScrapControlPanel service={service} data={data} reload={reload} canManage={canManage} toast={toast} canQuality={canQuality} siteId={siteId} />
+
       {/* Pending quality decisions */}
       {pending.length > 0 && (
         <div className="rounded-xl border border-warning bg-warning-soft/40 p-3">
@@ -167,6 +205,14 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
                       className="rounded-lg bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-primary"
                       onClick={() => { setDecision({ entry, disposition: 'REWORK' }); setDecisionQty(String(entry.pendingQty)); }}
                     >اعتماد إعادة تشغيل</button>
+                    <button
+                      className="rounded-lg bg-surface-sunken px-2.5 py-1 text-[11px] font-bold text-ink-secondary"
+                      onClick={() => { setDecision({ entry, disposition: 'RETURN' }); setDecisionQty(String(entry.pendingQty)); }}
+                    >إرجاع</button>
+                    <button
+                      className="rounded-lg bg-success-soft px-2.5 py-1 text-[11px] font-bold text-success"
+                      onClick={() => { setDecision({ entry, disposition: 'ACCEPT' }); setDecisionQty(String(entry.pendingQty)); }}
+                    >Use-as-is</button>
                   </div>
                 )}
               </div>
@@ -196,6 +242,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
             </div>
           )}
         </div>
+        <SourceGate loadState={loadState} sources={['scrapRework']} compact>
         <DataTable
           ariaLabel="سجل الهالك وإعادة التشغيل"
           rows={entries}
@@ -234,6 +281,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
           emptyTitle="لا توجد سجلات هالك أو إعادة تشغيل بعد."
           emptyDescription="عند تسجيل كميات مرفوضة في فحوصات الجودة ستظهر هنا."
         />
+        </SourceGate>
       </div>
 
       {/* Cause analysis */}
@@ -306,6 +354,44 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
               </select>
             </label>
           )}
+          {modal?.kind !== 'qcRequest' && (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-xs font-bold text-ink-secondary">الماكينة
+                  <select value={machineId} onChange={(e) => setMachineId(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm">
+                    <option value="">— بدون —</option>
+                    {data.workCenters.map((wc) => <option key={wc.id} value={wc.id}>{wc.name}</option>)}
+                  </select>
+                </label>
+                <label className="block text-xs font-bold text-ink-secondary">المشغل
+                  <select value={operatorId} onChange={(e) => setOperatorId(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm">
+                    <option value="">— بدون —</option>
+                    {data.employees.map((emp: any) => <option key={emp.id} value={emp.id}>{emp.name}</option>)}
+                  </select>
+                </label>
+                <label className="block text-xs font-bold text-ink-secondary">الوردية
+                  <input value={shiftName} onChange={(e) => setShiftName(e.target.value)} placeholder="صباحية/مسائية" className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm" />
+                </label>
+                <label className="block text-xs font-bold text-ink-secondary">دفعة المنتج
+                  <input value={productBatchId} onChange={(e) => setProductBatchId(e.target.value)} placeholder="معرّف دفعة المنتج" className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm" />
+                </label>
+                <label className="block text-xs font-bold text-ink-secondary">تكلفة الهالك المباشرة
+                  <input type="number" min="0" step="any" value={scrapCost} onChange={(e) => setScrapCost(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm" />
+                </label>
+                <label className="block text-xs font-bold text-ink-secondary">تكلفة إعادة التشغيل
+                  <input type="number" min="0" step="any" value={reworkCost} onChange={(e) => setReworkCost(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm" />
+                </label>
+                <label className="block text-xs font-bold text-ink-secondary">قابلية الإصلاح
+                  <select value={repairability} onChange={(e) => setRepairability(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm">
+                    <option value="">— غير محددة —</option><option value="REPAIRABLE">قابل للإصلاح</option><option value="UNREPAIRABLE">غير قابل للإصلاح</option><option value="RETURNABLE">قابل للإرجاع</option>
+                  </select>
+                </label>
+                <label className="block text-xs font-bold text-ink-secondary">كمية Use-as-is
+                  <input type="number" min="0" step="any" value={useAsIsQty} onChange={(e) => setUseAsIsQty(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm" />
+                </label>
+              </div>
+            </>
+          )}
           <label className="block text-xs font-bold text-ink-secondary">
             ملاحظات
             <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm" />
@@ -327,7 +413,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
       <Modal
         open={!!decision}
         onClose={() => !busy && setDecision(null)}
-        title={decision?.disposition === 'SCRAP' ? 'اعتماد إتلاف' : 'اعتماد إعادة تشغيل'}
+        title={decision?.disposition === 'SCRAP' ? 'اعتماد إتلاف' : decision?.disposition === 'REWORK' ? 'اعتماد إعادة تشغيل' : decision?.disposition === 'RETURN' ? 'اعتماد إرجاع' : 'اعتماد Use-as-is'}
         description={decision ? `${decision.entry.orderNumber} — ${decision.entry.productName} · مرفوض ${decision.entry.quantityRejected}` : ''}
         size="sm"
         busy={busy}
@@ -339,7 +425,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
         }
       >
         <label className="block text-xs font-bold text-ink-secondary">
-          الكمية {decision?.disposition === 'SCRAP' ? 'المُتلفة' : 'المعاد تشغيلها'} (المتبقي {decision?.entry.pendingQty})
+          الكمية {decision?.disposition === 'SCRAP' ? 'المُتلفة' : decision?.disposition === 'REWORK' ? 'المعاد تشغيلها' : decision?.disposition === 'RETURN' ? 'المُرجعة' : 'المقبولة كما هي'} (المتبقي {decision?.entry.pendingQty})
           <input type="number" min="0" step="any" value={decisionQty} onChange={(e) => setDecisionQty(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm" />
         </label>
         {decision?.disposition === 'REWORK' && (

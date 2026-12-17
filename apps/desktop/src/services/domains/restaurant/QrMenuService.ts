@@ -9,7 +9,6 @@ import { BranchAccessService } from '../auth/BranchAccessService';
 import { ModuleRegistryService } from '../config/ModuleRegistryService';
 import { RestaurantService } from './RestaurantService';
 import type { RestaurantOrderItemInput } from './types';
-import { decryptSecret } from './secretBox';
 import { writeAuditLog } from '../security/auditWriter';
 
 /**

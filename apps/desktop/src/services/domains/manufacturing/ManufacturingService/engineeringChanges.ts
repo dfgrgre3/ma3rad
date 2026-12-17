@@ -113,7 +113,41 @@ export interface EcnLineInput {
   note?: string | null;
 }
 
+export interface EcnImpactItem { id: string; name: string; meta?: string | null }
+export interface EcnImpactPayload {
+  product: { id: string; name: string } | null;
+  affectedProducts: EcnImpactItem[];
+  affectedBoms: EcnImpactItem[];
+  affectedRoutes: EcnImpactItem[];
+  affectedWorkInstructions: EcnImpactItem[];
+  affectedQualitySpecs: EcnImpactItem[];
+  affectedMachines: EcnImpactItem[];
+  affectedMaterials: EcnImpactItem[];
+  affectedSuppliers: EcnImpactItem[];
+  openProductionOrders: EcnImpactItem[];
+  inventory: { productStock: number; wipQty: number; wipValue: number };
+  analysis: { costDelta: number; qualityRisk: number; timeRiskDays: number | null; affectedOrders: number };
+}
+export interface EcnImpact {
+  id: string; ecnId: string; ecnVersion: number; computedAt: string;
+  computedBy: string | null; impactHash: string | null; payload: EcnImpactPayload;
+}
+export interface EcnDepartmentApproval {
+  id: string; ecnId: string;
+  department: 'TECHNICAL' | 'PRODUCTION' | 'QUALITY' | 'PURCHASING';
+  decision: 'APPROVED' | 'REJECTED'; note: string | null;
+  signedBy: string | null; signedByName: string | null; signedAt: string;
+}
+/** Sections every stored impact snapshot must contain before an ECN may be approved. */
+const ECN_IMPACT_SECTIONS = [
+  'product', 'affectedProducts', 'affectedBoms', 'affectedRoutes', 'affectedWorkInstructions',
+  'affectedQualitySpecs', 'affectedMachines', 'affectedMaterials', 'affectedSuppliers',
+  'openProductionOrders', 'inventory', 'analysis',
+] as const;
+
 export interface CreateEcnDTO {
+  /** Stable key for a submit attempt: retries return the same ECN instead of duplicating it. */
+  idempotencyKey?: string;
   title: string;
   reason: string;
   productId?: string | null;
@@ -439,6 +473,8 @@ export class EngineeringChangesModule {
   public async createEcn(input: CreateEcnDTO): Promise<Ecn> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(WRITE_PERMS);
+    const prior = this.ctx.idempotentPrior('ECN_CREATE', input.idempotencyKey);
+    if (prior) return this.requireEcn(prior);
 
     const title = input.title?.trim();
     if (!title) throw new Error('عنوان ملف هندسة التغيير مطلوب.');
@@ -491,6 +527,7 @@ export class EngineeringChangesModule {
         ]
       );
       this.insertLines(db, id, lines, now);
+      this.ctx.rememberIdempotent('ECN_CREATE', input.idempotencyKey, id);
     });
 
     this.ctx.audit('إنشاء ملف هندسة تغيير', id, {
@@ -592,7 +629,224 @@ export class EngineeringChangesModule {
        WHERE id = ?`,
       [now, current.id]
     );
+    // Snapshot the complete affected-items list at submission so the approver
+    // always sees at least one full analysis (re-run after any later edit).
+    if (!this.latestImpactRow(current.id)) {
+      try { this.analyzeEcnImpact(current.id); } catch (e) { console.warn('[ECN] automatic impact analysis failed:', e); }
+    }
     this.ctx.audit('تقديم ملف هندسة تغيير للاعتماد', current.id, { lines: current.lines.length });
+    return this.requireEcn(current.id);
+  }
+
+  // ── Impact analysis, departmental approvals, controlled rollback ─────────
+
+  private safeQ<T>(sql: string, params: any[] = []): T[] {
+    try { return this.ctx.db.query<T>(sql, params); } catch (e) { console.warn('[ECN] impact query skipped:', e); return []; }
+  }
+
+  private latestImpactRow(ecnId: string): any | null {
+    return this.safeQ<any>('SELECT * FROM manufacturing_ecn_impacts WHERE ecn_id = ? ORDER BY computed_at DESC, rowid DESC LIMIT 1', [ecnId])[0] ?? null;
+  }
+
+  /**
+   * Computes and stores the complete affected-items snapshot of an ECN:
+   * products, BOMs, routing, work instructions, quality specs, machines/tooling,
+   * materials/suppliers, open production orders and inventory/WIP, plus a
+   * cost/quality/time impact summary. Approval reads this snapshot.
+   */
+  public analyzeEcnImpact(id: string): EcnImpact {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const ecn = this.requireEcn(id);
+    this.ctx.branchAccess.requireBranchAuthorization(ecn.branchId, actor);
+    const full = this.getEcn(id)!;
+    const productId = ecn.productId;
+    const bomId = ecn.bomId;
+
+    const product = productId ? this.safeQ<{ id: string; name: string }>('SELECT id, name FROM products WHERE id = ?', [productId])[0] ?? null : null;
+    const componentIds = new Set<string>();
+    if (productId) componentIds.add(productId);
+    for (const line of full.lines) if (line.componentProductId) componentIds.add(line.componentProductId);
+    if (bomId) for (const item of this.safeQ<{ componentProductId: string }>('SELECT component_product_id AS componentProductId FROM bom_items WHERE bom_id = ?', [bomId])) {
+      if (item.componentProductId) componentIds.add(item.componentProductId);
+    }
+    const productIds = [...componentIds];
+    const inList = productIds.length ? productIds.map(() => '?').join(', ') : `''`;
+
+    const affectedProducts = productIds.length
+      ? this.safeQ<{ id: string; name: string }>(`SELECT DISTINCT id, name FROM products WHERE id IN (${inList}) ORDER BY name`, productIds)
+        .map((p) => ({ id: p.id, name: p.name, meta: p.id === productId ? 'المنتج الأساسي' : 'مكوّن' }))
+      : [];
+
+    const affectedBoms = this.safeQ<{ id: string; name: string; status: string }>(
+      `SELECT id, name, status FROM bills_of_materials WHERE ${productId ? 'product_id = ? OR ' : ''}id = ? ORDER BY created_at DESC`,
+      productId ? [productId, bomId ?? ''] : [bomId ?? ''],
+    ).map((row) => ({ id: row.id, name: row.name, meta: row.status }));
+
+    const affectedRoutes = this.safeQ<{ id: string; name: string }>(
+      `SELECT id, name FROM manufacturing_routes WHERE ${productId ? 'product_id = ? OR ' : ''}id = ?`,
+      productId ? [productId, ecn.routeId ?? ''] : [ecn.routeId ?? ''],
+    ).map((row) => ({ id: row.id, name: row.name, meta: null }));
+
+    const affectedWorkInstructions = this.safeQ<{ id: string; title: string }>(
+      `SELECT id, title FROM manufacturing_work_instructions
+       WHERE ${productId ? 'product_id = ? OR ' : ''}bom_id IN (SELECT id FROM bills_of_materials WHERE ${productId ? 'product_id = ? OR ' : ''}id = ?)`,
+      productId ? [productId, productId, bomId ?? ''] : [bomId ?? ''],
+    ).map((row) => ({ id: row.id, name: row.title, meta: null }));
+
+    const affectedQualitySpecs = this.safeQ<{ id: string; name: string | null; qcPoints: string | null }>(
+      `SELECT id, operation_name AS name, qc_points AS qcPoints FROM bom_operations
+       WHERE bom_id IN (SELECT id FROM bills_of_materials WHERE ${productId ? 'product_id = ? OR ' : ''}id = ?)
+         AND qc_points IS NOT NULL AND TRIM(qc_points) <> ''`,
+      productId ? [productId, bomId ?? ''] : [bomId ?? ''],
+    ).map((row) => ({ id: row.id, name: row.name ?? row.qcPoints ?? row.id, meta: row.qcPoints }));
+
+    const affectedMachines = this.safeQ<{ id: string; name: string; tools: string | null }>(
+      `SELECT DISTINCT bo.machine_id AS id, COALESCE(a.name, bo.machine_id) AS name, bo.tools
+       FROM bom_operations bo LEFT JOIN cmms_assets a ON a.id = bo.machine_id
+       WHERE bo.bom_id IN (SELECT id FROM bills_of_materials WHERE ${productId ? 'product_id = ? OR ' : ''}id = ?)
+         AND (bo.machine_id IS NOT NULL OR (bo.tools IS NOT NULL AND TRIM(bo.tools) <> ''))`,
+      productId ? [productId, bomId ?? ''] : [bomId ?? ''],
+    ).map((row) => ({ id: row.id ?? `tool:${row.tools}`, name: row.name ?? 'قالب/أداة', meta: row.tools }));
+
+    const affectedMaterials = this.safeQ<{ id: string; name: string; quantity: number }>(
+      `SELECT bi.component_product_id AS id, p.name, bi.quantity
+       FROM bom_items bi JOIN products p ON p.id = bi.component_product_id
+       WHERE ${bomId ? 'bi.bom_id = ?' : `bi.component_product_id IN (${inList})`}`,
+      bomId ? [bomId] : productIds,
+    ).map((row) => ({ id: row.id, name: row.name, meta: `كمية ${row.quantity}` }));
+
+    const affectedSuppliers = productIds.length
+      ? this.safeQ<{ id: string; name: string }>(
+        `SELECT DISTINCT s.id, s.name FROM supplier_items si JOIN suppliers s ON s.id = si.supplier_id
+         WHERE si.product_id IN (${inList}) ORDER BY s.name`, productIds,
+      ).map((row) => ({ id: row.id, name: row.name, meta: null }))
+      : [];
+
+    const openProductionOrders = productId
+      ? this.safeQ<{ id: string; orderNumber: string; status: string; quantity: number }>(
+        `SELECT id, order_number AS orderNumber, status, quantity FROM production_orders
+         WHERE product_id = ? AND status NOT IN ('COMPLETED', 'CANCELLED') ORDER BY created_at DESC LIMIT 200`, [productId],
+      ).map((row) => ({ id: row.id, name: row.orderNumber, meta: `${row.status} · ${row.quantity}` }))
+      : [];
+
+    const productStock = productIds.length
+      ? (() => {
+        for (const [table, qtyColumn] of [['stock_balances', 'quantity'], ['warehouse_stock', 'quantity_m2']] as const) {
+          const rows = this.safeQ<{ qty: number }>(`SELECT COALESCE(SUM(${qtyColumn}), 0) AS qty FROM ${table} WHERE product_id IN (${inList})`, productIds);
+          if (rows.length) return Number(rows[0].qty) || 0;
+        }
+        return 0;
+      })()
+      : 0;
+    const wip = productId
+      ? this.safeQ<{ qty: number; value: number }>(
+        `SELECT COALESCE(SUM(o.quantity), 0) AS qty,
+                COALESCE((SELECT SUM(m.planned_qty * (pr.cost_price / 100.0)) FROM production_order_materials m
+                          JOIN production_orders o2 ON o2.id = m.order_id JOIN products pr ON pr.id = m.product_id
+                          WHERE o2.product_id = ? AND o2.status IN ('RELEASED', 'IN_PROGRESS')), 0) AS value
+         FROM production_orders o WHERE o.product_id = ? AND o.status IN ('RELEASED', 'IN_PROGRESS')`,
+        [productId, productId],
+      )[0]
+      : null;
+
+    const unitCost = (componentId: string | null): number => componentId
+      ? (Number(this.safeQ<{ cost: number }>('SELECT cost_price AS cost FROM products WHERE id = ?', [componentId])[0]?.cost) || 0) / 100
+      : 0;
+    const costDelta = Math.round(full.lines.reduce(
+      (sum, line) => sum + ((Number(line.quantityAfter) || 0) - (Number(line.quantityBefore) || 0)) * unitCost(line.componentProductId), 0,
+    ) * 100) / 100;
+    const daysUntilEffective = ecn.effectiveDate
+      ? Math.round((Date.parse(`${String(ecn.effectiveDate).slice(0, 10)}T00:00:00Z`) - Date.now()) / 86_400_000)
+      : null;
+
+    const payload: EcnImpactPayload = {
+      product, affectedProducts, affectedBoms, affectedRoutes, affectedWorkInstructions,
+      affectedQualitySpecs, affectedMachines, affectedMaterials, affectedSuppliers,
+      openProductionOrders,
+      inventory: { productStock, wipQty: Number(wip?.qty) || 0, wipValue: Math.round((Number(wip?.value) || 0) * 100) / 100 },
+      analysis: { costDelta, qualityRisk: affectedQualitySpecs.length, timeRiskDays: daysUntilEffective, affectedOrders: openProductionOrders.length },
+    };
+    const payloadJson = JSON.stringify(payload);
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < payloadJson.length; i += 1) { hash ^= payloadJson.charCodeAt(i); hash = Math.imul(hash, 0x01000193) >>> 0; }
+    const impactHash = hash.toString(16);
+    this.ctx.db.run(
+      `INSERT INTO manufacturing_ecn_impacts (id, ecn_id, ecn_version, computed_at, computed_by, impact_hash, payload_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [`ecni_${uuidv4().replace(/-/g, '').slice(0, 12)}`, ecn.id, ecn.version, new Date().toISOString(), actor.id, impactHash, payloadJson],
+    );
+    this.ctx.audit('تحليل أثر تغيير هندسي', ecn.id, {
+      impactHash, affectedProducts: affectedProducts.length, openOrders: openProductionOrders.length,
+      suppliers: affectedSuppliers.length, costDelta,
+    });
+    return this.getEcnImpact(ecn.id)!;
+  }
+
+  public getEcnImpact(ecnId: string): EcnImpact | null {
+    this.ctx.requireAny(READ_PERMS);
+    const row = this.latestImpactRow(ecnId);
+    if (!row) return null;
+    return {
+      id: row.id, ecnId: row.ecn_id, ecnVersion: Number(row.ecn_version) || 1,
+      computedAt: row.computed_at, computedBy: row.computed_by ?? null, impactHash: row.impact_hash ?? null,
+      payload: JSON.parse(row.payload_json) as EcnImpactPayload,
+    };
+  }
+
+  public getEcnApprovals(ecnId: string): EcnDepartmentApproval[] {
+    this.ctx.requireAny(READ_PERMS);
+    return this.safeQ<any>(
+      `SELECT a.id, a.ecn_id AS ecnId, a.department, a.decision, a.note, a.signed_by AS signedBy,
+              u.full_name AS signedByName, a.signed_at AS signedAt
+       FROM manufacturing_ecn_approvals a LEFT JOIN users u ON u.id = a.signed_by
+       WHERE a.ecn_id = ? ORDER BY a.department`, [ecnId],
+    );
+  }
+
+  public signEcnApproval(ecnId: string, input: { department: 'TECHNICAL' | 'PRODUCTION' | 'QUALITY' | 'PURCHASING'; decision: 'APPROVED' | 'REJECTED'; note?: string }): EcnDepartmentApproval[] {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const ecn = this.requireEcn(ecnId);
+    this.ctx.branchAccess.requireBranchAuthorization(ecn.branchId, actor);
+    if (!['TECHNICAL', 'PRODUCTION', 'QUALITY', 'PURCHASING'].includes(input.department)) throw new Error('القسم غير صالح.');
+    if (!['APPROVED', 'REJECTED'].includes(input.decision)) throw new Error('القرار غير صالح.');
+    if (input.decision === 'REJECTED' && !input.note?.trim()) throw new Error('سبب الرفض من القسم مطلوب.');
+    this.ctx.db.run(
+      `INSERT INTO manufacturing_ecn_approvals (id, ecn_id, department, decision, note, signed_by, signed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(ecn_id, department) DO UPDATE SET
+         decision = excluded.decision, note = excluded.note, signed_by = excluded.signed_by, signed_at = excluded.signed_at`,
+      [`ecna_${uuidv4().replace(/-/g, '').slice(0, 12)}`, ecnId, input.department, input.decision, input.note?.trim() || null, actor.id, new Date().toISOString()],
+    );
+    this.ctx.audit('توقيع قسم على تغيير هندسي', ecnId, { department: input.department, decision: input.decision });
+    return this.getEcnApprovals(ecnId);
+  }
+
+  /** العودة من IMPLEMENTED إلى APPROVED وفق ضوابط: مبرر + عدم استخدام النسخة الناتجة في أوامر جديدة. */
+  public rollbackEcn(id: string, note: string): EcnSummary {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const current = this.requireEcn(id);
+    this.ctx.branchAccess.requireBranchAuthorization(current.branchId, actor);
+    if (current.status !== 'IMPLEMENTED') throw new Error('لا يمكن التراجع إلا عن تغيير منفَّذ.');
+    const reason = note?.trim();
+    if (!reason) throw new Error('مبرر التراجع مطلوب.');
+    if (current.resultingBomId) {
+      const used = this.safeQ<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM production_orders WHERE bom_id = ? AND created_at > ?`,
+        [current.resultingBomId, current.implementedAt ?? ''],
+      )[0];
+      if (Number(used?.n) > 0) throw new Error('لا يمكن التراجع: أُنشئت أوامر إنتاج على النسخة الناتجة بعد التنفيذ — أغلقها أو حوّلها أولًا.');
+    }
+    const now = new Date().toISOString();
+    this.ctx.db.run(
+      `UPDATE manufacturing_engineering_changes
+       SET status = 'APPROVED', rollback_at = ?, rollback_by = ?, rollback_note = ?, version = version + 1, updated_at = ?
+       WHERE id = ?`,
+      [now, actor.id, reason, now, current.id],
+    );
+    this.ctx.audit('تراجع عن تنفيذ تغيير هندسي', current.id, { note: reason });
     return this.requireEcn(current.id);
   }
 
@@ -608,6 +862,22 @@ export class EngineeringChangesModule {
     this.ctx.branchAccess.requireBranchAuthorization(current.branchId, actor);
     if (current.requestedBy && current.requestedBy === actor.id) {
       throw new Error('لا يجوز اعتماد ملف هندسة تغيير قدّمته بنفسك — يلزم اعتماده بواسطة مستخدم آخر.');
+    }
+    // Strong gate: approve only with a complete stored impact snapshot and no
+    // departmental rejection (products, orders, inventory and suppliers listed).
+    const impactRow = this.latestImpactRow(current.id);
+    if (!impactRow) {
+      throw new Error('لا يمكن اعتماد ECN قبل تحليل الأثر الكامل للعناصر المتأثرة (المنتجات، أوامر الإنتاج، المخزون، الموردون). افتح الملف ونفّذ «تحليل الأثر».');
+    }
+    let impactPayload: Record<string, unknown>;
+    try { impactPayload = JSON.parse(impactRow.payload_json); } catch { throw new Error('تحليل الأثر المحفوظ تالف — أعد التحليل.'); }
+    const missing = ECN_IMPACT_SECTIONS.filter((section) => !(section in impactPayload));
+    if (missing.length) throw new Error(`تحليل الأثر غير مكتمل (${missing.join('، ')}) — أعد التحليل.`);
+    const rejected = this.ctx.db.query<any>(
+      `SELECT department, note FROM manufacturing_ecn_approvals WHERE ecn_id = ? AND decision = 'REJECTED'`, [current.id],
+    );
+    if (rejected.length) {
+      throw new Error(`ملف هندسة التغيير مرفوض من قسم (${rejected.map((row) => row.department).join('، ')}) — عالج الاعتراضات قبل الاعتماد.`);
     }
 
     const now = new Date().toISOString();

@@ -1,4 +1,8 @@
-import type { ScrapReworkReport, DailyProductionSnapshot, ProductionReceiptRow, OeeAnalyticsResult } from '../../../services/domains/manufacturing/ManufacturingService';
+import type {
+  ScrapReworkReport, DailyProductionSnapshot, ProductionReceiptRow, OeeAnalyticsResult,
+  ApsCapacityRow, EnergyConsumptionReport,
+} from '../../../services/domains/manufacturing/ManufacturingService';
+import type { OperationShiftInstance, OperationShiftReportRow } from '../../../services/domains/operations/OperationsShiftService';
 import type { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
 import type { ProductService } from '../../../services/domains/products/ProductService';
 import type { BranchService } from '../../../services/domains/organization/BranchService';
@@ -19,6 +23,7 @@ export interface ManufacturingData {
   costReport: ReturnType<ManufacturingService['getProductionCostReport']>;
   capacityPlan: ReturnType<ManufacturingService['getCapacityPlan']>;
   salesCandidates: ReturnType<ManufacturingService['getSalesOrderProductionCandidates']>;
+  salesProductionOverview: ReturnType<ManufacturingService['getSalesOrderProductionOverview']>;
   analytics: ReturnType<ManufacturingService['getManufacturingAnalytics']>;
   maintenanceAlerts: ReturnType<ManufacturingService['getMaintenanceAlerts']>;
   materialShortages: ReturnType<ManufacturingService['getMaterialShortages']>;
@@ -47,7 +52,49 @@ export interface ManufacturingData {
   scrapRework: ScrapReworkReport;
   dailySnapshot: DailyProductionSnapshot;
   receipts: ProductionReceiptRow[];
+  /** تقرير السعة APS مع أعلام الاختناق ونوافذ الصيانة. */
+  apsCapacity: ApsCapacityRow[];
+  /** استهلاك الطاقة والتكلفة لكل مركز عمل. */
+  energy: EnergyConsumptionReport;
+  /** تقارير إغلاق الورديات (إنتاج، هالك، توقف، عمالة). */
+  shiftReport: OperationShiftReportRow[];
+  /** الورديات في الفترة، لحالة التسليم والاستلام. */
+  shiftBoard: OperationShiftInstance[];
 }
+
+/**
+ * حالة كل مصدر تحميل على حدة. لا نعتبر القيم الافتراضية في EMPTY_DATA بيانات
+ * صحيحة: الصفحة يجب أن تتحقق من الحالة قبل عرض الأرقام.
+ */
+export type ManufacturingSourceStatus = 'ok' | 'error' | 'stale';
+
+export interface ManufacturingLoadIssue {
+  /** حقل البيانات الذي فشل تحميله. */
+  key: keyof ManufacturingData;
+  label: string;
+  message: string;
+  at: string;
+}
+
+export interface ManufacturingLoadState {
+  /** حالة كل حقل: ok / error / stale (فشل مع وجود نسخة سابقة صالحة). */
+  sources: Partial<Record<keyof ManufacturingData, ManufacturingSourceStatus>>;
+  issues: ManufacturingLoadIssue[];
+  /** توجد بيانات قديمة معروضة من آخر تحميل ناجح. */
+  stale: boolean;
+  /** عدد المصادر الناجحة والفاشلة في آخر تحميل. */
+  okCount: number;
+  failedCount: number;
+  loadedAt: string | null;
+  /** مصدر البيانات الفعلي لهذا الجهاز. */
+  sourceLabel: string;
+  /** انقطع الاتصال بالجهاز الرئيسي (LAN client). */
+  connectionLost: boolean;
+}
+
+/** هل بيانات هذا الحقل موثوقة (نُحمّلت بنجاح في آخر تحميل)؟ */
+export const isSourceFresh = (state: ManufacturingLoadState, key: keyof ManufacturingData): boolean =>
+  state.sources[key] === 'ok';
 
 export const EMPTY_DATA: ManufacturingData = {
   workCenters: [], boms: [], orders: [], products: [], branches: [], warehouses: [],
@@ -57,7 +104,7 @@ export const EMPTY_DATA: ManufacturingData = {
     orders: [], totalMaterialCost: 0, totalLaborCost: 0, totalCost: 0, totalQuantity: 0,
     maintenanceCost: 0, maintenanceByWorkCenter: [],
   },
-  capacityPlan: [], salesCandidates: [],
+  capacityPlan: [], salesCandidates: [], salesProductionOverview: [],
   analytics: {
     workCenterEfficiency: [], orderVariance: [], monthlyOutput: [],
     quality: { inspections: 0, inspectedQty: 0, acceptedQty: 0, rejectedQty: 0, yieldPercent: null },
@@ -89,6 +136,15 @@ export const EMPTY_DATA: ManufacturingData = {
   scrapRework: { entries: [], pending: [], causeAnalysis: [], totals: { scrapQty: 0, scrapCost: 0, reworkQty: 0, reworkValue: 0, returnQty: 0, pendingQty: 0, pendingChecks: 0 } },
   dailySnapshot: { date: '', targetQty: 0, ordersDueToday: 0, producedQty: 0, ordersRunning: 0, downtimeEvents: 0, downtimeMinutes: 0, scrapQtyToday: 0, progressPercent: null, byProduct: [], byShift: [] },
   receipts: [],
+  apsCapacity: [],
+  energy: {
+    period: { from: '', to: '' },
+    workCenters: [],
+    unallocated: { meterCount: 0, byType: [], totalConsumption: 0, totalCost: 0 },
+    totals: { allocatedCost: 0, unallocatedCost: 0, totalCost: 0 },
+  },
+  shiftReport: [],
+  shiftBoard: [],
 };
 
 export const TABS = [

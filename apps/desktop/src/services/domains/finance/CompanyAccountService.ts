@@ -33,6 +33,17 @@ export interface AccountMapping {
   accountName: string;
 }
 
+export interface ManufacturingAccountMapping {
+  id: string;
+  companyId: string;
+  siteId: string | null;
+  productCategoryId: string | null;
+  sourceAccountCode: string;
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+}
+
 interface AccountRow {
   id: string;
   code: string;
@@ -172,6 +183,89 @@ export class CompanyAccountService {
     this.requireManage();
     this.requireCompanyScope(companyId);
     this.db.run('DELETE FROM company_account_map WHERE company_id = ? AND local_code = ?', [companyId, localCode.trim()]);
+  }
+
+  public listManufacturingAccountMappings(companyId: string): ManufacturingAccountMapping[] {
+    this.requireCompanyScope(companyId);
+    return this.db.query<ManufacturingAccountMapping>(
+      `SELECT m.id, m.company_id AS companyId,
+              NULLIF(m.site_id, '') AS siteId,
+              NULLIF(m.product_category_id, '') AS productCategoryId,
+              m.source_account_code AS sourceAccountCode, m.account_id AS accountId,
+              a.code AS accountCode, a.name AS accountName
+       FROM manufacturing_account_mappings m
+       JOIN chart_of_accounts a ON a.id = m.account_id
+       WHERE m.company_id = ?
+       ORDER BY m.source_account_code, m.site_id, m.product_category_id`,
+      [companyId]
+    );
+  }
+
+  public setManufacturingAccountMapping(input: {
+    companyId: string;
+    sourceAccountCode: string;
+    accountId: string;
+    siteId?: string;
+    productCategoryId?: string;
+  }): void {
+    this.requireManage();
+    this.requireCompanyScope(input.companyId);
+    const sourceAccountCode = input.sourceAccountCode.trim();
+    if (!sourceAccountCode) throw new Error('كود الحساب المصدر مطلوب.');
+
+    const account = this.db.query<AccountRow>(
+      'SELECT * FROM chart_of_accounts WHERE id = ? AND is_active = 1',
+      [input.accountId]
+    )[0];
+    if (!account) throw new Error('الحساب المحدد غير موجود أو موقوف.');
+    if (account.company_id && account.company_id !== input.companyId) {
+      throw new Error('لا يمكن ربط حساب مملوك لشركة أخرى.');
+    }
+
+    const siteId = input.siteId?.trim() || '';
+    if (siteId) {
+      const site = this.db.query<{ id: string; companyId: string | null; branchCompanyId: string | null }>(
+        `SELECT s.id, s.company_id AS companyId, b.company_id AS branchCompanyId
+         FROM sites s LEFT JOIN branches b ON b.id = s.branch_id WHERE s.id = ?`,
+        [siteId]
+      )[0];
+      if (!site) throw new Error('المصنع المحدد غير موجود.');
+      const owningCompanyId = site.companyId || site.branchCompanyId;
+      if (owningCompanyId && owningCompanyId !== input.companyId) {
+        throw new Error('المصنع المحدد لا يتبع الشركة المختارة.');
+      }
+    }
+
+    const productCategoryId = input.productCategoryId?.trim() || '';
+    if (productCategoryId && !this.db.query<{ id: string }>(
+      'SELECT id FROM categories WHERE id = ?', [productCategoryId]
+    )[0]) {
+      throw new Error('فئة الصنف المحددة غير موجودة.');
+    }
+
+    this.db.run(
+      `INSERT INTO manufacturing_account_mappings
+        (id, company_id, site_id, product_category_id, source_account_code, account_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(company_id, site_id, product_category_id, source_account_code)
+       DO UPDATE SET account_id = excluded.account_id, updated_at = datetime('now')`,
+      [uuidv4(), input.companyId, siteId, productCategoryId, sourceAccountCode, account.id]
+    );
+  }
+
+  public removeManufacturingAccountMapping(
+    companyId: string,
+    sourceAccountCode: string,
+    siteId?: string,
+    productCategoryId?: string
+  ): void {
+    this.requireManage();
+    this.requireCompanyScope(companyId);
+    this.db.run(
+      `DELETE FROM manufacturing_account_mappings
+       WHERE company_id = ? AND source_account_code = ? AND site_id = ? AND product_category_id = ?`,
+      [companyId, sourceAccountCode.trim(), siteId?.trim() || '', productCategoryId?.trim() || '']
+    );
   }
 
   /**

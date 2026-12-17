@@ -5,6 +5,7 @@ import { Modal } from '../../../../components/ui/Modal';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import { statusBadge } from './OverviewTab';
 import type { TabProps } from './OverviewTab';
+import { SourceGate } from '../ManufacturingSource';
 
 const MAT_STATUS: Record<string, string> = {
   PLANNED: 'مخططة', RESERVED: 'محجوزة', ISSUED: 'مصروفة جزئياً', CONSUMED: 'مصروفة', SHORTAGE: 'ناقص',
@@ -14,22 +15,38 @@ interface ConsumeState {
   materialId: string;
   label: string;
   maxQty: number;
+  operations: Array<{ id: string; name: string; workCenterId: string; workCenterName: string }>;
 }
 
 interface ReturnState extends ConsumeState {
   notes: string;
 }
 
-export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+const EMPTY_CONSUME_EXTRA = {
+  operationId: '', warehouseId: '', locationId: '', lotRef: '', serialRef: '',
+  barcode: '', expiryDate: '', overrideReason: '',
+};
+
+export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, loadState }) => {
   const can = usePermission();
   const canExecute = canManage || can('manufacturing.orders.execute');
+  const canOverride = canManage || can('manufacturing.orders.approve');
   const [search, setSearch] = useState('');
   const [orderFilter, setOrderFilter] = useState('');
   const [consume, setConsume] = useState<ConsumeState | null>(null);
   const [consumeQty, setConsumeQty] = useState('');
+  const [consumeExtra, setConsumeExtra] = useState({ ...EMPTY_CONSUME_EXTRA });
   const [ret, setRet] = useState<ReturnState | null>(null);
   const [retQty, setRetQty] = useState('');
+  const [retExtra, setRetExtra] = useState({ warehouseId: '', locationId: '', lotRef: '' });
+  const [loss, setLoss] = useState<{ materialId: string; label: string; maxQty: number } | null>(null);
+  const [lossForm, setLossForm] = useState({ kind: 'DAMAGE', quantity: '', notes: '' });
   const [busy, setBusy] = useState(false);
+
+  const warehouseOptions = useMemo(
+    () => (data.warehouses || []).map((w: any) => ({ id: String(w.id), name: String(w.name ?? w.id) })),
+    [data.warehouses],
+  );
 
   // Flatten every material line of non-cancelled orders into one register.
   const rows = useMemo(() => {
@@ -66,7 +83,7 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
           variance: Math.round((netConsumed - expected) * 1e6) / 1e6,
           status: material.status,
           canIssue: canExecute && ['RELEASED', 'IN_PROGRESS'].includes(order.status) && (planned - netConsumed) > 0 && material.status !== 'CONSUMED',
-          canReturn: canExecute && order.status !== 'CANCELLED' && netConsumed > 0,
+          canReturn: canExecute && (order.status as string) !== 'CANCELLED' && netConsumed > 0,
         });
       }
     }
@@ -83,8 +100,14 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
   }), { planned: 0, reserved: 0, consumed: 0, returned: 0, remaining: 0, variance: 0 }), [rows]);
 
   const openConsume = (row: any) => {
-    setConsume({ materialId: row.materialId, label: row.materialName, maxQty: row.remaining });
+    const order = (data.orders || []).find((o: any) => o.id === row.orderId);
+    const operations = (order?.operations || []).map((op: any) => ({
+      id: op.id, name: op.operationName || `عملية #${Number(op.sequence) + 1}`,
+      workCenterId: op.workCenterId, workCenterName: op.workCenterName || op.workCenterId,
+    }));
+    setConsume({ materialId: row.materialId, label: row.materialName, maxQty: row.remaining, operations });
     setConsumeQty(String(Math.max(0, row.remaining)));
+    setConsumeExtra({ ...EMPTY_CONSUME_EXTRA });
   };
 
   const submitConsume = async () => {
@@ -94,10 +117,25 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
       toast.error('أدخل كمية صحيحة أكبر من صفر.');
       return;
     }
+    if (qty > consume.maxQty && !consumeExtra.overrideReason.trim()) {
+      toast.error(`الكمية تتجاوز المتبقي (${consume.maxQty}) — أدخل مبرر التجاوز أو اعتمادًا.`);
+      return;
+    }
     setBusy(true);
     try {
-      await service.consumeMaterial(consume.materialId, qty);
-      toast.success('تم تسجيل صرف المواد.');
+      const op = consume.operations.find((o) => o.id === consumeExtra.operationId);
+      await service.consumeMaterial(consume.materialId, qty, {
+        operationId: consumeExtra.operationId || undefined,
+        workCenterId: op?.workCenterId || undefined,
+        warehouseId: consumeExtra.warehouseId || undefined,
+        locationId: consumeExtra.locationId || undefined,
+        lotRef: consumeExtra.lotRef || undefined,
+        serialRef: consumeExtra.serialRef || undefined,
+        barcode: consumeExtra.barcode || undefined,
+        expiryDate: consumeExtra.expiryDate || undefined,
+        overrideReason: consumeExtra.overrideReason || undefined,
+      });
+      toast.success('تم تسجيل صرف المواد وتوثيقه.');
       setConsume(null);
       reload();
     } catch (error: any) {
@@ -108,8 +146,9 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
   };
 
   const openReturn = (row: any) => {
-    setRet({ materialId: row.materialId, label: row.materialName, maxQty: row.netConsumed, notes: '' });
+    setRet({ materialId: row.materialId, label: row.materialName, maxQty: row.netConsumed, notes: '', operations: [] });
     setRetQty(String(Math.max(0, row.netConsumed)));
+    setRetExtra({ warehouseId: '', locationId: '', lotRef: '' });
   };
 
   const submitReturn = async () => {
@@ -121,7 +160,11 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
     }
     setBusy(true);
     try {
-      await service.returnMaterial(ret.materialId, qty, ret.notes || undefined);
+      await service.returnMaterial(ret.materialId, qty, ret.notes || undefined, {
+        warehouseId: retExtra.warehouseId || undefined,
+        locationId: retExtra.locationId || undefined,
+        lotRef: retExtra.lotRef || undefined,
+      });
       toast.success('تم تسجيل مرتجع الخامة للمخزن.');
       setRet(null);
       reload();
@@ -131,6 +174,61 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
       setBusy(false);
     }
   };
+
+  const submitLoss = async () => {
+    if (!loss || busy) return;
+    const qty = Number(lossForm.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) { toast.error('أدخل كمية صحيحة للتلف/الفقد.'); return; }
+    if (!lossForm.notes.trim()) { toast.error('توثيق السبب مطلوب.'); return; }
+    setBusy(true);
+    try {
+      await service.recordMaterialLoss(loss.materialId, qty, lossForm.kind as 'DAMAGE' | 'LOSS', lossForm.notes.trim());
+      toast.success(lossForm.kind === 'DAMAGE' ? 'تم تسجيل الخامة التالفة.' : 'تم تسجيل الخامة الفاقدة.');
+      setLoss(null);
+      setLossForm({ kind: 'DAMAGE', quantity: '', notes: '' });
+      reload();
+    } catch (error: any) {
+      toast.error(error?.message || 'تعذر التسجيل.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runBackflush = async () => {
+    if (!orderFilter || busy) return;
+    setBusy(true);
+    try {
+      const result = await service.backflushOrderMaterials(orderFilter);
+      toast.success(`Backflush: صرف ${result.issued} بندًا، وتجاوز ${result.skipped}.`);
+      reload();
+    } catch (error: any) {
+      toast.error(error?.message || 'تعذر تنفيذ Backflush.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /* ----- تقرير انحراف المواد لكل أمر ولكل منتج ----- */
+  const byOrder = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; planned: number; consumed: number; expected: number; variance: number }>();
+    for (const row of rows) {
+      if (!map.has(row.orderId)) map.set(row.orderId, { key: row.orderId, label: `${row.orderNumber} · ${row.productName}`, planned: 0, consumed: 0, expected: 0, variance: 0 });
+      const entry = map.get(row.orderId)!;
+      entry.planned += row.planned; entry.consumed += row.netConsumed; entry.expected += row.expected; entry.variance += row.variance;
+    }
+    return [...map.values()].map((entry) => ({ ...entry, variancePercent: entry.expected > 0 ? Math.round((entry.variance / entry.expected) * 10000) / 100 : null }));
+  }, [rows]);
+
+  const byProduct = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; planned: number; consumed: number; expected: number; variance: number }>();
+    for (const row of rows) {
+      const key = String(row.productName || '—');
+      if (!map.has(key)) map.set(key, { key, label: key, planned: 0, consumed: 0, expected: 0, variance: 0 });
+      const entry = map.get(key)!;
+      entry.planned += row.planned; entry.consumed += row.netConsumed; entry.expected += row.expected; entry.variance += row.variance;
+    }
+    return [...map.values()].map((entry) => ({ ...entry, variancePercent: entry.expected > 0 ? Math.round((entry.variance / entry.expected) * 10000) / 100 : null }));
+  }, [rows]);
 
   const activeOrders = useMemo(
     () => (data.orders || []).filter((o: any) => ['RELEASED', 'IN_PROGRESS'].includes(o.status)),
@@ -171,7 +269,15 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
             <option value="">كل الأوامر</option>
             {activeOrders.map((o: any) => <option key={o.id} value={o.id}>{o.orderNumber} — {o.productName}</option>)}
           </select>
+          {orderFilter && (
+            <button type="button" disabled={busy || !canExecute} onClick={runBackflush}
+              className="rounded-lg bg-surface-sunken px-2 py-1.5 text-[11px] font-bold text-ink-secondary disabled:opacity-50"
+              title="صرف المواد المتبقية المتوقعة حسب نسبة الإنتاج المنجزة">
+              Backflush للأمر
+            </button>
+          )}
         </div>
+        <SourceGate loadState={loadState} sources={['orders']} compact>
         <DataTable
           ariaLabel="استهلاك الخامات"
           rows={rows}
@@ -215,6 +321,13 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
                       <PackagePlus className="h-3 w-3" /> مرتجع
                     </button>
                   )}
+                  {row.canReturn && (
+                    <button className="flex items-center gap-1 rounded bg-danger-soft px-2 py-1 text-[11px] font-bold text-danger"
+                      onClick={() => { setLoss({ materialId: row.materialId, label: row.materialName, maxQty: row.netConsumed }); setLossForm({ kind: 'DAMAGE', quantity: '', notes: '' }); }}
+                      title="تسجيل خامة تالفة أو فاقدة (بدون إرجاع للمخزن)">
+                      <PackageMinus className="h-3 w-3" /> تالف/فاقد
+                    </button>
+                  )}
                   {!row.canIssue && !row.canReturn && '—'}
                 </div>
               ),
@@ -222,9 +335,50 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
           ]}
           emptyTitle="لا توجد خامات مسجلة — أنشئ أوامر إنتاج بقوائم مواد."
         />
+        </SourceGate>
         <p className="mt-2 text-[11px] text-muted">
           «المتوقع» = المطلوب × نسبة الإنتاج المنجزة. «الصافي» = المصروف − المرتجع. زر «مرتجع» يعيد الخامة غير المصروفة للمخزن ويخفض تكلفة الأمر. الهالك على مستوى الخامات يُسجل عبر فحوصات الجودة في تبويب «الجودة».
         </p>
+      </div>
+
+      {/* تقرير انحراف المواد لكل أمر ولكل منتج */}
+      <div className="grid gap-3 xl:grid-cols-2">
+        <div className="rounded-xl border border-line bg-surface p-3">
+          <h3 className="mb-2 text-sm font-black text-ink">انحراف الاستهلاك — لكل أمر إنتاج</h3>
+          <DataTable
+            ariaLabel="انحراف استهلاك المواد لكل أمر"
+            rows={byOrder}
+            rowKey={(row) => row.key}
+            dense
+            columns={[
+              { key: 'label', header: 'الأمر / المنتج', render: (row) => <span className="text-[11px] font-bold">{row.label}</span> },
+              { key: 'planned', header: 'BOM', render: (row) => row.planned.toLocaleString() },
+              { key: 'consumed', header: 'صافي مستهلك', render: (row) => row.consumed.toLocaleString() },
+              { key: 'expected', header: 'متوقع', render: (row) => row.expected.toLocaleString() },
+              { key: 'variance', header: 'الانحراف', render: (row) => <span className={Math.abs(row.variance) > 0.001 ? 'font-bold text-danger' : 'text-muted'}>{row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()}</span> },
+              { key: 'percent', header: '%', render: (row) => row.variancePercent == null ? '—' : `${row.variancePercent}%` },
+            ]}
+            emptyTitle="لا توجد أوامر بعد."
+          />
+        </div>
+        <div className="rounded-xl border border-line bg-surface p-3">
+          <h3 className="mb-2 text-sm font-black text-ink">انحراف الاستهلاك — لكل منتج</h3>
+          <DataTable
+            ariaLabel="انحراف استهلاك المواد لكل منتج"
+            rows={byProduct}
+            rowKey={(row) => row.key}
+            dense
+            columns={[
+              { key: 'label', header: 'المنتج', render: (row) => <span className="text-[11px] font-bold">{row.label}</span> },
+              { key: 'planned', header: 'BOM', render: (row) => row.planned.toLocaleString() },
+              { key: 'consumed', header: 'صافي مستهلك', render: (row) => row.consumed.toLocaleString() },
+              { key: 'expected', header: 'متوقع', render: (row) => row.expected.toLocaleString() },
+              { key: 'variance', header: 'الانحراف', render: (row) => <span className={Math.abs(row.variance) > 0.001 ? 'font-bold text-danger' : 'text-muted'}>{row.variance > 0 ? '+' : ''}{row.variance.toLocaleString()}</span> },
+              { key: 'percent', header: '%', render: (row) => row.variancePercent == null ? '—' : `${row.variancePercent}%` },
+            ]}
+            emptyTitle="لا توجد بيانات منتجات بعد."
+          />
+        </div>
       </div>
 
       <Modal open={!!consume} onClose={() => setConsume(null)} title={`صرف خامة — ${consume?.label || ''}`}>
@@ -243,6 +397,49 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
                 className="w-full rounded-lg border border-line px-3 py-2 text-sm"
               />
             </label>
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">العملية / مركز العمل</span>
+                <select value={consumeExtra.operationId} onChange={(e) => setConsumeExtra({ ...consumeExtra, operationId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-xs">
+                  <option value="">— بدون ربط بعملية —</option>
+                  {consume.operations.map((op) => <option key={op.id} value={op.id}>{op.name} · {op.workCenterName}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">المخزن</span>
+                <select value={consumeExtra.warehouseId} onChange={(e) => setConsumeExtra({ ...consumeExtra, warehouseId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-xs">
+                  <option value="">مخزن الأمر الافتراضي</option>
+                  {warehouseOptions.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">الموقع التخزيني</span>
+                <input value={consumeExtra.locationId} onChange={(e) => setConsumeExtra({ ...consumeExtra, locationId: e.target.value })} placeholder="معرّف/كود الرف" className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">باركود / QR</span>
+                <input value={consumeExtra.barcode} onChange={(e) => setConsumeExtra({ ...consumeExtra, barcode: e.target.value })} placeholder="امسح الباركود" className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" dir="ltr" />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">Lot / Serial</span>
+                <div className="flex gap-1">
+                  <input value={consumeExtra.lotRef} onChange={(e) => setConsumeExtra({ ...consumeExtra, lotRef: e.target.value })} placeholder="Lot (FEFO إن تُرك فارغًا)" className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" />
+                  <input value={consumeExtra.serialRef} onChange={(e) => setConsumeExtra({ ...consumeExtra, serialRef: e.target.value })} placeholder="Serial" className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" />
+                </div>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">تاريخ الصلاحية</span>
+                <input type="date" value={consumeExtra.expiryDate} onChange={(e) => setConsumeExtra({ ...consumeExtra, expiryDate: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" />
+              </label>
+            </div>
+            {Number(consumeQty) > consume.maxQty && (
+              <label className="block rounded-lg border border-warning-border bg-warning-soft p-2">
+                <span className="mb-1 block text-[11px] font-bold text-warning">
+                  تجاوز المتبقي ({consume.maxQty.toLocaleString()}) — مبرر التجاوز إلزامي {canOverride ? '' : 'ويتطلب صلاحية اعتماد'}
+                </span>
+                <input value={consumeExtra.overrideReason} onChange={(e) => setConsumeExtra({ ...consumeExtra, overrideReason: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" placeholder="سبب الصرف الزائد…" />
+              </label>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button className="rounded-lg border border-line px-4 py-2 text-xs font-bold text-ink-secondary" onClick={() => setConsume(null)}>إلغاء</button>
               <button className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busy} onClick={submitConsume}>
@@ -269,6 +466,23 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
                 className="w-full rounded-lg border border-line px-3 py-2 text-sm"
               />
             </label>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">المخزن المستلم</span>
+                <select value={retExtra.warehouseId} onChange={(e) => setRetExtra({ ...retExtra, warehouseId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-xs">
+                  <option value="">مخزن الأمر</option>
+                  {warehouseOptions.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">الموقع التخزيني</span>
+                <input value={retExtra.locationId} onChange={(e) => setRetExtra({ ...retExtra, locationId: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-ink-secondary">Lot</span>
+                <input value={retExtra.lotRef} onChange={(e) => setRetExtra({ ...retExtra, lotRef: e.target.value })} className="w-full rounded-lg border border-line px-2 py-1.5 text-xs" />
+              </label>
+            </div>
             <label className="block">
               <span className="mb-1 block text-xs font-bold text-ink-secondary">ملاحظات (اختياري)</span>
               <input
@@ -283,6 +497,33 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
               <button className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busy} onClick={submitReturn}>
                 تسجيل المرتجع
               </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={!!loss} onClose={() => setLoss(null)} title={`خامة تالفة / فاقدة — ${loss?.label || ''}`}>
+        {loss && (
+          <div className="space-y-3">
+            <p className="text-xs text-muted">الصافي المصروف المتاح للتسجيل: <b>{loss.maxQty.toLocaleString()}</b> — لا يعود شيء للمخزن، ويُوثَّق السبب.</p>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-ink-secondary">النوع</span>
+              <select value={lossForm.kind} onChange={(e) => setLossForm({ ...lossForm, kind: e.target.value })} className="w-full rounded-lg border border-line px-3 py-2 text-sm">
+                <option value="DAMAGE">تالف</option>
+                <option value="LOSS">فاقد</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-ink-secondary">الكمية</span>
+              <input type="number" min="0" max={loss.maxQty} step="any" value={lossForm.quantity} onChange={(e) => setLossForm({ ...lossForm, quantity: e.target.value })} className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold text-ink-secondary">السبب والتوثيق *</span>
+              <input value={lossForm.notes} onChange={(e) => setLossForm({ ...lossForm, notes: e.target.value })} className="w-full rounded-lg border border-line px-3 py-2 text-sm" placeholder="مثال: كسر أثناء المناولة…" />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button className="rounded-lg border border-line px-4 py-2 text-xs font-bold text-ink-secondary" onClick={() => setLoss(null)}>إلغاء</button>
+              <button className="rounded-lg bg-danger px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busy} onClick={submitLoss}>تسجيل</button>
             </div>
           </div>
         )}

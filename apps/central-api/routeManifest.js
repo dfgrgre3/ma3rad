@@ -457,6 +457,10 @@ const ROUTE_MANIFEST = [
   route('/api/v1/admin/support/tickets/:id/rating', ['POST'], {
     POST: ['platform.support.update'],
   }),
+  route('/api/v1/admin/support/canned-replies', ['GET', 'POST'], {
+    GET: ['platform.support.view'],
+    POST: ['platform.support.update'],
+  }),
 
   // ── Error monitoring ────────────────────────────────────────────────────────
   route('/api/v1/admin/monitoring/errors', ['GET'], {
@@ -494,10 +498,10 @@ const ROUTE_MANIFEST = [
     DELETE: ['platform.releases.delete'],
   }),
   route('/api/v1/admin/releases/:id/publish', ['POST'], {
-    POST: ['platform.releases.approve', 'platform.releases.update'],
+    POST: ['platform.releases.approve'],
   }),
   route('/api/v1/admin/releases/:id/rollback', ['POST'], {
-    POST: ['platform.releases.approve', 'platform.releases.update'],
+    POST: ['platform.releases.approve'],
   }),
   route('/api/v1/admin/releases/:id/targets', ['GET', 'PUT'], {
     GET: ['platform.releases.view'],

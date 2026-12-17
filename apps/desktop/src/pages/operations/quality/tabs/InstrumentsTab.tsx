@@ -29,6 +29,7 @@ export const InstrumentsTab: React.FC<Props> = ({ services, refreshKey, onChange
   const [statusFilter, setStatusFilter] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [calibTarget, setCalibTarget] = useState<QmsInstrument | null>(null);
+  const [blockTarget, setBlockTarget] = useState<QmsInstrument | null>(null);
   const [form, setForm] = useState({ name: '', category: 'GENERAL', location: '', approvedBody: '', certificateRef: '', notes: '' });
   const [calibForm, setCalibForm] = useState({ calibrationDate: '', nextDueDate: '', certificateRef: '', approvedBody: '', results: '', attachmentRef: '', notes: '' });
   const [blockReason, setBlockReason] = useState('');
@@ -69,12 +70,18 @@ export const InstrumentsTab: React.FC<Props> = ({ services, refreshKey, onChange
     } catch (err: any) { setError(err?.message || 'تعذر حفظ المعايرة'); }
   };
 
-  const toggleBlock = async (inst: QmsInstrument) => {
+  const toggleBlock = async (inst: QmsInstrument, reason?: string) => {
     try {
       if (inst.status === 'BLOCKED') await qms.setInstrumentStatus(inst.id, 'ACTIVE');
-      else await qms.setInstrumentStatus(inst.id, 'BLOCKED', blockReason || 'محظورة من نظام الجودة');
-      setBlockReason(''); reload(); onChanged();
+      else await qms.setInstrumentStatus(inst.id, 'BLOCKED', reason);
+      setBlockReason(''); setBlockTarget(null); reload(); onChanged(); setError('');
     } catch (err: any) { setError(err?.message); }
+  };
+
+  const blockInstrument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!blockTarget || !blockReason.trim()) return;
+    await toggleBlock(blockTarget, blockReason.trim());
   };
 
   return (
@@ -138,7 +145,7 @@ export const InstrumentsTab: React.FC<Props> = ({ services, refreshKey, onChange
                       {i.status === 'BLOCKED' ? (
                         <button onClick={() => toggleBlock(i)} className="inline-flex items-center gap-1 rounded bg-success px-2 py-1 text-[10px] font-bold text-white"><ShieldCheck className="h-3 w-3" /> فك الحظر</button>
                       ) : (
-                        <button onClick={() => { const r = prompt('سبب حظر الأداة:'); if (r !== null) { setBlockReason(r); toggleBlock(i); } }} className="inline-flex items-center gap-1 rounded bg-danger px-2 py-1 text-[10px] font-bold text-white"><Ban className="h-3 w-3" /> حظر</button>
+                        <button onClick={() => { setBlockTarget(i); setBlockReason(''); setError(''); }} className="inline-flex items-center gap-1 rounded bg-danger px-2 py-1 text-[10px] font-bold text-white"><Ban className="h-3 w-3" /> حظر</button>
                       )}
                     </div>
                     {i.status === 'BLOCKED' && i.blockReason && <div className="mt-1 text-[10px] text-danger">{i.blockReason}</div>}
@@ -185,6 +192,19 @@ export const InstrumentsTab: React.FC<Props> = ({ services, refreshKey, onChange
           </div>
         </Modal>
       )}
+      <Modal open={!!blockTarget} onClose={() => setBlockTarget(null)} title={`حظر الأداة${blockTarget ? ` — ${blockTarget.name}` : ''}`}>
+        <form onSubmit={blockInstrument} className="space-y-3">
+          <label className="flex flex-col gap-1 text-xs font-bold">
+            سبب الحظر
+            <textarea required value={blockReason} onChange={(e) => setBlockReason(e.target.value)}
+              className="w-full rounded border border-line bg-surface-muted px-2.5 py-1.5 text-xs" rows={3} />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setBlockTarget(null)} className="rounded border border-line px-4 py-1.5 text-xs font-bold text-ink-secondary">إلغاء</button>
+            <button type="submit" className="rounded bg-danger px-4 py-1.5 text-xs font-bold text-white">تأكيد الحظر</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

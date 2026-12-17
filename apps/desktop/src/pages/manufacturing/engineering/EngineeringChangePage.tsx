@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { nextSubmitKey, resetSubmitKey } from '../../../utils/manufacturing/submitKey';
 import { Plus, FileText, Send, Check, X, PlayCircle, Ban, Eye, Pencil, Printer, RotateCcw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { Button } from '../../../components/ui/Button';
@@ -112,6 +113,7 @@ export const EngineeringChangePage: React.FC = () => {
   const [form, setForm] = useState(emptyForm);
   const [lines, setLines] = useState<EcnLineForm[]>([emptyLine()]);
   const [saving, setSaving] = useState(false);
+  const createKeyRef = React.useRef('');
   const [formError, setFormError] = useState('');
 
   /* ----- مودال التفاصيل ----- */
@@ -119,6 +121,12 @@ export const EngineeringChangePage: React.FC = () => {
   const [detail, setDetail] = useState<EcnDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [impact, setImpact] = useState<any>(null);
+  const [approvals, setApprovals] = useState<any[]>([]);
+  const [govDept, setGovDept] = useState<'TECHNICAL' | 'PRODUCTION' | 'QUALITY' | 'PURCHASING'>('TECHNICAL');
+  const [govNote, setGovNote] = useState('');
+  const [rollbackNote, setRollbackNote] = useState('');
+  const [govBusy, setGovBusy] = useState(false);
 
   /* ----- مودال الرفض/الإلغاء/التنفيذ ----- */
   const [actionTarget, setActionTarget] = useState<EcnRow | null>(null);
@@ -246,11 +254,13 @@ export const EngineeringChangePage: React.FC = () => {
         toast.success('تم تحديث ملف هندسة التغيير.');
       } else {
         await service.createEcn({
+          idempotencyKey: nextSubmitKey(createKeyRef),
           title,
           reason,
           effectiveDate: form.effectiveDate || null,
           lines: normalizedLines,
         });
+        resetSubmitKey(createKeyRef);
         toast.success('تم إنشاء ملف هندسة التغيير.');
       }
       setCreateOpen(false);
@@ -331,12 +341,52 @@ export const EngineeringChangePage: React.FC = () => {
     try {
       const full = service.getEcn(id);
       if (!full) { setDetailError('ملف هندسة التغيير غير موجود.'); }
-      else { setDetail(full); }
+      else {
+        setDetail(full);
+        try { setImpact(service.getEcnImpact(id)); } catch { setImpact(null); }
+        try { setApprovals(service.getEcnApprovals(id)); } catch { setApprovals([]); }
+      }
     } catch (e: any) {
       setDetailError(e?.message || 'تعاطر تحميل التفاصيل.');
     } finally {
       setDetailLoading(false);
     }
+  };
+
+  /* ── حوكمة التغيير: تحليل الأثر، توقيع الأقسام، التراجع ─────────────── */
+
+  const runImpactAnalysis = async () => {
+    if (!detail) return;
+    setGovBusy(true);
+    try {
+      setImpact(await service.analyzeEcnImpact(detail.id));
+      toast.success('تم تحليل الأثر الكامل وحفظه — أصبح الاعتماد ممكنًا.');
+    } catch (e: any) { toast.error(e?.message || 'تعذر تحليل الأثر.'); }
+    finally { setGovBusy(false); }
+  };
+
+  const signDepartment = async (decision: 'APPROVED' | 'REJECTED') => {
+    if (!detail) return;
+    setGovBusy(true);
+    try {
+      setApprovals(await service.signEcnApproval(detail.id, { department: govDept, decision, note: govNote.trim() || undefined }));
+      setGovNote('');
+      toast.success(decision === 'APPROVED' ? 'تم تسجيل موافقة القسم.' : 'تم تسجيل اعتراض القسم.');
+    } catch (e: any) { toast.error(e?.message || 'تعذر تسجيل قرار القسم.'); }
+    finally { setGovBusy(false); }
+  };
+
+  const runRollback = async () => {
+    if (!detail) return;
+    setGovBusy(true);
+    try {
+      await service.rollbackEcn(detail.id, rollbackNote);
+      toast.success('تم التراجع عن تنفيذ التغيير (بضوابط).');
+      setRollbackNote('');
+      openDetail(detail.id);
+      void load();
+    } catch (e: any) { toast.error(e?.message || 'تعذر التراجع.'); }
+    finally { setGovBusy(false); }
   };
 
   /* ── أعمدة الجدول ───────────────────────────────────────────────────── */
@@ -651,6 +701,66 @@ export const EngineeringChangePage: React.FC = () => {
                         {line.note && <span className="text-muted">· {line.note}</span>}
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-line bg-surface p-3 text-xs">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold">تحليل الأثر والاعتمادات</h4>
+                  <button type="button" disabled={govBusy} onClick={runImpactAnalysis} className="rounded bg-primary px-2 py-1 text-[11px] font-bold text-white disabled:opacity-50">تحليل الأثر الآن</button>
+                </div>
+                {!impact ? (
+                  <p className="rounded bg-warning-soft px-2 py-1 text-[11px] font-bold text-warning">لا يوجد تحليل أثر محفوظ — لا يمكن اعتماد الملف قبل ظهور القائمة الكاملة للعناصر المتأثرة (المنتجات، الأوامر، المخزون، الموردون).</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] text-muted">آخر تحليل: {String(impact.computedAt).slice(0, 16).replace('T', ' ')} · بصمة {impact.impactHash}</p>
+                    <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+                      {([
+                        ['المنتجات', impact.payload.affectedProducts?.length],
+                        ['قوائم المواد', impact.payload.affectedBoms?.length],
+                        ['المسارات', impact.payload.affectedRoutes?.length],
+                        ['تعليمات التشغيل', impact.payload.affectedWorkInstructions?.length],
+                        ['مواصفات الجودة', impact.payload.affectedQualitySpecs?.length],
+                        ['الماكينات/القوالب', impact.payload.affectedMachines?.length],
+                        ['المواد', impact.payload.affectedMaterials?.length],
+                        ['الموردون', impact.payload.affectedSuppliers?.length],
+                        ['أوامر مفتوحة', impact.payload.openProductionOrders?.length],
+                        ['المخزون', impact.payload.inventory?.productStock],
+                        ['قيمة WIP', impact.payload.inventory?.wipValue],
+                        ['أثر التكلفة', impact.payload.analysis?.costDelta],
+                      ] as Array<[string, number | undefined]>).map(([label, value]) => (
+                        <div key={label} className="rounded border border-line bg-surface-muted/40 px-1.5 py-1">
+                          <span className="block text-[9px] text-muted">{label}</span><b>{value ?? 0}</b>
+                        </div>
+                      ))}
+                    </div>
+                    {(impact.payload.affectedSuppliers?.length ?? 0) > 0 && <p className="text-[10px] text-muted">موردون متأثرون: {impact.payload.affectedSuppliers.map((s: any) => s.name).join('، ')}</p>}
+                    {(impact.payload.openProductionOrders?.length ?? 0) > 0 && <p className="text-[10px] text-muted">أوامر إنتاج مفتوحة متأثرة: {impact.payload.openProductionOrders.map((o: any) => o.name).slice(0, 8).join('، ')}</p>}
+                  </div>
+                )}
+                <div className="mt-2 border-t border-line pt-2">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <span className="font-bold">اعتمادات الأقسام:</span>
+                    {(['TECHNICAL', 'PRODUCTION', 'QUALITY', 'PURCHASING'] as const).map((dept) => {
+                      const row = approvals.find((a) => a.department === dept);
+                      const label = dept === 'TECHNICAL' ? 'فني' : dept === 'PRODUCTION' ? 'إنتاج' : dept === 'QUALITY' ? 'جودة' : 'مشتريات';
+                      return <span key={dept} className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${row?.decision === 'APPROVED' ? 'bg-success-soft text-success' : row?.decision === 'REJECTED' ? 'bg-danger-soft text-danger' : 'bg-surface-sunken text-muted'}`}>{label}: {row?.decision === 'APPROVED' ? 'موافق' : row?.decision === 'REJECTED' ? 'معترض' : 'لم يوقّع'}</span>;
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <select value={govDept} onChange={(e) => setGovDept(e.target.value as typeof govDept)} className="rounded border border-line px-1.5 py-1 text-[11px]">
+                      <option value="TECHNICAL">فني</option><option value="PRODUCTION">إنتاج</option><option value="QUALITY">جودة</option><option value="PURCHASING">مشتريات</option>
+                    </select>
+                    <input value={govNote} onChange={(e) => setGovNote(e.target.value)} placeholder="ملاحظة القسم (إلزامية عند الاعتراض)" className="min-w-[180px] flex-1 rounded border border-line px-1.5 py-1 text-[11px]" />
+                    <button type="button" disabled={govBusy} onClick={() => signDepartment('APPROVED')} className="rounded bg-success-soft px-2 py-1 text-[11px] font-bold text-success disabled:opacity-50">موافقة</button>
+                    <button type="button" disabled={govBusy} onClick={() => signDepartment('REJECTED')} className="rounded bg-danger-soft px-2 py-1 text-[11px] font-bold text-danger disabled:opacity-50">اعتراض</button>
+                  </div>
+                </div>
+                {detail.status === 'IMPLEMENTED' && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2">
+                    <input value={rollbackNote} onChange={(e) => setRollbackNote(e.target.value)} placeholder="مبرر التراجع (إلزامي)" className="min-w-[200px] flex-1 rounded border border-line px-1.5 py-1 text-[11px]" />
+                    <button type="button" disabled={govBusy || !rollbackNote.trim()} onClick={runRollback} className="rounded bg-danger-soft px-2 py-1 text-[11px] font-bold text-danger disabled:opacity-50">تراجع عن التنفيذ</button>
                   </div>
                 )}
               </div>

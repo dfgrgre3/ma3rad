@@ -5,6 +5,9 @@ import { Modal } from '../../../../components/ui/Modal';
 import { Wrench, Plus } from 'lucide-react';
 import type { TabProps } from './OverviewTab';
 import { usePermission } from '../../../../hooks/domains/auth/usePermission';
+import { MaintenanceControlPanel } from './maintenance/MaintenanceControlPanel';
+import { SourceGate } from '../ManufacturingSource';
+import { nextSubmitKey, resetSubmitKey } from '../../../../utils/manufacturing/submitKey';
 
 const TYPES = [
   { value: 'PREVENTIVE', label: 'وقائية' },
@@ -18,7 +21,7 @@ const STATUSES = [
   { value: 'CANCELLED', label: 'ملغاة' },
 ];
 
-export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast }) => {
+export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, siteId, loadState }) => {
   const navigate = useNavigate();
   const can = usePermission();
   const canMaintenance = canManage || can('manufacturing.maintenance.manage');
@@ -27,11 +30,14 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
   const [downModal, setDownModal] = useState(false);
   const [downForm, setDownForm] = useState({ workCenterId: '', minutes: '30', reason: '' });
   const [downBusy, setDownBusy] = useState(false);
+  const maintenanceKeyRef = React.useRef('');
+  const downtimeKeyRef = React.useRef('');
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
       await service.createMaintenance({
+        idempotencyKey: nextSubmitKey(maintenanceKeyRef),
         workCenterId: form.workCenterId || undefined,
         equipmentName: form.equipmentName,
         maintenanceType: form.maintenanceType as any,
@@ -41,6 +47,7 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
         branchId: form.branchId || undefined,
       });
       setForm({ workCenterId: '', equipmentName: '', maintenanceType: 'PREVENTIVE', scheduledDate: '', recurrenceDays: '', notes: '', branchId: '' });
+      resetSubmitKey(maintenanceKeyRef);
       toast.success('تم جدولة الصيانة.');
       reload();
     } catch (error: any) {
@@ -73,10 +80,12 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
     setDownBusy(true);
     try {
       await service.recordDowntime({
+        idempotencyKey: nextSubmitKey(downtimeKeyRef),
         workCenterId: downForm.workCenterId || undefined,
         minutes,
         reason: downForm.reason || undefined,
       });
+      resetSubmitKey(downtimeKeyRef);
       toast.success('تم تسجيل التوقف.');
       setDownModal(false);
       setDownForm({ workCenterId: '', minutes: '30', reason: '' });
@@ -105,12 +114,15 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
           {alerts.dueSoon.length > 0 && <div className={alerts.overdue.length > 0 ? 'mt-1' : 'font-bold'}>{alerts.dueSoon.length} صيانة وقائية خلال 7 أيام: {alerts.dueSoon.map((r) => `${r.equipmentName} (${r.scheduledDate})`).join('، ')}</div>}
         </div>
       )}
+      <MaintenanceControlPanel service={service} data={data} reload={reload} canManage={canManage} toast={toast} canMaintenance={canMaintenance} siteId={siteId} />
+
       <div className="grid gap-3 lg:grid-cols-3">
       <div className="lg:col-span-2">
         <div className="mb-2 flex items-center gap-2">
           <Wrench className="h-4 w-4 text-primary" />
           <h3 className="text-sm font-black text-ink">سجلات الصيانة</h3>
         </div>
+        <SourceGate loadState={loadState} sources={['maintenance', 'workCenters']} compact>
         <DataTable
           ariaLabel="سجلات الصيانة"
           rows={data.maintenance}
@@ -149,6 +161,7 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
           ]}
           emptyTitle="لا توجد سجلات صيانة."
         />
+        </SourceGate>
       </div>
 
       <div className="rounded-xl border border-line bg-surface p-3">
@@ -163,20 +176,22 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
             </button>
           )}
         </div>
+        <SourceGate loadState={loadState} sources={['downtime']} compact>
         <DataTable
           ariaLabel="توقفات الإنتاج"
           rows={data.downtime || []}
           rowKey={(row) => row.id}
           dense
           columns={[
-            { key: 'wc', header: 'مركز العمل', render: (row) => row.work_center_name || row.workCenterName || '—' },
-            { key: 'order', header: 'أمر الإنتاج', render: (row) => <span className="font-mono text-xs">{row.order_number || row.orderNumber || '—'}</span> },
+            { key: 'wc', header: 'مركز العمل', render: (row) => row.workCenterName || '—' },
+            { key: 'order', header: 'أمر الإنتاج', render: (row) => <span className="font-mono text-xs">{row.orderNumber || '—'}</span> },
             { key: 'minutes', header: 'الدقائق', render: (row) => row.minutes },
             { key: 'reason', header: 'السبب', render: (row) => row.reason || '—' },
-            { key: 'at', header: 'التاريخ', render: (row) => (row.created_at || row.createdAt || '').slice(0, 16).replace('T', ' ') },
+            { key: 'at', header: 'التاريخ', render: (row) => (row.createdAt || '').slice(0, 16).replace('T', ' ') },
           ]}
           emptyTitle="لا توجد توقفات مسجلة."
         />
+        </SourceGate>
       </div>
 
       {canMaintenance && (

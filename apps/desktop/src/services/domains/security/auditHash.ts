@@ -22,6 +22,10 @@ export function computeAuditRecordHash(input: {
   /** Committed to the hash only when present, so rows written before migration 399 still verify. */
   branchId?: string | null;
   deviceCode?: string | null;
+  /** Committed only when present (migration 510), so older rows keep their digest. */
+  entityType?: string | null;
+  approvalReference?: string | null;
+  siteId?: string | null;
 }): string {
   const payload = [
     input.prevHash,
@@ -35,6 +39,9 @@ export function computeAuditRecordHash(input: {
     input.newValues ?? '',
     input.createdAt,
     ...(input.branchId || input.deviceCode ? [input.branchId ?? '', input.deviceCode ?? ''] : []),
+    ...(input.entityType || input.approvalReference || input.siteId
+      ? [input.entityType ?? '', input.approvalReference ?? '', input.siteId ?? '']
+      : []),
   ].join('|');
   return crypto.createHash('sha256').update(payload).digest('hex');
 }

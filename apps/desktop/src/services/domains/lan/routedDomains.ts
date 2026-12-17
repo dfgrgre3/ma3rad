@@ -127,7 +127,7 @@ export const branchDomain = defineRoutedDomain('branches', 'branch', () => new B
   'assignWarehouseToBranch', 'removeWarehouseFromBranch', 'assignUserToBranch', 'removeUserFromBranch', 'setUserBranchScope',
 ] as const);
 export const siteDomain = defineRoutedDomain('sites', 'site', () => new SiteService(), [
-  'createSite', 'updateSite', 'setSiteActive',
+  'createSite', 'updateSite', 'setSiteActive', 'setFactoryStatus', 'saveCalendarException', 'deleteCalendarException', 'createFactoryFromTemplate', 'deleteFactory',
 ] as const);
 export const sodDomain = defineRoutedDomain('sod', 'sod', () => new SegregationOfDutiesService(), [
   'setRule', 'applyRecommendedPreset', 'reviewEvent',
@@ -164,7 +164,8 @@ export const availabilityDomain = defineRoutedDomain('availability', 'availabili
 
 /** Manufacturing order close/reopen (the rest of manufacturing is routed via manufacturingLanOps). */
 export const productionCloseDomain = defineRoutedDomain('productionClose', 'production_order', () => new ProductionCloseService(), [
-  'closeOrder', 'reopenOrder',
+  'closeOrder', 'reopenOrder', 'saveCloseChecklist', 'deactivateCloseChecklist',
+  'requestReopenOrder', 'approveReopenOrder', 'saveClosureReport',
 ] as const, ['closeOrder']);
 
 /** Approvals, documents and contracts. */

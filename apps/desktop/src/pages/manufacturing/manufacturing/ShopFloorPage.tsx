@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Factory, Loader2, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
-import { ManufacturingService } from '../../../services/domains/manufacturing/ManufacturingService';
-import { createRoutedManufacturingService, type RoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
+import { createRoutedManufacturingService } from '../../../services/domains/manufacturing/manufacturingLanOps';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
+import { ProductService } from '../../../services/domains/products/ProductService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
 import { ShopFloorTab } from './tabs/ShopFloorTab';
@@ -33,8 +33,13 @@ export const ShopFloorPage: React.FC = () => {
       setData({
         ...EMPTY_DATA,
         productionFloor: service.getProductionFloor(siteId),
+        workCenters: service.getWorkCenters(undefined, siteId),
+        products: (() => { try { return new ProductService().getAllProducts(); } catch { return []; } })(),
         employees: (() => { try { return EmployeeService.getAll(); } catch { return []; } })(),
         defectCodes: service.getDefectCodes(true),
+        hseIncidents: (() => { try { return service.getHseIncidents({ siteId }); } catch { return []; } })(),
+        hsePermitAlerts: (() => { try { return service.getHsePermitAlerts(7, siteId); } catch { return { expiring: [], expired: [] }; } })(),
+        maintenanceAlerts: (() => { try { return service.getMaintenanceAlerts(7, siteId); } catch { return { overdue: [], dueSoon: [] }; } })(),
       });
     } catch (error: any) {
       toast.error(error?.message || 'تعذر تحميل بيانات أرضية الإنتاج.');

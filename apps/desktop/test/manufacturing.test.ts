@@ -196,6 +196,140 @@ test('batch records and serial assembly genealogy are recorded', async () => {
   assert.equal(serialDetails?.components[0].stationName, 'Station 1');
 });
 
+test('batch release is blocked by recipe parameter limits and missing required readings', async () => {
+  await boot();
+  const service = new ManufacturingService();
+  const product = createProduct('Gated batch product');
+  const component = createProduct('Gated batch component');
+  const recipe = await service.createRecipe({
+    code: 'RECIPE-GATE-001',
+    name: 'Gated recipe',
+    productId: product,
+    version: '1.0',
+    items: [{ componentProductId: component, quantity: 1 }],
+    parameters: [
+      { phaseName: 'Mixing', parameterName: 'Temperature', minValue: 60, maxValue: 80, unit: 'C', required: true },
+      { phaseName: 'Mixing', parameterName: 'Humidity', minValue: null, maxValue: null, unit: '%', required: false },
+    ],
+  });
+  assert.equal(recipe.parameters.length, 2);
+  assert.equal(recipe.parameters[0].maxValue, 80);
+  await service.activateRecipe(recipe.id);
+  const bom = await service.createBom({ productId: product, name: 'Gated BOM', items: [{ componentProductId: component, quantity: 1 }] });
+  service.activateBom(bom.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10 });
+
+  // Out-of-range reading: recorded as evidence and opens a deviation; RELEASE must be blocked.
+  const hot = await service.createBatchRecord({
+    batchNumber: 'BATCH-GATE-HOT', productionOrderId: order.id, productId: product,
+    recipeId: recipe.id, expectedYield: 10,
+  });
+  await service.recordBatchReading({ batchId: hot.id, phaseName: 'Mixing', parameterName: 'Temperature', numericValue: 95, unit: 'C' });
+  const hotDeviations = service.getBatchDeviations(hot.id);
+  assert.equal(hotDeviations.length, 1);
+  assert.equal(hotDeviations[0].status, 'OPEN');
+  assert.match(hotDeviations[0].reason, /أعلى من الحد الأقصى/);
+  await assert.rejects(
+    service.closeBatchRecord(hot.id, { status: 'RELEASED', actualYield: 9 }),
+    /انحراف عن حدود وصفة التصنيع/,
+  );
+  // Signing off the deviation requires a justification, and an ACCEPTED waiver
+  // unblocks the release (the reading stays out of range but is documented).
+  await assert.rejects(
+    service.resolveBatchDeviation(hotDeviations[0].id, { status: 'ACCEPTED', note: ' ' }),
+    /مبرر/,
+  );
+  await service.resolveBatchDeviation(hotDeviations[0].id, { status: 'ACCEPTED', note: 'اعتماد المختبر للقراءة المرتفعة' });
+  assert.equal(service.getBatchDeviations(hot.id)[0].status, 'ACCEPTED');
+  const releasedHot = await service.closeBatchRecord(hot.id, { status: 'RELEASED', actualYield: 9 });
+  assert.equal(releasedHot.status, 'RELEASED');
+
+  // Missing required reading: RELEASE must be blocked too.
+  const empty = await service.createBatchRecord({
+    batchNumber: 'BATCH-GATE-EMPTY', productionOrderId: order.id, productId: product,
+    recipeId: recipe.id, expectedYield: 10,
+  });
+  await assert.rejects(
+    service.closeBatchRecord(empty.id, { status: 'RELEASED', actualYield: 9 }),
+    /قراءة مطلوبة غير مسجلة/,
+  );
+
+  // Phase sequencing: a later required phase cannot be read before an earlier one.
+  const seqRecipe = await service.createRecipe({
+    code: 'RECIPE-SEQ-001',
+    name: 'Sequence recipe',
+    productId: product,
+    parameters: [
+      { phaseName: 'Phase A', parameterName: 'Temp', minValue: null, maxValue: null, unit: null, required: true },
+      { phaseName: 'Phase B', parameterName: 'Pressure', minValue: null, maxValue: null, unit: null, required: true },
+    ],
+  });
+  await service.activateRecipe(seqRecipe.id);
+  const seqBatch = await service.createBatchRecord({
+    batchNumber: 'BATCH-SEQ-001', productionOrderId: order.id, productId: product,
+    recipeId: seqRecipe.id, expectedYield: 1,
+  });
+  await assert.rejects(
+    service.recordBatchReading({ batchId: seqBatch.id, phaseName: 'Phase B', parameterName: 'Pressure', numericValue: 5 }),
+    /قبل القراءة المطلوبة/,
+  );
+  await service.recordBatchReading({ batchId: seqBatch.id, phaseName: 'Phase A', parameterName: 'Temp', numericValue: 70 });
+  await service.recordBatchReading({ batchId: seqBatch.id, phaseName: 'Phase B', parameterName: 'Pressure', numericValue: 5 });
+  assert.equal(service.getBatchRecord(seqBatch.id)!.readings.length, 2);
+
+  // In-range reading releases normally.
+  const ok = await service.createBatchRecord({
+    batchNumber: 'BATCH-GATE-OK', productionOrderId: order.id, productId: product,
+    recipeId: recipe.id, expectedYield: 10,
+  });
+  await service.recordBatchReading({ batchId: ok.id, phaseName: 'Mixing', parameterName: 'Temperature', numericValue: 72, unit: 'C' });
+  const released = await service.closeBatchRecord(ok.id, { status: 'RELEASED', actualYield: 9.5 });
+  assert.equal(released.status, 'RELEASED');
+});
+
+test('genealogy investigation links sibling batches, shared component lots and open deviations', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const product = createProduct('Investigation product');
+  const component = createProduct('Investigation component');
+  const recipe = await service.createRecipe({
+    code: 'RECIPE-INV-001',
+    name: 'Investigation recipe',
+    productId: product,
+    items: [{ componentProductId: component, quantity: 1 }],
+    parameters: [{ phaseName: 'Kiln', parameterName: 'Temp', minValue: 10, maxValue: 20, unit: 'C', required: true }],
+  });
+  await service.activateRecipe(recipe.id);
+  const bom = await service.createBom({ productId: product, name: 'Investigation BOM', items: [{ componentProductId: component, quantity: 1 }] });
+  service.activateBom(bom.id);
+  const order = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 10 });
+  const otherOrder = await service.createProductionOrder({ productId: product, bomId: bom.id, quantity: 5 });
+  const batch = await service.createBatchRecord({ batchNumber: 'BATCH-INV-A', productionOrderId: order.id, productId: product, recipeId: recipe.id, expectedYield: 10 });
+  await service.addBatchGenealogy({ batchId: batch.id, componentProductId: component, componentBatchId: 'RAW-LOT-SHARED', quantity: 5 });
+  const otherBatch = await service.createBatchRecord({ batchNumber: 'BATCH-INV-B', productionOrderId: otherOrder.id, productId: product, recipeId: recipe.id, expectedYield: 5 });
+  await service.addBatchGenealogy({ batchId: otherBatch.id, componentProductId: component, componentBatchId: 'RAW-LOT-SHARED', quantity: 3 });
+  await service.recordBatchReading({ batchId: batch.id, phaseName: 'Kiln', parameterName: 'Temp', numericValue: 30, unit: 'C' });
+  db.run(
+    `INSERT INTO qms_nonconformances (id, code, item_name, production_order_id, product_id, severity, status, branch_id, description)
+     VALUES ('nc_inv_1', 'NC-INV-1', 'Investigation item', ?, ?, 'HIGH', 'OPEN', 'br_main', 'test')`,
+    [order.id, product]);
+
+  const investigation = service.investigateGenealogy({ orderId: order.id });
+  assert.equal(investigation.order.id, order.id);
+  assert.equal(investigation.batches.length, 1);
+  assert.equal(investigation.deviations.open, 1);
+  assert.equal(investigation.nonconformances.length, 1);
+  assert.ok(investigation.findings.some((finding) => finding.includes('عدم مطابقة')));
+  assert.ok(investigation.affectedBatches.some((row) => row.batchId === otherBatch.id && row.sharedComponentBatchId === 'RAW-LOT-SHARED'));
+  assert.ok(investigation.findings.some((finding) => finding.includes('انحراف')));
+
+  const byBatch = service.investigateGenealogy({ batchId: batch.id });
+  assert.equal(byBatch.seed.kind, 'BATCH');
+  assert.equal(byBatch.order.id, order.id);
+
+  assert.throws(() => service.investigateGenealogy({}), /حدد أمر إنتاج/);
+});
+
 test('BOM lifecycle requires components and activation', async () => {
   await boot();
   const service = new ManufacturingService();
@@ -1420,4 +1554,27 @@ test('factory comparison aggregates completed-month orders in one query per site
     db.query = originalQuery;
     dom.window.close();
   }
+});
+
+test('production order creation is idempotent for a repeated submit key', async () => {
+  await boot();
+  const service = new ManufacturingService();
+  const product = createProduct('Idempotent good');
+  const component = createProduct('Idempotent component');
+  const bom = await service.createBom({
+    productId: product,
+    name: 'Idempotent BOM',
+    items: [{ componentProductId: component, quantity: 1 }],
+  });
+  service.activateBom(bom.id);
+
+  const input = { productId: product, bomId: bom.id, quantity: 1, idempotencyKey: 'double-submit-1' };
+  const first = await service.createProductionOrder(input);
+  const second = await service.createProductionOrder(input);
+
+  assert.equal(second.id, first.id, 'the retried submit returns the same order');
+  const count = DatabaseManager.getInstance().query<{ c: number }>(
+    'SELECT COUNT(*) AS c FROM production_orders WHERE idempotency_key = ?', ['double-submit-1'],
+  )[0].c;
+  assert.equal(Number(count), 1, 'only one order exists for the key');
 });

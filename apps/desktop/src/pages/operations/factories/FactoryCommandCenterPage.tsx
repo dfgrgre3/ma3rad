@@ -14,13 +14,17 @@ import {
   Gauge,
   Info,
   Package,
+  Loader2,
   RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
+  Siren,
   Timer,
   TrendingUp,
+  UserCheck,
   Wallet,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -55,6 +59,30 @@ import {
 } from '../../../services/domains/operations/FactoryOperationsService';
 import { localDateString } from '../../../utils/shared/date';
 import { useAutoRefresh } from '../../restaurant/shared/useAutoRefresh';
+import { PermissionService } from '../../../services/domains/auth/PermissionService';
+import { AuthService } from '../../../services/domains/auth/AuthService';
+import {
+  FactoryIncidentService,
+  type CrisisBoard,
+  type FactoryIncident,
+  type IncidentImpact,
+  type IncidentStatus,
+  type IncidentTimelineEvent,
+  type MachineConnectivityRow,
+  type SlaMetrics,
+} from '../../../services/domains/operations/FactoryIncidentService';
+
+const ACTIVE_INCIDENT_STATUSES: IncidentStatus[] = ['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS'];
+
+const INCIDENT_STATUS_LABEL: Record<IncidentStatus, string> = {
+  OPEN: 'مفتوح', ACKNOWLEDGED: 'مُقر', IN_PROGRESS: 'قيد المعالجة', RESOLVED: 'محلول', CLOSED: 'مغلق',
+};
+
+const minsLabel = (minutes: number | null): string => {
+  if (minutes === null) return '—';
+  if (Math.abs(minutes) >= 60) return `${Math.round(minutes / 6) / 10} ساعة`;
+  return `${Math.round(minutes)} دقيقة`;
+};
 
 /* ------------------------------------------------------------------ */
 /*  ثوابت العرض                                                        */
@@ -158,6 +186,8 @@ export const FactoryCommandCenterPage: React.FC = () => {
   const toast = useToast();
   const svc = useMemo(() => new FactoryOperationsService(), []);
   const siteService = useMemo(() => new SiteService(), []);
+  const incidentService = useMemo(() => new FactoryIncidentService(), []);
+  const canManageIncidents = PermissionService.can(AuthService.getCurrentUser(), 'ui.branches.factory_command_center.manage');
   const [searchParams] = useSearchParams();
 
   const [days, setDays] = useState<DayOption>(() => {
@@ -185,6 +215,21 @@ export const FactoryCommandCenterPage: React.FC = () => {
 
   const [sortKey, setSortKey] = useState<SortKey>('lateOrders');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  /* ----- Incident board, SLA, connectivity and crisis mode ----- */
+  const [incidents, setIncidents] = useState<FactoryIncident[]>([]);
+  const [sla, setSla] = useState<SlaMetrics | null>(null);
+  const [connectivity, setConnectivity] = useState<{ rows: MachineConnectivityRow[]; offline: number; stale: number } | null>(null);
+  const [crisisBoard, setCrisisBoard] = useState<CrisisBoard | null>(null);
+  const [crisisMode, setCrisisMode] = useState(false);
+  const [incidentFilter, setIncidentFilter] = useState<{ severity: '' | FactoryAlertSeverity; category: string; owner: string; minAge: '' | '1' | '4' | '24'; search: string }>({
+    severity: '', category: '', owner: '', minAge: '', search: '',
+  });
+  const [selectedIncident, setSelectedIncident] = useState<FactoryIncident | null>(null);
+  const [incidentEvents, setIncidentEvents] = useState<IncidentTimelineEvent[]>([]);
+  const [incidentImpact, setIncidentImpact] = useState<IncidentImpact | null>(null);
+  const [incidentAction, setIncidentAction] = useState<{ incident: FactoryIncident; mode: 'ack' | 'assign' | 'contain' | 'recover' | 'resolve'; assignedTo: string; team: string; notes: string } | null>(null);
+  const [incidentSaving, setIncidentSaving] = useState(false);
 
   const scope = useMemo<FactoryOpsScope>(() => {
     const base: FactoryOpsScope = { companyId: companyId || undefined };
@@ -256,6 +301,63 @@ export const FactoryCommandCenterPage: React.FC = () => {
 
   /* ----- تحديث تلقائي اختياري (مراقبة مستمرة للمصانع الضخمة) ----- */
   const { autoRefresh, setAutoRefresh } = useAutoRefresh(load, 60_000, false);
+
+  /* ----- Incident board: sync alerts into persisted incidents, SLA, connectivity, crisis ----- */
+  const loadIncidents = useCallback(() => {
+    try {
+      incidentService.syncFromAlerts(scope);
+      setIncidents(incidentService.listIncidents({
+        status: 'ACTIVE',
+        siteId: searchParams.get('site') || undefined,
+        severity: incidentFilter.severity || undefined,
+        category: incidentFilter.category || undefined,
+        assignedTo: incidentFilter.owner.trim() || undefined,
+        minAgeHours: incidentFilter.minAge ? Number(incidentFilter.minAge) : undefined,
+        search: incidentFilter.search.trim() || undefined,
+      }));
+      setSla(incidentService.getSlaMetrics(scope));
+      setConnectivity(incidentService.getMachineConnectivity(scope));
+      setCrisisBoard(incidentService.getCrisisBoard(scope));
+    } catch (e) {
+      toast.error('تعذر تحميل لوحة الحوادث', e instanceof Error ? e.message : String(e));
+    }
+  }, [incidentService, scope, incidentFilter, searchParams, toast]);
+
+  useEffect(() => { loadIncidents(); }, [loadIncidents]);
+
+  const openIncident = useCallback((incident: FactoryIncident) => {
+    setSelectedIncident(incident);
+    try { setIncidentEvents(incidentService.getTimeline(incident.id)); } catch { setIncidentEvents([]); }
+    try { setIncidentImpact(incidentService.getImpact(incident)); } catch { setIncidentImpact(null); }
+  }, [incidentService]);
+
+  const submitIncidentAction = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!incidentAction) return;
+    setIncidentSaving(true);
+    try {
+      const { incident, mode, assignedTo, team, notes } = incidentAction;
+      if (mode === 'ack') incidentService.acknowledge(incident.id, { assignedTo, assignedTeam: team, notes });
+      else if (mode === 'assign') incidentService.assign(incident.id, { assignedTo, assignedTeam: team, notes });
+      else if (mode === 'contain') incidentService.startContainment(incident.id, notes);
+      else if (mode === 'recover') incidentService.recordRecovery(incident.id, notes);
+      else incidentService.resolve(incident.id, notes);
+      toast.success('تم تنفيذ الإجراء على الحادث');
+      setIncidentAction(null);
+      loadIncidents();
+      if (selectedIncident?.id === incident.id) {
+        const refreshed = incidentService.getIncident(incident.id);
+        if (refreshed) openIncident(refreshed);
+      }
+    } catch (e) {
+      toast.error('تعذر تنفيذ الإجراء', e instanceof Error ? e.message : String(e));
+    } finally {
+      setIncidentSaving(false);
+    }
+  };
+
+  const incidentActionModal = (mode: 'ack' | 'assign' | 'contain' | 'recover' | 'resolve', incident: FactoryIncident, presetTeam = '') =>
+    setIncidentAction({ incident, mode, assignedTo: incident.assignedTo ?? '', team: presetTeam || incident.assignedTeam || '', notes: '' });
 
   /* ----- الشركات المتاحة للفلترة (من الشجرة أو من الملخصات) ----- */
   const companyOptions = useMemo(() => {
@@ -453,13 +555,42 @@ export const FactoryCommandCenterPage: React.FC = () => {
               scrapQty: point.scrapQty,
             })),
           },
+          {
+            name: 'الحوادث',
+            columns: [
+              { key: 'severity', label: 'الخطورة' }, { key: 'title', label: 'العنوان' },
+              { key: 'site', label: 'المصنع' }, { key: 'category', label: 'النوع' },
+              { key: 'status', label: 'الحالة' }, { key: 'assignee', label: 'المسؤول' },
+              { key: 'occurrences', label: 'التكرار' }, { key: 'slaDueAt', label: 'SLA حتى' },
+              { key: 'escalated', label: 'مصعّد' },
+            ],
+            rows: incidents.map((inc) => ({
+              severity: SEVERITY_META[inc.severity]?.label ?? inc.severity, title: inc.title,
+              site: inc.siteName ?? '', category: categoryLabel(inc.category),
+              status: INCIDENT_STATUS_LABEL[inc.status], assignee: inc.assignedTo || inc.assignedTeam || '',
+              occurrences: inc.occurrences, slaDueAt: inc.slaDueAt ?? '', escalated: inc.escalatedAt ? 'نعم' : 'لا',
+            })),
+          },
+          {
+            name: 'اتصال الماكينات',
+            columns: [
+              { key: 'name', label: 'الماكينة' }, { key: 'line', label: 'الخط' },
+              { key: 'status', label: 'الحالة' }, { key: 'lastSeenAt', label: 'آخر ظهور' },
+              { key: 'minutesSince', label: 'منذ (دقيقة)' }, { key: 'telemetryDelay', label: 'تأخر القياسات (دقيقة)' },
+            ],
+            rows: (connectivity?.rows ?? []).map((row) => ({
+              name: row.name + (row.code ? ` (${row.code})` : ''), line: row.lineName ?? '',
+              status: row.machineStatus ?? '', lastSeenAt: row.lastSeenAt ?? '',
+              minutesSince: row.minutesSince ?? '', telemetryDelay: row.telemetryDelayMinutes ?? '',
+            })),
+          },
         ],
       });
       toast.success('تم تصدير تقرير المصانع بصيغة Excel.');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذر تصدير تقرير Excel.');
     }
-  }, [totals, rangeLabel, sortedPlants, alerts, trend, toast]);
+  }, [totals, rangeLabel, sortedPlants, alerts, trend, incidents, connectivity, toast]);
 
   /* ----- أعمدة جدول المقارنة ----- */
   const sortHeader = (label: React.ReactNode, key: SortKey) => (
@@ -689,6 +820,15 @@ export const FactoryCommandCenterPage: React.FC = () => {
               title="تحديث تلقائي كل دقيقة أثناء فتح الصفحة"
             >
               تلقائي {autoRefresh ? 'مفعّل' : 'متوقف'}
+            </Button>
+            <Button
+              variant={crisisMode ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setCrisisMode((value) => !value)}
+              aria-pressed={crisisMode}
+              leadingIcon={<Siren className="h-3.5 w-3.5" />}
+            >
+              وضع الأزمات {crisisMode ? 'مفعّل' : ''}
             </Button>
             <Button
               variant="secondary"
@@ -1096,7 +1236,277 @@ export const FactoryCommandCenterPage: React.FC = () => {
               );
             })}
           </section>
+
+          {/* وضع الأزمات */}
+          {crisisMode && crisisBoard && (
+            <section aria-label="وضع الأزمات" className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <Card padding="sm" className="border-danger-border">
+                <CardHeader title="المصانع المتأثرة" icon={<Factory className="h-4 w-4 text-danger" />} description={`${crisisBoard.affectedPlants.length} مصنع · ${crisisBoard.criticalIncidents.length} حادث حرج`} />
+                {crisisBoard.affectedPlants.length === 0 ? <p className="p-2 text-xs text-muted">لا مصانع متأثرة حاليًا.</p> : (
+                  <ul className="space-y-1">
+                    {crisisBoard.affectedPlants.map((p) => (
+                      <li key={p.siteId} className="flex items-center justify-between rounded-lg border border-line px-2 py-1.5 text-[11px]">
+                        <span className="font-bold text-ink">{p.name}</span>
+                        <span className={p.critical > 0 ? 'font-black text-danger' : 'text-warning'}>{p.critical > 0 ? `${p.critical} حرج` : ''} · {p.total}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+              <Card padding="sm" className="border-danger-border">
+                <CardHeader title="الحوادث الحرجة" icon={<AlertOctagon className="h-4 w-4 text-danger" />} description={`${crisisBoard.unassigned} بدون مسؤول · ${crisisBoard.escalated} مصعّد`} />
+                {crisisBoard.criticalIncidents.length === 0 ? <p className="p-2 text-xs text-muted">لا حوادث حرجة نشطة.</p> : (
+                  <ul className="space-y-1">
+                    {crisisBoard.criticalIncidents.slice(0, 8).map((inc) => (
+                      <li key={inc.id} className="rounded-lg border border-line px-2 py-1.5 text-[11px]">
+                        <button type="button" onClick={() => openIncident(inc)} className="block w-full text-right font-bold text-ink hover:text-primary">{inc.title}</button>
+                        <div className="mt-0.5 flex items-center justify-between text-[10px] text-muted">
+                          <span>{inc.siteName} · {inc.assignedTo || inc.assignedTeam || 'غير مسند'}</span>
+                          {canManageIncidents && <button type="button" onClick={() => incidentActionModal('assign', inc)} className="font-bold text-primary hover:underline">إسناد</button>}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+              <Card padding="sm">
+                <CardHeader title="الاحتواء الجاري" icon={<Wrench className="h-4 w-4 text-warning" />} description={`${crisisBoard.containment.length} حادث قيد المعالجة`} />
+                {crisisBoard.containment.length === 0 ? <p className="p-2 text-xs text-muted">لا إجراءات احتواء جارية.</p> : (
+                  <ul className="space-y-1">
+                    {crisisBoard.containment.slice(0, 8).map((inc) => (
+                      <li key={inc.id} className="rounded-lg border border-line px-2 py-1.5 text-[11px]">
+                        <button type="button" onClick={() => openIncident(inc)} className="block w-full text-right font-bold text-ink hover:text-primary">{inc.title}</button>
+                        <p className="mt-0.5 line-clamp-2 text-[10px] text-muted">{inc.containedNotes}</p>
+                        {canManageIncidents && <button type="button" onClick={() => incidentActionModal('recover', inc)} className="mt-1 text-[10px] font-bold text-success hover:underline">تسجيل تعافٍ</button>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+              <Card padding="sm">
+                <CardHeader title="التعافي والإغلاق" icon={<ShieldCheck className="h-4 w-4 text-success" />} description={`${crisisBoard.recovery.length} جاهز للحل`} />
+                {crisisBoard.recovery.length === 0 ? <p className="p-2 text-xs text-muted">لا حوادث في مرحلة التعافي.</p> : (
+                  <ul className="space-y-1">
+                    {crisisBoard.recovery.slice(0, 8).map((inc) => (
+                      <li key={inc.id} className="rounded-lg border border-line px-2 py-1.5 text-[11px]">
+                        <button type="button" onClick={() => openIncident(inc)} className="block w-full text-right font-bold text-ink hover:text-primary">{inc.title}</button>
+                        <p className="mt-0.5 line-clamp-2 text-[10px] text-muted">{inc.recoveredNotes}</p>
+                        {canManageIncidents && <button type="button" onClick={() => incidentActionModal('resolve', inc)} className="mt-1 text-[10px] font-bold text-primary hover:underline">حل وإغلاق مبدئي</button>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+            </section>
+          )}
+
+          {/* لوحة الحوادث وSLA */}
+          <Card padding="sm" aria-label="لوحة الحوادث">
+            <CardHeader
+              title={<span className="inline-flex items-center gap-1.5"><Siren className="h-4 w-4 text-danger" /> لوحة الحوادث وSLA</span>}
+              description={`${incidents.length} حادث نشط · متوسط الاستجابة ${minsLabel(sla?.avgResponseMinutes ?? null)} · متوسط الإغلاق ${minsLabel(sla?.avgCloseMinutes ?? null)}`}
+              actions={sla ? (
+                <span className="flex flex-wrap items-center gap-1 text-[10px] font-bold">
+                  <span className="rounded-full bg-danger-soft px-2 py-0.5 text-danger">متأخر SLA: {sla.overdue}</span>
+                  <span className="rounded-full bg-warning-soft px-2 py-0.5 text-warning">مصعّد: {sla.escalated}</span>
+                  <span className="rounded-full bg-success-soft px-2 py-0.5 text-success">محلول: {sla.resolved}</span>
+                </span>
+              ) : undefined}
+            />
+            <div className="mb-2 flex flex-wrap items-end gap-2 border-b border-line pb-2">
+              <label className="flex flex-col gap-1 text-[11px] font-bold text-ink-secondary">الخطورة
+                <select value={incidentFilter.severity} onChange={(e) => setIncidentFilter({ ...incidentFilter, severity: e.target.value as any })} className="ui-input min-h-8 text-xs">
+                  <option value="">الكل</option>
+                  {SEVERITY_ORDER.map((s) => <option key={s} value={s}>{SEVERITY_META[s].label}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] font-bold text-ink-secondary">النوع
+                <select value={incidentFilter.category} onChange={(e) => setIncidentFilter({ ...incidentFilter, category: e.target.value })} className="ui-input min-h-8 text-xs">
+                  <option value="">الكل</option>
+                  {Object.entries(CATEGORY_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] font-bold text-ink-secondary">المدة
+                <select value={incidentFilter.minAge} onChange={(e) => setIncidentFilter({ ...incidentFilter, minAge: e.target.value as any })} className="ui-input min-h-8 text-xs">
+                  <option value="">الكل</option>
+                  <option value="1">أكثر من ساعة</option>
+                  <option value="4">أكثر من 4 ساعات</option>
+                  <option value="24">أكثر من يوم</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] font-bold text-ink-secondary">المسؤول
+                <input value={incidentFilter.owner} onChange={(e) => setIncidentFilter({ ...incidentFilter, owner: e.target.value })} placeholder="اسم الشخص/الفريق" className="ui-input min-h-8 w-36 text-xs" />
+              </label>
+              <label className="flex flex-1 flex-col gap-1 text-[11px] font-bold text-ink-secondary">بحث
+                <input value={incidentFilter.search} onChange={(e) => setIncidentFilter({ ...incidentFilter, search: e.target.value })} placeholder="عنوان، تفاصيل، مصنع..." className="ui-input min-h-8 w-full text-xs" />
+              </label>
+            </div>
+            {incidents.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted">لا توجد حوادث نشطة مطابقة للفلاتر. تُنشأ الحوادث تلقائيًا من تنبيهات المصانع.</p>
+            ) : (
+              <ul className="divide-y divide-line">
+                {incidents.map((inc) => {
+                  const left = inc.slaDueAt ? Math.round((Date.parse(inc.slaDueAt) - Date.now()) / 60_000) : null;
+                  return (
+                    <li key={inc.id} className="flex flex-wrap items-center gap-2 py-2">
+                      <span className={'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ' + SEVERITY_META[inc.severity].badge}>
+                        {SEVERITY_META[inc.severity].icon}{SEVERITY_META[inc.severity].label}
+                      </span>
+                      <button type="button" onClick={() => openIncident(inc)} className="min-w-0 flex-1 text-right">
+                        <span className="block truncate text-xs font-black text-ink hover:text-primary">{inc.title}</span>
+                        <span className="block truncate text-[10px] text-muted">
+                          {inc.siteName} · {categoryLabel(inc.category)} · تكرار {fmtInt(inc.occurrences)} · {INCIDENT_STATUS_LABEL[inc.status]}
+                          {inc.assignedTo ? ` · مسؤول: ${inc.assignedTo}` : inc.assignedTeam ? ` · فريق: ${inc.assignedTeam}` : ' · غير مسند'}
+                        </span>
+                      </button>
+                      <span className={'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ' + (left === null ? 'bg-surface-sunken text-muted' : left < 0 ? 'bg-danger-soft text-danger' : left < 30 ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success')}>
+                        {left === null ? 'SLA —' : left < 0 ? `متأخر ${minsLabel(-left)}` : `متبقٍ ${minsLabel(left)}`}
+                      </span>
+                      {inc.escalatedAt && <span className="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-bold text-danger">مصعّد</span>}
+                      {canManageIncidents && (
+                        <span className="flex shrink-0 items-center gap-1">
+                          {inc.status === 'OPEN' && <button type="button" onClick={() => incidentActionModal('ack', inc)} className="rounded border border-line px-1.5 py-0.5 text-[10px] font-bold text-primary hover:border-primary">إقرار</button>}
+                          <button type="button" onClick={() => incidentActionModal('assign', inc)} className="rounded border border-line px-1.5 py-0.5 text-[10px] font-bold hover:border-primary">إسناد</button>
+                          {inc.status !== 'OPEN' && <button type="button" onClick={() => incidentActionModal('contain', inc)} className="rounded border border-line px-1.5 py-0.5 text-[10px] font-bold text-warning hover:border-warning">احتواء</button>}
+                          <button type="button" onClick={() => incidentActionModal('resolve', inc)} className="rounded border border-line px-1.5 py-0.5 text-[10px] font-bold text-success hover:border-success">حل</button>
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+
+          {/* اتصال الماكينات وتأخر القياسات */}
+          <Card padding="sm" aria-label="اتصال الماكينات">
+            <CardHeader
+              title={<span className="inline-flex items-center gap-1.5"><WifiOff className="h-4 w-4 text-warning" /> اتصال الماكينات وتأخر القياسات</span>}
+              description={connectivity ? `${connectivity.rows.length} ماكينة متصلة بكنترولر · ${connectivity.offline} منقطعة · ${connectivity.stale} بلا إشارة حديثة` : undefined}
+            />
+            {!connectivity || connectivity.rows.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted">لا ماكينات مرتبطة بكنترولر (PLC/SCADA/IoT) في هذا النطاق.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-[11px]">
+                  <thead className="border-b border-line bg-surface-muted text-ink-secondary">
+                    <tr>{['الماكينة', 'الخط', 'الحالة', 'آخر ظهور', 'منذ', 'تأخر القياسات'].map((h) => <th key={h} className="px-2 py-1.5 font-bold">{h}</th>)}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {connectivity.rows.map((row) => (
+                      <tr key={row.workCenterId} className={row.stale ? 'bg-danger-soft/30' : ''}>
+                        <td className="px-2 py-1.5 font-bold text-ink">{row.name}{row.code ? ` (${row.code})` : ''}</td>
+                        <td className="px-2 py-1.5 text-muted">{row.lineName ?? '—'}</td>
+                        <td className="px-2 py-1.5">{row.machineStatus ?? '—'}</td>
+                        <td className="px-2 py-1.5 text-muted">{row.lastSeenAt ? row.lastSeenAt.slice(0, 16).replace('T', ' ') : 'لم تُسجل'}</td>
+                        <td className={`px-2 py-1.5 font-bold ${row.stale ? 'text-danger' : 'text-muted'}`}>{row.minutesSince === null ? '—' : minsLabel(row.minutesSince)}</td>
+                        <td className={`px-2 py-1.5 ${row.telemetryDelayMinutes !== null && row.telemetryDelayMinutes > 60 ? 'font-bold text-warning' : 'text-muted'}`}>{row.telemetryDelayMinutes === null ? '—' : minsLabel(row.telemetryDelayMinutes)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
         </>
+      )}
+
+      {/* Incident drawer: impact + timeline */}
+      {selectedIncident && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-primary/45 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelectedIncident(null); }}>
+          <aside className="h-full w-full max-w-xl space-y-3 overflow-y-auto bg-surface p-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-black text-ink">{selectedIncident.title}</h2>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  {selectedIncident.siteName} · {categoryLabel(selectedIncident.category)} · {INCIDENT_STATUS_LABEL[selectedIncident.status]} · تكرار {fmtInt(selectedIncident.occurrences)}
+                </p>
+                <p className="text-[10px] text-muted">أول ظهور: {selectedIncident.firstSeenAt.slice(0, 16).replace('T', ' ')} · آخر ظهور: {selectedIncident.lastSeenAt.slice(0, 16).replace('T', ' ')} · SLA: {selectedIncident.slaMinutes} دقيقة</p>
+              </div>
+              <button type="button" onClick={() => setSelectedIncident(null)} className="rounded-lg p-1.5 text-muted hover:bg-surface-sunken" aria-label="إغلاق">✕</button>
+            </div>
+            <p className="rounded-xl border border-line bg-surface-muted/50 p-2 text-[11px] text-ink-secondary">{selectedIncident.detail}</p>
+            <div className="flex flex-wrap gap-1">
+              {selectedIncident.href && <Link to={selectedIncident.href} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-primary hover:border-primary">فتح الشاشة المرتبطة</Link>}
+              {canManageIncidents && ACTIVE_INCIDENT_STATUSES.includes(selectedIncident.status) && (
+                <>
+                  <button type="button" onClick={() => incidentActionModal('ack', selectedIncident)} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-primary hover:border-primary">إقرار / إسناد</button>
+                  <button type="button" onClick={() => incidentActionModal('contain', selectedIncident)} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-warning hover:border-warning">تسجيل احتواء</button>
+                  <button type="button" onClick={() => incidentActionModal('recover', selectedIncident)} className="rounded border border-line px-2 py-1 text-[10px] font-bold text-success hover:border-success">تسجيل تعافٍ</button>
+                  <button type="button" onClick={() => incidentActionModal('resolve', selectedIncident)} className="rounded border border-line px-2 py-1 text-[10px] font-bold hover:border-primary">حل</button>
+                </>
+              )}
+            </div>
+
+            {incidentImpact && (
+              <section className="rounded-xl border border-line p-2">
+                <h3 className="mb-1 text-xs font-black text-ink">الأثر على الإنتاج والتسليم والتكلفة</h3>
+                <p className="text-[11px] text-ink-secondary">
+                  الخط: <b>{incidentImpact.lineName ?? '—'}</b> · الماكينات: {incidentImpact.machineNames.join('، ') || '—'} ·
+                  أوامر متأثرة: <b>{incidentImpact.affectedOrders.length}</b> · كمية مخططة: <b>{fmtInt(incidentImpact.plannedQty)}</b> ·
+                  متأخرة: <b className={incidentImpact.lateOrders > 0 ? 'text-danger' : ''}>{incidentImpact.lateOrders}</b> ·
+                  تعرض تكلفة: <b>{fmtInt(incidentImpact.costExposure)}</b> ·
+                  خطر التسليم: <b className={incidentImpact.deliveryRisk === 'HIGH' ? 'text-danger' : incidentImpact.deliveryRisk === 'MEDIUM' ? 'text-warning' : 'text-success'}>{incidentImpact.deliveryRisk}</b>
+                </p>
+                {incidentImpact.affectedOrders.length > 0 && (
+                  <ul className="mt-1 max-h-32 overflow-y-auto text-[10px]">
+                    {incidentImpact.affectedOrders.slice(0, 12).map((o) => (
+                      <li key={o.id} className="flex items-center justify-between border-b border-line py-0.5">
+                        <button type="button" onClick={() => navigate(`/manufacturing/orders/${o.id}`)} className="font-mono font-bold text-primary hover:underline">{o.orderNumber}</button>
+                        <span className="text-muted">{o.productName ?? '—'} · {fmtInt(o.quantity)} · {o.dueDate ?? 'بلا استحقاق'}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            <section className="rounded-xl border border-line p-2">
+              <h3 className="mb-1 text-xs font-black text-ink">الخط الزمني للحادث</h3>
+              {incidentEvents.length === 0 ? <p className="text-[11px] text-muted">لا أحداث مسجلة.</p> : (
+                <ol className="space-y-1.5">
+                  {incidentEvents.map((event) => (
+                    <li key={event.id} className="flex gap-2 text-[11px]">
+                      <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                      <span>
+                        <b className="text-ink">{event.kind}</b> · {event.actorName ?? 'النظام'}
+                        {event.notes ? <span className="block text-muted">{event.notes}</span> : null}
+                        <span className="block text-[9px] text-muted">{event.createdAt.slice(0, 16).replace('T', ' ')}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          </aside>
+        </div>
+      )}
+
+      {/* Incident action modal */}
+      {incidentAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-primary/45 p-3 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setIncidentAction(null); }}>
+          <form onSubmit={submitIncidentAction} className="w-full max-w-md space-y-3 rounded-2xl bg-surface p-5 shadow-2xl">
+            <h2 className="text-sm font-black">
+              {incidentAction.mode === 'ack' ? 'إقرار الحادث وإسناده' : incidentAction.mode === 'assign' ? 'إسناد الحادث' : incidentAction.mode === 'contain' ? 'تسجيل إجراء احتواء' : incidentAction.mode === 'recover' ? 'تسجيل التعافي' : 'حل الحادث'}
+              <span className="block truncate text-[11px] font-normal text-muted">{incidentAction.incident.title}</span>
+            </h2>
+            {(incidentAction.mode === 'ack' || incidentAction.mode === 'assign') && (
+              <>
+                <label className="block"><span className="mb-1 block text-xs font-bold">الشخص المسؤول</span>
+                  <input value={incidentAction.assignedTo} onChange={(e) => setIncidentAction({ ...incidentAction, assignedTo: e.target.value })} className="ui-input w-full text-xs" placeholder="اسم المسؤول" /></label>
+                <label className="block"><span className="mb-1 block text-xs font-bold">الفريق</span>
+                  <input value={incidentAction.team} onChange={(e) => setIncidentAction({ ...incidentAction, team: e.target.value })} className="ui-input w-full text-xs" placeholder="مثال: فريق الصيانة أ" list="factory-teams" />
+                  <datalist id="factory-teams">{(crisisBoard?.maintenanceTeams ?? []).map((t) => <option key={t.id} value={t.name} />)}</datalist></label>
+              </>
+            )}
+            <label className="block"><span className="mb-1 block text-xs font-bold">{incidentAction.mode === 'contain' || incidentAction.mode === 'recover' ? 'الإجراء المتّخذ *' : 'ملاحظات'}</span>
+              <textarea rows={3} required={incidentAction.mode === 'contain' || incidentAction.mode === 'recover'} value={incidentAction.notes} onChange={(e) => setIncidentAction({ ...incidentAction, notes: e.target.value })} className="ui-input w-full text-xs" /></label>
+            <div className="flex justify-end gap-2 border-t border-line pt-3">
+              <Button type="button" variant="secondary" size="sm" onClick={() => setIncidentAction(null)}>إلغاء</Button>
+              <Button type="submit" variant="primary" size="sm" disabled={incidentSaving} leadingIcon={incidentSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserCheck className="h-3.5 w-3.5" />}>تنفيذ</Button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

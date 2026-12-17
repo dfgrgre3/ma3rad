@@ -84,7 +84,9 @@ function mapCentralRelease(r: CentralReleaseRow): ReleaseWithCentral {
     // Preserve every channel the central server reports; only fall back to
     // STABLE for unrecognised values (never silently upgrade HOTFIX→BETA).
     channel: (['STABLE', 'BETA', 'ALPHA', 'HOTFIX'].includes(r.channel) ? r.channel : 'STABLE') as PlatformRelease['channel'],
-    status: (r.status === 'PUBLISHED' ? 'PUBLISHED' : r.status === 'DRAFT' ? 'DRAFT' : 'DEPRECATED') as PlatformRelease['status'],
+    // Preserve ROLLED_BACK/ARCHIVED: mapping them to DEPRECATED hid the
+    // re-publish/delete actions the central API supports for those states.
+    status: (['PUBLISHED', 'DRAFT', 'ROLLED_BACK', 'ARCHIVED'].includes(r.status) ? r.status : 'DEPRECATED') as PlatformRelease['status'],
     isMandatory: r.isMandatory,
     minVersion: r.minRequiredVersion || '1.0.0',
     rolloutGroup: targets.length
@@ -158,9 +160,15 @@ export const PlatformReleasesPage: React.FC = () => {
     setTargetsLoading(true);
     if (centralActive) {
       const central = (rel as ReleaseWithCentral)._central;
-      setSelectedTenantIds(Array.isArray(central?.targetTenantIds) ? central.targetTenantIds : []);
-      setTargets([]);
-      setTargetsLoading(false);
+      const fallbackIds = Array.isArray(central?.targetTenantIds) ? central.targetTenantIds : [];
+      setSelectedTenantIds(fallbackIds);
+      centralPlatformClient.listReleaseTargets(rel.id)
+        .then((list) => {
+          setTargets(list);
+          setSelectedTenantIds(list.map((t) => t.tenantId));
+        })
+        .catch(() => { setTargets([]); setSelectedTenantIds(fallbackIds); })
+        .finally(() => setTargetsLoading(false));
       return;
     }
     try {
@@ -181,12 +189,10 @@ export const PlatformReleasesPage: React.FC = () => {
       return;
     }
     if (centralActive) {
-      const central = (activeReleaseForTargets as ReleaseWithCentral)._central;
-      centralPlatformClient.updateRelease(activeReleaseForTargets.id, {
-        targetTenantIds: selectedTenantIds,
-        rolloutStrategy: selectedTenantIds.length ? 'PHASED' : (central?.rolloutStrategy === 'PHASED' ? 'PHASED' : 'FULL'),
-        rolloutPercent: central?.rolloutPercent ?? 100,
-      })
+      // Use the dedicated targets endpoint (validates tenants, syncs
+      // platform_release_targets rows) — updateRelease rejects PUBLISHED
+      // releases and bypasses that validation entirely.
+      centralPlatformClient.setReleaseTargets(activeReleaseForTargets.id, selectedTenantIds)
         .then(() => { setActiveReleaseForTargets(null); loadData(); })
         .catch((err) => toast.error(err instanceof Error ? err.message : 'فشل تحديث أهداف العملاء.'));
       return;
@@ -289,6 +295,7 @@ export const PlatformReleasesPage: React.FC = () => {
         return;
       }
       const channel = releaseForm.channel;
+      const existing = (releaseForm as ReleaseWithCentral)._central;
       const payload = {
         version: releaseForm.version.trim(),
         channel,
@@ -297,11 +304,10 @@ export const PlatformReleasesPage: React.FC = () => {
         checksum: releaseForm.checksumSha256 || '',
         minRequiredVersion: releaseForm.minVersion || '',
         isMandatory: Boolean(releaseForm.isMandatory),
-        rolloutStrategy: 'FULL',
-        rolloutPercent: 100,
-        targetTenantIds: [],
+        // On update, omit rollout/targets so the server preserves the
+        // existing phased rollout and targeted tenants instead of wiping them.
+        ...(!existing ? { rolloutStrategy: 'FULL', rolloutPercent: 100, targetTenantIds: [] } : {}),
       };
-      const existing = (releaseForm as ReleaseWithCentral)._central;
       // Create stays a draft — publishing is a separate explicit action via the
       // "نشر" button, so accidental publishes are impossible.
       const request = existing
@@ -435,7 +441,7 @@ export const PlatformReleasesPage: React.FC = () => {
                         <Users className="h-3.5 w-3.5" />
                         العملاء
                       </button>
-                      {centralActive && rel.status === 'DRAFT' && canManageReleases && (
+                      {centralActive && (rel.status === 'DRAFT' || rel.status === 'ROLLED_BACK') && canManageReleases && (
                         <>
                           <button
                             onClick={() => {

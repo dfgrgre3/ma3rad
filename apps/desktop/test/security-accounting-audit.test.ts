@@ -203,6 +203,68 @@ test('3.7: fiscal period closing prevents posting into locked periods', async ()
   db.run(`DELETE FROM system_settings WHERE key = 'accounting_closed_until_date'`);
 });
 
+test('manufacturing account mappings prefer factory and product-category overrides', async () => {
+  const db = DatabaseManager.getInstance();
+  await db.initialize();
+  const sqlite = db.getDatabase();
+  const companyId = db.query<{ companyId: string }>(
+    'SELECT company_id AS companyId FROM branches WHERE id = ?', ['br_main']
+  )[0]?.companyId;
+  const actorId = db.query<{ id: string }>('SELECT id FROM users ORDER BY created_at LIMIT 1')[0]?.id;
+  const targetAccountId = (code: string) => db.query<{ id: string }>(
+    'SELECT id FROM chart_of_accounts WHERE code = ? AND is_active = 1', [code]
+  )[0]?.id;
+  const source = targetAccountId('1101');
+  const wildcard = targetAccountId('1205');
+  const scoped = targetAccountId('1104');
+  assert.ok(companyId && actorId && source && wildcard && scoped);
+
+  const mappingIds = ['mfg_map_wildcard_test', 'mfg_map_scoped_test'];
+  const entryId = 'mfg_account_mapping_scoped_test';
+  let journalId: string | null = null;
+  try {
+    db.run(
+      `INSERT INTO manufacturing_account_mappings
+        (id, company_id, source_account_code, account_id)
+       VALUES (?, ?, '1101', ?)`,
+      [mappingIds[0], companyId, wildcard]
+    );
+    db.run(
+      `INSERT INTO manufacturing_account_mappings
+        (id, company_id, site_id, product_category_id, source_account_code, account_id)
+       VALUES (?, ?, 'site_mapping_test', 'category_mapping_test', '1101', ?)`,
+      [mappingIds[1], companyId, scoped]
+    );
+    journalId = postLedgerEntry(sqlite, {
+      date: '2026-06-02',
+      description: 'Manufacturing account mapping test',
+      referenceType: 'TEST_MANUFACTURING_ACCOUNT_MAPPING',
+      referenceId: entryId,
+      createdBy: actorId,
+      branchId: 'br_main',
+      companyId,
+      accountMappingScope: { siteId: 'site_mapping_test', productCategoryId: 'category_mapping_test' },
+      lines: [
+        { accountCode: '1101', debit: 1, credit: 0 },
+        { accountCode: '4101', debit: 0, credit: 1 },
+      ],
+    });
+    const mappedCode = db.query<{ code: string }>(
+      `SELECT a.code FROM journal_entry_lines l
+       JOIN chart_of_accounts a ON a.id = l.account_id
+       WHERE l.entry_id = ? AND l.debit > 0`,
+      [journalId]
+    )[0]?.code;
+    assert.equal(mappedCode, '1104', 'the most specific site+category mapping must win');
+  } finally {
+    if (journalId) {
+      db.run('DELETE FROM journal_entry_lines WHERE entry_id = ?', [journalId]);
+      db.run('DELETE FROM journal_entries WHERE id = ?', [journalId]);
+    }
+    db.run('DELETE FROM manufacturing_account_mappings WHERE id IN (?, ?)', mappingIds);
+  }
+});
+
 test('3.10: backup binary inspection and integrity check in isolation', async () => {
   const db = DatabaseManager.getInstance();
   await db.initialize();

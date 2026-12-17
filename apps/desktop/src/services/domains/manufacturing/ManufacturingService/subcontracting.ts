@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { ConcurrencyConflictError, parseEtag } from '../../../shared/optimisticLock';
 import { round2 } from '../../finance/financials';
 import { MaterialIssueService } from '../../inventory/MaterialIssueService';
+import { localDateString } from '../../../../utils/shared/date';
 import type { ManufacturingContext } from './context';
 
 /** حالات عقد التشغيل الخارجي. */
@@ -91,6 +92,8 @@ export interface SubcontractMaterialInput {
 }
 
 export interface CreateSubcontractDTO {
+  /** Stable key for a submit attempt: retries return the same contract instead of duplicating it. */
+  idempotencyKey?: string;
   productId: string;
   supplierId: string;
   quantitySent: number;
@@ -379,6 +382,8 @@ export class SubcontractingModule {
   public async createSubcontract(input: CreateSubcontractDTO): Promise<Subcontract> {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(WRITE_PERMS);
+    const prior = this.ctx.idempotentPrior('SUBCONTRACT_CREATE', input.idempotencyKey);
+    if (prior) return this.requireContract(prior);
 
     this.requireProduct(input.productId);
     this.requireSupplier(input.supplierId);
@@ -432,6 +437,7 @@ export class SubcontractingModule {
         ]
       );
       this.insertMaterials(db, id, materials, now);
+      this.ctx.rememberIdempotent('SUBCONTRACT_CREATE', input.idempotencyKey, id);
     });
 
     this.ctx.audit('إنشاء عقد تشغيل خارجي', id, {
@@ -528,7 +534,7 @@ export class SubcontractingModule {
     this.ctx.branchAccess.requireBranchAuthorization(current.branchId, actor);
 
     const sentDate = this.validateDate(payload?.sentDate, 'تاريخ الإرسال')
-      || new Date().toISOString().slice(0, 10);
+      || localDateString();
     const materialIssueId = payload?.materialIssueId?.trim() || null;
     const now = new Date().toISOString();
 
@@ -552,6 +558,14 @@ export class SubcontractingModule {
     quantityRejected?: number;
     receivedDate?: string;
     notes?: string;
+    /** Lot/batch of the received goods (traceability). */
+    lotRef?: string;
+    /** Quality inspection result on arrival. */
+    qualityResult?: 'PASS' | 'FAIL' | 'CONDITIONAL';
+    /** Quantity returned for rework at the supplier. */
+    quantityRework?: number;
+    /** Inspection notes (mandatory for FAIL). */
+    inspectionNotes?: string;
   }): Subcontract {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(WRITE_PERMS);
@@ -569,6 +583,14 @@ export class SubcontractingModule {
     if (!Number.isFinite(rejected) || rejected < 0) {
       throw new Error('الكمية المرفوضة يجب أن تكون رقماً غير سالب.');
     }
+    const rework = Number(payload.quantityRework ?? 0);
+    if (!Number.isFinite(rework) || rework < 0) throw new Error('كمية إعادة التشغيل يجب أن تكون غير سالبة.');
+    if (payload.qualityResult && !['PASS', 'FAIL', 'CONDITIONAL'].includes(payload.qualityResult)) {
+      throw new Error('نتيجة فحص الجودة غير صالحة.');
+    }
+    if (payload.qualityResult === 'FAIL' && !payload.inspectionNotes?.trim()) {
+      throw new Error('نتيجة الفحص «مرفوض» تتطلب ملاحظات فحص موثقة.');
+    }
 
     const sent = Number(current.quantitySent) || 0;
     const quantityReceived = (Number(current.quantityReceived) || 0) + received;
@@ -577,6 +599,9 @@ export class SubcontractingModule {
       const remaining = Math.max(0, sent - (Number(current.quantityReceived) || 0) - (Number(current.quantityRejected) || 0));
       throw new Error(`الكمية المستلمة والمرفوضة تتجاوز الكمية المرسلة (المتبقي ${remaining}).`);
     }
+    if (quantityReceived + quantityRejected + rework > sent + 1e-6) {
+      throw new Error('المستلم + المرفوض + إعادة التشغيل يتجاوز الكمية المرسلة.');
+    }
 
     // اكتمال العقد = استلام ما أُرسل بالكامل (مقبولاً أو مرفوضاً).
     const complete = quantityReceived + quantityRejected >= sent;
@@ -584,27 +609,324 @@ export class SubcontractingModule {
     this.assertTransition(current.status, status);
 
     const receivedDate = complete
-      ? (this.validateDate(payload.receivedDate, 'تاريخ الاستلام') || new Date().toISOString().slice(0, 10))
+      ? (this.validateDate(payload.receivedDate, 'تاريخ الاستلام') || localDateString())
       : null;
     const unitCost = Number(current.unitCost) || 0;
     const totalCost = Math.round(unitCost * quantityReceived);
 
-    const note = payload.notes?.trim();
+    const note = [payload.notes?.trim(), payload.inspectionNotes?.trim() ? `فحص: ${payload.inspectionNotes.trim()}` : null].filter(Boolean).join(' · ');
     const notes = note ? (current.notes ? `${current.notes}\n${note}` : note) : current.notes;
     const now = new Date().toISOString();
 
     this.ctx.db.run(
       `UPDATE manufacturing_subcontracts
-       SET quantity_received = ?, quantity_rejected = ?, total_cost = ?, status = ?,
+       SET quantity_received = ?, quantity_rejected = ?, quantity_rework = quantity_rework + ?, total_cost = ?, status = ?,
+           lot_ref = COALESCE(?, lot_ref), quality_result = COALESCE(?, quality_result),
            received_date = COALESCE(?, received_date), notes = ?,
            version = version + 1, updated_at = ?
        WHERE id = ?`,
-      [quantityReceived, quantityRejected, totalCost, status, receivedDate, notes, now, id]
+      [quantityReceived, quantityRejected, rework, totalCost, status, payload.lotRef?.trim() || null,
+        payload.qualityResult ?? null, receivedDate, notes, now, id]
     );
     this.ctx.audit('استلام تشغيل خارجي', id, {
-      quantityReceived, quantityRejected, status, totalCost,
+      quantityReceived, quantityRejected, rework, status, totalCost,
+      lotRef: payload.lotRef ?? null, qualityResult: payload.qualityResult ?? null,
     });
     return this.requireContract(id);
+  }
+
+  // ── Qualified suppliers & operation rate card ─────────────────────────────
+
+  public getSubcontractSuppliers(filter?: { qualification?: string }): Array<Record<string, unknown>> {
+    this.ctx.requireAny(READ_PERMS);
+    const conditions: string[] = [];
+    const params: string[] = [];
+    if (filter?.qualification) {
+      if (!['PENDING', 'QUALIFIED', 'SUSPENDED', 'DISQUALIFIED'].includes(filter.qualification)) {
+        throw new Error('حالة تأهيل المورد غير صالحة.');
+      }
+      conditions.push('q.qualification = ?');
+      params.push(filter.qualification);
+    }
+    return this.ctx.db.query<any>(
+      `SELECT q.id, q.supplier_id AS supplierId, s.name AS supplierName, q.qualification, q.capabilities,
+              q.monthly_capacity AS monthlyCapacity, q.lead_time_days AS leadTimeDays, q.notes,
+              q.qualified_by AS qualifiedBy, q.qualified_at AS qualifiedAt, q.updated_at AS updatedAt,
+              (SELECT COUNT(*) FROM manufacturing_subcontracts c WHERE c.supplier_id = q.supplier_id) AS contracts,
+              (SELECT COUNT(*) FROM manufacturing_subcontract_rates r WHERE r.supplier_id = q.supplier_id AND r.is_active = 1) AS rates
+       FROM manufacturing_subcontract_suppliers q
+       LEFT JOIN suppliers s ON s.id = q.supplier_id
+       ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+       ORDER BY CASE q.qualification WHEN 'QUALIFIED' THEN 0 WHEN 'PENDING' THEN 1 WHEN 'SUSPENDED' THEN 2 ELSE 3 END, s.name`,
+      params,
+    );
+  }
+
+  public saveSubcontractSupplier(input: {
+    supplierId: string;
+    qualification?: 'PENDING' | 'QUALIFIED' | 'SUSPENDED' | 'DISQUALIFIED';
+    capabilities?: string;
+    monthlyCapacity?: number | null;
+    leadTimeDays?: number | null;
+    notes?: string;
+  }): void {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const supplierId = input.supplierId?.trim();
+    if (!supplierId) throw new Error('المورد مطلوب.');
+    if (!this.ctx.db.query<{ id: string }>('SELECT id FROM suppliers WHERE id = ?', [supplierId])[0]) throw new Error('المورد غير موجود.');
+    const qualification = input.qualification ?? 'PENDING';
+    if (!['PENDING', 'QUALIFIED', 'SUSPENDED', 'DISQUALIFIED'].includes(qualification)) throw new Error('حالة تأهيل المورد غير صالحة.');
+    const capacity = input.monthlyCapacity == null ? null : Number(input.monthlyCapacity);
+    if (capacity !== null && (!Number.isFinite(capacity) || capacity < 0)) throw new Error('الطاقة الشهرية غير صالحة.');
+    const leadTime = input.leadTimeDays == null ? null : Number(input.leadTimeDays);
+    if (leadTime !== null && (!Number.isInteger(leadTime) || leadTime < 0 || leadTime > 365)) throw new Error('زمن التوريد يجب أن يكون 0..365 يومًا.');
+    const now = new Date().toISOString();
+    this.ctx.db.run(
+      `INSERT INTO manufacturing_subcontract_suppliers
+        (id, supplier_id, qualification, capabilities, monthly_capacity, lead_time_days, notes, qualified_by, qualified_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(supplier_id) DO UPDATE SET
+         qualification = excluded.qualification, capabilities = excluded.capabilities,
+         monthly_capacity = excluded.monthly_capacity, lead_time_days = excluded.lead_time_days,
+         notes = excluded.notes,
+         qualified_by = CASE WHEN excluded.qualification = 'QUALIFIED' THEN excluded.qualified_by ELSE manufacturing_subcontract_suppliers.qualified_by END,
+         qualified_at = CASE WHEN excluded.qualification = 'QUALIFIED' THEN excluded.qualified_at ELSE manufacturing_subcontract_suppliers.qualified_at END,
+         updated_at = excluded.updated_at`,
+      [`sbs_${uuidv4().replace(/-/g, '').slice(0, 12)}`, supplierId, qualification,
+        input.capabilities?.trim() || null, capacity, leadTime, input.notes?.trim() || null,
+        qualification === 'QUALIFIED' ? actor.id : null, qualification === 'QUALIFIED' ? now : null, now],
+    );
+    this.ctx.audit('تحديث تأهيل مورد تشغيل خارجي', supplierId, { qualification, capacity, leadTime });
+  }
+
+  public getSubcontractRates(supplierId?: string): Array<Record<string, unknown>> {
+    this.ctx.requireAny(READ_PERMS);
+    return this.ctx.db.query<any>(
+      `SELECT r.id, r.supplier_id AS supplierId, s.name AS supplierName, r.operation_name AS operationName,
+              r.unit, r.rate, r.is_active AS isActive, r.notes, r.updated_at AS updatedAt
+       FROM manufacturing_subcontract_rates r LEFT JOIN suppliers s ON s.id = r.supplier_id
+       ${supplierId ? 'WHERE r.supplier_id = ?' : ''}
+       ORDER BY s.name, r.operation_name`,
+      supplierId ? [supplierId] : [],
+    ).map((row) => ({ ...row, isActive: Number(row.isActive) === 1, rate: Number(row.rate) || 0 }));
+  }
+
+  public saveSubcontractRate(input: { supplierId: string; operationName: string; unit?: string; rate: number; notes?: string }): void {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const supplierId = input.supplierId?.trim();
+    const operationName = input.operationName?.trim();
+    if (!supplierId || !operationName) throw new Error('المورد واسم العملية مطلوبان.');
+    if (!this.ctx.db.query<{ id: string }>('SELECT id FROM suppliers WHERE id = ?', [supplierId])[0]) throw new Error('المورد غير موجود.');
+    const rate = Number(input.rate);
+    if (!Number.isFinite(rate) || rate < 0) throw new Error('سعر التشغيل غير صالح.');
+    const now = new Date().toISOString();
+    this.ctx.db.run(
+      `INSERT INTO manufacturing_subcontract_rates (id, supplier_id, operation_name, unit, rate, notes, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(supplier_id, operation_name) DO UPDATE SET
+         unit = excluded.unit, rate = excluded.rate, notes = excluded.notes, is_active = 1,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      [`sbr_${uuidv4().replace(/-/g, '').slice(0, 12)}`, supplierId, operationName, input.unit?.trim() || null,
+        Math.round(rate), input.notes?.trim() || null, actor.id, now],
+    );
+    this.ctx.audit('حفظ سعر عملية تعهيد', `${supplierId}:${operationName}`, { rate });
+  }
+
+  public deactivateSubcontractRate(id: string): void {
+    this.ctx.guardWrites();
+    this.ctx.requireAny(WRITE_PERMS);
+    const row = this.ctx.db.query<{ id: string }>('SELECT id FROM manufacturing_subcontract_rates WHERE id = ?', [id])[0];
+    if (!row) throw new Error('سعر العملية غير موجود.');
+    this.ctx.db.run('UPDATE manufacturing_subcontract_rates SET is_active = 0, updated_at = ? WHERE id = ?', [new Date().toISOString(), id]);
+    this.ctx.audit('تعطيل سعر عملية تعهيد', id);
+  }
+
+  /** Supplier invoice matching against the service value and received quantities. */
+  public matchSupplierInvoice(id: string, input: { invoiceNumber: string; invoiceAmount: number; note?: string }): Subcontract {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const current = this.requireContract(id);
+    this.ctx.branchAccess.requireBranchAuthorization(current.branchId, actor);
+    const invoiceNumber = input.invoiceNumber?.trim();
+    if (!invoiceNumber) throw new Error('رقم فاتورة المورد مطلوب.');
+    const amount = Number(input.invoiceAmount);
+    if (!Number.isFinite(amount) || amount < 0) throw new Error('قيمة فاتورة المورد غير صالحة.');
+    const serviceValue = Math.round((Number(current.unitCost) || 0) * (Number(current.quantityReceived) || 0));
+    if (serviceValue <= 0) throw new Error('لا توجد كمية مستلمة لمطابقتها مع الفاتورة.');
+    const difference = Math.round(amount - serviceValue);
+    const tolerance = Math.max(1, Math.round(serviceValue * 0.01));
+    const status = Math.abs(difference) <= tolerance ? 'MATCHED' : 'VARIANCE';
+    if (status === 'VARIANCE' && !input.note?.trim()) throw new Error(`قيمة الفاتورة تختلف عن قيمة الخدمة (${difference}) — اكتب مبررًا للمطابقة.`);
+    this.ctx.db.run(
+      `UPDATE manufacturing_subcontracts SET supplier_invoice_number = ?, supplier_invoice_amount = ?, invoice_match_status = ?, invoice_matched_at = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+      [invoiceNumber, Math.round(amount), status, new Date().toISOString(), new Date().toISOString(), id],
+    );
+    this.ctx.audit('مطابقة فاتورة مورد تشغيل خارجي', id, { invoiceNumber, amount, serviceValue, difference, status, note: input.note ?? null });
+    return this.requireContract(id);
+  }
+
+  /** Distinct operation names that can be subcontracted (from BOM routing). */
+  public getSubcontractableOperations(): Array<{ operationName: string; workCenterName: string | null }> {
+    this.ctx.requireAny(READ_PERMS);
+    return this.ctx.db.query<any>(
+      `SELECT DISTINCT bo.operation_name AS operationName, wc.name AS workCenterName
+       FROM bom_operations bo LEFT JOIN work_centers wc ON wc.id = bo.work_center_id
+       WHERE bo.operation_name IS NOT NULL AND TRIM(bo.operation_name) <> ''
+       ORDER BY bo.operation_name LIMIT 200`,
+    );
+  }
+
+  /** Settlement view: service value, invoice match, material custody and traceability refs. */
+  public getSubcontractSettlement(id: string): Record<string, unknown> {
+    this.ctx.requireAny(READ_PERMS);
+    const current = this.requireContract(id);
+    const anyRow = current as any;
+    const materials = current.materials.map((material: any) => {
+      const outstanding = round2(Math.max(0, (Number(material.quantitySent) || 0) - (Number(material.quantityReturned) || 0)));
+      const unitCost = (Number(this.ctx.db.query<{ cost: number }>('SELECT cost_price AS cost FROM products WHERE id = ?', [material.productId])[0]?.cost) || 0) / 100;
+      return {
+        id: material.id, productId: material.productId, productName: material.productName ?? null,
+        lotRef: material.lotRef ?? material.lot_ref ?? null,
+        quantitySent: Number(material.quantitySent) || 0, quantityReturned: Number(material.quantityReturned) || 0,
+        outstanding, unitCost, outstandingValue: round2(outstanding * unitCost),
+      };
+    });
+    const serviceValue = round2((Number(current.unitCost) || 0) * (Number(current.quantityReceived) || 0));
+    const invoiceAmount = Number(anyRow.supplierInvoiceAmount ?? anyRow.supplier_invoice_amount ?? 0);
+    return {
+      contractNumber: current.contractNumber, status: current.status,
+      supplierName: current.supplierName ?? null, orderNumber: current.orderNumber ?? null,
+      productName: current.productName ?? null,
+      lotRef: anyRow.lotRef ?? anyRow.lot_ref ?? null,
+      qualityResult: anyRow.qualityResult ?? anyRow.quality_result ?? null,
+      quantitySent: Number(current.quantitySent) || 0, quantityReceived: Number(current.quantityReceived) || 0,
+      quantityRejected: Number(current.quantityRejected) || 0, quantityRework: Number(anyRow.quantityRework ?? anyRow.quantity_rework ?? 0) || 0,
+      unitCost: Number(current.unitCost) || 0, totalCost: Number(current.totalCost) || 0,
+      serviceValue,
+      invoiceNumber: anyRow.supplierInvoiceNumber ?? anyRow.supplier_invoice_number ?? null,
+      invoiceAmount, invoiceMatchStatus: anyRow.invoiceMatchStatus ?? anyRow.invoice_match_status ?? null,
+      invoiceDifference: round2(invoiceAmount - serviceValue),
+      materials,
+      outstandingMaterials: round2(materials.reduce((sum: number, m: any) => sum + m.outstanding, 0)),
+      outstandingValue: round2(materials.reduce((sum: number, m: any) => sum + m.outstandingValue, 0)),
+      hasOpenCustody: materials.some((m: any) => m.outstanding > 1e-6),
+    };
+  }
+
+  /**
+   * Returns leftover materials from the supplier to stock through the original
+   * material-issue voucher (postSystemReturn keeps stock/FIFO/ledger consistent),
+   * then updates the custody balance on the contract.
+   */
+  public async returnSubcontractMaterials(id: string, input: { lines?: Array<{ productId: string; quantity: number }>; notes?: string } = {}): Promise<Subcontract> {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const current = this.requireContract(id);
+    this.ctx.branchAccess.requireBranchAuthorization(current.branchId, actor);
+    if (current.status === 'DRAFT' || current.status === 'CANCELLED') throw new Error('لا يمكن إرجاع مواد قبل إرسال العقد أو بعد إلغائه.');
+    const issueId = current.materialIssueId;
+    if (!issueId) throw new Error('لا توجد فاتورة صرف مواد مرتبطة بالعقد — أنشئها واعتمدها ورحّلها أولًا.');
+    const outstandingByProduct = new Map<string, number>();
+    for (const material of current.materials) {
+      const open = round2((Number(material.quantitySent) || 0) - (Number(material.quantityReturned) || 0));
+      if (open > 1e-6) outstandingByProduct.set(material.productId, round2((outstandingByProduct.get(material.productId) ?? 0) + open));
+    }
+    if (!outstandingByProduct.size) throw new Error('لا توجد مواد تحت عهدة المورّد لإرجاعها.');
+    const lines = input.lines?.length ? input.lines : [...outstandingByProduct].map(([productId, quantity]) => ({ productId, quantity }));
+    for (const line of lines) {
+      const available = outstandingByProduct.get(line.productId) ?? 0;
+      if (!(Number(line.quantity) > 0) || Number(line.quantity) > available + 1e-6) {
+        throw new Error(`كمية الإرجاع تتجاوز العهدة المتبقية (${available}) للمنتج ${line.productId}.`);
+      }
+    }
+    await new MaterialIssueService().postSystemReturn({
+      issueId,
+      lines: lines.map((line) => ({ productId: line.productId, quantity: Number(line.quantity) })),
+      notes: input.notes?.trim() || `إرجاع مواد متبقية من عقد التشغيل ${current.contractNumber}`,
+    });
+    for (const line of lines) {
+      this.ctx.db.run(
+        `UPDATE manufacturing_subcontract_materials SET quantity_returned = COALESCE(quantity_returned, 0) + ?
+         WHERE subcontract_id = ? AND product_id = ?`,
+        [Number(line.quantity), id, line.productId],
+      );
+    }
+    this.ctx.audit('إرجاع مواد متبقية من تشغيل خارجي', id, { lines: lines.length, notes: input.notes ?? null });
+    return this.requireContract(id);
+  }
+
+  // ── Persisted supplier evaluation ─────────────────────────────────────────
+
+  /** Scores each subcontract supplier from real contracts and stores the snapshot (A–D). */
+  public evaluateSuppliers(period?: { from?: string; to?: string }): Array<Record<string, unknown>> {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(WRITE_PERMS);
+    const conditions: string[] = [`s.status NOT IN ('CANCELLED')`];
+    const params: string[] = [];
+    if (period?.from) { conditions.push('substr(s.created_at, 1, 10) >= ?'); params.push(period.from); }
+    if (period?.to) { conditions.push('substr(s.created_at, 1, 10) <= ?'); params.push(period.to); }
+    const rows = this.ctx.db.query<any>(
+      `SELECT s.supplier_id AS supplierId, sup.name AS supplierName,
+              COUNT(*) AS contracts,
+              COALESCE(SUM(s.quantity_sent), 0) AS sentQty,
+              COALESCE(SUM(s.quantity_received), 0) AS receivedQty,
+              COALESCE(SUM(s.quantity_rejected), 0) AS rejectedQty,
+              COALESCE(SUM(s.quantity_rework), 0) AS reworkQty,
+              SUM(CASE WHEN s.received_date IS NOT NULL AND s.expected_return_date IS NOT NULL AND s.received_date <= s.expected_return_date THEN 1 ELSE 0 END) AS onTime,
+              SUM(CASE WHEN s.received_date IS NOT NULL AND s.expected_return_date IS NOT NULL AND s.received_date > s.expected_return_date THEN 1 ELSE 0 END) AS late,
+              AVG(CASE WHEN s.sent_date IS NOT NULL AND s.received_date IS NOT NULL THEN julianday(s.received_date) - julianday(s.sent_date) END) AS avgDays,
+              SUM(COALESCE(s.unit_cost, 0) * COALESCE(s.quantity_received, 0)) / NULLIF(SUM(CASE WHEN s.quantity_received > 0 THEN s.quantity_received ELSE 0 END), 0) AS avgCost
+       FROM manufacturing_subcontracts s
+       LEFT JOIN suppliers sup ON sup.id = s.supplier_id
+       WHERE ${conditions.join(' AND ')}
+       GROUP BY s.supplier_id, sup.name`,
+      params,
+    );
+    const costs = rows.map((row) => Number(row.avgCost) || 0).filter((cost) => cost > 0);
+    const bestCost = costs.length ? Math.min(...costs) : 0;
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      const sent = Number(row.sentQty) || 0;
+      const defectPercent = sent > 0 ? round2(((Number(row.rejectedQty) || 0) / sent) * 100) : null;
+      const onTime = Number(row.onTime) || 0;
+      const late = Number(row.late) || 0;
+      const onTimePercent = onTime + late > 0 ? round2((onTime / (onTime + late)) * 100) : null;
+      const avgCost = Number(row.avgCost) || 0;
+      const costScore = bestCost > 0 && avgCost > 0 ? Math.min(100, (bestCost / avgCost) * 100) : 60;
+      const score = round2((onTimePercent ?? 60) * 0.4 + (100 - (defectPercent ?? 0)) * 0.4 + costScore * 0.2);
+      const grade = score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : 'D';
+      this.ctx.db.run(
+        `INSERT INTO manufacturing_subcontract_supplier_evaluations
+          (id, supplier_id, supplier_name, period_from, period_to, contracts, sent_qty, received_qty, rejected_qty, rework_qty,
+           defect_percent, on_time_percent, late_contracts, avg_return_days, avg_unit_cost, score, grade, evaluated_by, evaluated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [`sbe_${uuidv4().replace(/-/g, '').slice(0, 12)}`, row.supplierId, row.supplierName ?? null,
+          period?.from ?? null, period?.to ?? null, Number(row.contracts) || 0, sent, Number(row.receivedQty) || 0,
+          Number(row.rejectedQty) || 0, Number(row.reworkQty) || 0, defectPercent, onTimePercent, late,
+          row.avgDays == null ? null : round2(Number(row.avgDays)), avgCost > 0 ? round2(avgCost) : null,
+          score, grade, actor.id, now],
+      );
+    }
+    this.ctx.audit('تقييم موردي التشغيل الخارجي', `${rows.length}`, { suppliers: rows.length, from: period?.from ?? null, to: period?.to ?? null });
+    return this.getSupplierEvaluations(undefined, Math.max(1, rows.length));
+  }
+
+  public getSupplierEvaluations(supplierId?: string, limit = 100): Array<Record<string, unknown>> {
+    this.ctx.requireAny(READ_PERMS);
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit) || 100));
+    return this.ctx.db.query<any>(
+      `SELECT id, supplier_id AS supplierId, supplier_name AS supplierName, period_from AS periodFrom, period_to AS periodTo,
+              contracts, sent_qty AS sentQty, received_qty AS receivedQty, rejected_qty AS rejectedQty, rework_qty AS reworkQty,
+              defect_percent AS defectPercent, on_time_percent AS onTimePercent, late_contracts AS lateContracts,
+              avg_return_days AS avgReturnDays, avg_unit_cost AS avgUnitCost, score, grade,
+              evaluated_by AS evaluatedBy, evaluated_at AS evaluatedAt
+       FROM manufacturing_subcontract_supplier_evaluations
+       ${supplierId ? 'WHERE supplier_id = ?' : ''}
+       ORDER BY evaluated_at DESC LIMIT ?`,
+      supplierId ? [supplierId, safeLimit] : [safeLimit],
+    );
   }
 
   /** إغلاق العقد بعد اكتمال الاستلام: RECEIVED → CLOSED. */
@@ -614,6 +936,22 @@ export class SubcontractingModule {
     const current = this.requireContract(id);
     this.assertTransition(current.status, 'CLOSED');
     this.ctx.branchAccess.requireBranchAuthorization(current.branchId, actor);
+
+    // Settlement gate: nothing may stay in the supplier's custody at close.
+    // When the full contract quantity is already received/rejected, the sent
+    // materials were consumed in producing the received output, so there is no
+    // custody left to return. A partial contract still must return its balance.
+    const accountedQty = Number(current.quantityReceived || 0) + Number(current.quantityRejected || 0);
+    const fullyAccounted = accountedQty >= Number(current.quantitySent || 0) - 1e-6;
+    if (!fullyAccounted) {
+      const outstanding = this.ctx.db.query<{ q: number }>(
+        `SELECT COALESCE(SUM(MAX(0, quantity_sent - COALESCE(quantity_returned, 0))), 0) AS q
+         FROM manufacturing_subcontract_materials WHERE subcontract_id = ?`, [id],
+      )[0];
+      if (Number(outstanding?.q) > 1e-6) {
+        throw new Error(`لا يمكن إغلاق التسوية: ${round2(Number(outstanding?.q))} من المواد ما زالت تحت عهدة المورّد — أرجعها للمخزن أولًا.`);
+      }
+    }
 
     const now = new Date().toISOString();
     this.ctx.db.run(

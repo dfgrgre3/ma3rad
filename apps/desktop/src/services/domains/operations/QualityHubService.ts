@@ -68,7 +68,6 @@ export interface LabInstrument {
 export class QualityHubService {
   private db = DatabaseManager.getInstance();
   private branchAccess = new BranchAccessService();
-  private initialized = false;
 
   private orgStamp() {
     const actor = AuthService.requireAuth();
@@ -88,79 +87,8 @@ export class QualityHubService {
     return this.branchAccess.sqlScope(`${alias}.branch_id`, undefined, actor);
   }
 
-  private ensureSchema(): void {
-    if (this.initialized) return;
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS quality_inspections_hub (
-        id TEXT PRIMARY KEY,
-        code TEXT NOT NULL,
-        stage TEXT NOT NULL,
-        item_name TEXT NOT NULL,
-        reference TEXT NOT NULL,
-        result TEXT NOT NULL,
-        notes TEXT,
-        insp_date TEXT NOT NULL,
-        branch_id TEXT,
-        site_id TEXT,
-        company_id TEXT,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `);
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS quality_capas (
-        id TEXT PRIMARY KEY,
-        code TEXT NOT NULL,
-        issue TEXT NOT NULL,
-        action TEXT NOT NULL,
-        owner TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'OPEN',
-        branch_id TEXT,
-        site_id TEXT,
-        company_id TEXT,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `);
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS quality_certificates (
-        id TEXT PRIMARY KEY,
-        cert_number TEXT NOT NULL UNIQUE,
-        product_name TEXT NOT NULL,
-        batch_ref TEXT,
-        inspection_id TEXT,
-        parameters TEXT NOT NULL DEFAULT '[]',
-        result TEXT NOT NULL DEFAULT 'PASS',
-        issued_date TEXT NOT NULL,
-        valid_until TEXT,
-        notes TEXT,
-        branch_id TEXT,
-        site_id TEXT,
-        company_id TEXT,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `);
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS quality_lab_instruments (
-        id TEXT PRIMARY KEY,
-        code TEXT NOT NULL UNIQUE,
-        name TEXT NOT NULL,
-        category TEXT NOT NULL DEFAULT 'GENERAL',
-        location TEXT,
-        last_calibration_date TEXT,
-        next_due_date TEXT,
-        certificate_ref TEXT,
-        notes TEXT,
-        branch_id TEXT,
-        site_id TEXT,
-        company_id TEXT,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `);
-    this.initialized = true;
-  }
-
   public getInspections(): QualityInspection[] {
     const actor = AuthService.requireAuth();
-    this.ensureSchema();
     const scope = this.scope('q', actor);
     return this.db.query<QualityInspection>(`
       SELECT id, code, stage, item_name AS itemName, reference, result,
@@ -173,7 +101,6 @@ export class QualityHubService {
 
   public addInspection(input: Omit<QualityInspection, 'id' | 'code' | 'date'>): QualityInspection {
     const { branchId, siteId, companyId } = this.orgStamp();
-    this.ensureSchema();
     const countRow = this.db.query<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM quality_inspections_hub WHERE branch_id = ?', [branchId],
     )[0];
@@ -191,7 +118,6 @@ export class QualityHubService {
 
   public getCapas(): CapaItem[] {
     const actor = AuthService.requireAuth();
-    this.ensureSchema();
     const scope = this.scope('q', actor);
     return this.db.query<CapaItem>(`
       SELECT id, code, issue, action, owner, status
@@ -203,7 +129,6 @@ export class QualityHubService {
 
   public addCapa(input: Omit<CapaItem, 'id' | 'code' | 'status'>): CapaItem {
     const { branchId, siteId, companyId } = this.orgStamp();
-    this.ensureSchema();
     const countRow = this.db.query<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM quality_capas WHERE branch_id = ?', [branchId],
     )[0];
@@ -219,7 +144,6 @@ export class QualityHubService {
 
   public closeCapa(id: string): void {
     const actor = AuthService.requireAuth();
-    this.ensureSchema();
     const scope = this.scope('quality_capas', actor);
     const row = this.db.query<{ id: string }>(
       `SELECT id FROM quality_capas WHERE id = ? AND ${scope.clause}`, [id, ...scope.params],
@@ -232,7 +156,6 @@ export class QualityHubService {
 
   public getCertificates(): QualityCertificate[] {
     const actor = AuthService.requireAuth();
-    this.ensureSchema();
     const scope = this.scope('q', actor);
     return this.db
       .query<any>(`
@@ -249,7 +172,6 @@ export class QualityHubService {
 
   public getCertificate(id: string): QualityCertificate | null {
     const actor = AuthService.requireAuth();
-    this.ensureSchema();
     const scope = this.scope('q', actor);
     const row = this.db.query<any>(`
       SELECT id, cert_number AS certNumber, product_name AS productName,
@@ -271,7 +193,6 @@ export class QualityHubService {
     notes?: string;
   }): QualityCertificate {
     const { branchId, siteId, companyId } = this.orgStamp();
-    this.ensureSchema();
     if (!input.productName?.trim()) throw new Error('اسم المنتج مطلوب.');
     const countRow = this.db.query<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM quality_certificates WHERE branch_id = ?', [branchId],
@@ -332,7 +253,6 @@ export class QualityHubService {
 
   public getLabInstruments(): LabInstrument[] {
     const actor = AuthService.requireAuth();
-    this.ensureSchema();
     const scope = this.scope('q', actor);
     return this.db.query<any>(`
       SELECT id, code, name, category, location,
@@ -353,7 +273,6 @@ export class QualityHubService {
     notes?: string;
   }): LabInstrument {
     const { branchId, siteId, companyId } = this.orgStamp();
-    this.ensureSchema();
     if (!input.name?.trim()) throw new Error('اسم الجهاز مطلوب.');
     const countRow = this.db.query<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM quality_lab_instruments WHERE branch_id = ?', [branchId],
@@ -376,7 +295,6 @@ export class QualityHubService {
     notes?: string;
   }): LabInstrument {
     const actor = AuthService.requireAuth();
-    this.ensureSchema();
     if (!input.calibrationDate) throw new Error('تاريخ المعايرة مطلوب.');
     const scope = this.scope('quality_lab_instruments', actor);
     const existing = this.db.query<any>(

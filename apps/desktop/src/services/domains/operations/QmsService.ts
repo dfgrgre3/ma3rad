@@ -1083,25 +1083,6 @@ export class QmsService {
     return { holds, pendingChecks };
   }
 
-  /** quality_certificates is created lazily by QualityHubService — mirror it here. */
-  private ensureCertificatesTable(): void {
-    this.db.run(`
-      CREATE TABLE IF NOT EXISTS quality_certificates (
-        id TEXT PRIMARY KEY,
-        cert_number TEXT NOT NULL UNIQUE,
-        product_name TEXT NOT NULL,
-        batch_ref TEXT,
-        inspection_id TEXT,
-        parameters TEXT NOT NULL DEFAULT '[]',
-        result TEXT NOT NULL DEFAULT 'PASS',
-        issued_date TEXT NOT NULL,
-        valid_until TEXT,
-        notes TEXT,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `);
-  }
-
   /** Issue a certificate of analysis into quality_certificates (COA-XXXX). */
   public issueCertificate(input: {
     productName: string; batchRef?: string; inspectionId?: string;
@@ -1109,7 +1090,6 @@ export class QmsService {
     result?: 'PASS' | 'FAIL' | 'CONDITIONAL'; validUntil?: string; notes?: string;
   }): any {
     this.actor();
-    this.ensureCertificatesTable();
     if (!input.productName?.trim()) throw new Error('اسم المنتج مطلوب.');
     const countRow = this.db.query<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM quality_certificates`)[0];
     const certNumber = `COA-${String((countRow?.cnt ?? 0) + 1).padStart(4, '0')}`;
@@ -1128,7 +1108,6 @@ export class QmsService {
 
   public getCertificates(): any[] {
     this.actor();
-    this.ensureCertificatesTable();
     const rows = this.db.query<any>(`
       SELECT id, cert_number AS certNumber, product_name AS productName,
              COALESCE(batch_ref,'') AS batchRef, inspection_id AS inspectionId,

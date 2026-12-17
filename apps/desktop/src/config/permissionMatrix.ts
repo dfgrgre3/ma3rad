@@ -519,7 +519,7 @@ const PAGES: PageSpec[] = [
   { key: 'factories', label: 'المصانع', module: 'BRANCHES', route: '/factories', legacyView: 'branches.view',
     actions: [...WRITE, 'manage', 'print'] },
   { key: 'factory_command_center', label: 'مركز قيادة المصانع', module: 'BRANCHES', route: '/factories/command-center', legacyView: 'branches.view',
-    actions: [...ANALYTICS, 'kpi', 'alerts', 'dashboard', 'timeline'],
+    actions: [...ANALYTICS, 'kpi', 'alerts', 'dashboard', 'timeline', 'manage', 'acknowledge', 'assign', 'escalate'],
     sections: [section('plants', 'مقارنة المصانع'), section('alerts', 'التنبيهات'), section('trend', 'اتجاه الإنتاج'), section('kpis', 'المؤشرات')] },
   { key: 'factory_profile', label: 'ملف المصنع', module: 'BRANCHES', route: '/factories/:siteId', legacyView: 'branches.view',
     actions: [...ANALYTICS, 'kpi', 'alerts', 'dashboard', 'timeline'],

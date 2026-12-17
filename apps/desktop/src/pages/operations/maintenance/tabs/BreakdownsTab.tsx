@@ -42,6 +42,9 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
   const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
   const [assignTarget, setAssignTarget] = useState<CmmsBreakdown | null>(null);
   const [assignUser, setAssignUser] = useState('');
+  const [closeTarget, setCloseTarget] = useState<CmmsBreakdown | null>(null);
+  const [closeNotes, setCloseNotes] = useState('');
+  const [error, setError] = useState('');
 
   const reload = useCallback(() => {
     try { setRows(service.listBreakdowns(filter || undefined)); } catch { setRows([]); }
@@ -78,12 +81,23 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
   const doAssign = async () => {
     if (!assignTarget || !assignUser) return;
     const u = users.find((x) => x.id === assignUser);
-    await service.assignBreakdown(assignTarget.id, assignUser, u?.name);
-    setAssignTarget(null); setAssignUser(''); onChanged();
+    try {
+      await service.assignBreakdown(assignTarget.id, assignUser, u?.name);
+      setAssignTarget(null); setAssignUser(''); onChanged(); setError('');
+    } catch (e: any) { setError(e?.message || 'تعذر إسناد البلاغ'); }
+  };
+
+  const closeBreakdown = async () => {
+    if (!closeTarget) return;
+    try {
+      await service.closeBreakdown(closeTarget.id, closeNotes.trim() || undefined);
+      setCloseTarget(null); setCloseNotes(''); onChanged(); setError('');
+    } catch (e: any) { setError(e?.message || 'تعذر إغلاق البلاغ'); }
   };
 
   return (
     <div className="space-y-4">
+      {error && <div className="rounded border border-danger/30 bg-danger-soft px-3 py-2 text-xs font-bold text-danger">{error}</div>}
       <section className="flex flex-wrap items-center justify-between gap-2">
         <select value={filter} onChange={(e) => setFilter(e.target.value)}
           className="rounded border border-line bg-surface-muted px-2 py-1.5 text-xs">
@@ -150,7 +164,7 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
                           className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 text-[10px] font-bold text-white hover:opacity-90">
                           <ArrowLeftRight className="h-3 w-3" /> تحويل لأمر
                         </button>
-                        <button type="button" onClick={async () => { const n = window.prompt('ملاحظات الإغلاق (اختياري):') ?? undefined; await service.closeBreakdown(b.id, n || undefined); onChanged(); }}
+                        <button type="button" onClick={() => { setCloseTarget(b); setCloseNotes(''); setError(''); }}
                           className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-[10px] font-bold text-success hover:bg-surface-muted">
                           <CheckCircle2 className="h-3 w-3" /> إغلاق
                         </button>
@@ -222,6 +236,19 @@ export const BreakdownsTab: React.FC<Props> = ({ service, refreshKey, onChanged,
             <button type="submit" className="rounded bg-danger px-4 py-1.5 font-bold text-white">تسجيل البلاغ</button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={!!closeTarget} onClose={() => setCloseTarget(null)} title="إغلاق بلاغ العطل">
+        <div className="space-y-3">
+          <p className="text-xs text-muted">يمكن إضافة ملخص للحل المنفذ قبل إغلاق البلاغ.</p>
+          <textarea value={closeNotes} onChange={(e) => setCloseNotes(e.target.value)}
+            className="w-full rounded border border-line bg-surface-muted px-2.5 py-1.5 text-xs" rows={3}
+            placeholder="ملاحظات الإغلاق (اختياري)" />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCloseTarget(null)} className="rounded border border-line px-4 py-1.5 text-xs font-bold text-ink-secondary">إلغاء</button>
+            <button type="button" onClick={closeBreakdown} className="rounded bg-success px-4 py-1.5 text-xs font-bold text-white">تأكيد الإغلاق</button>
+          </div>
+        </div>
       </Modal>
 
       {/* Assign modal */}

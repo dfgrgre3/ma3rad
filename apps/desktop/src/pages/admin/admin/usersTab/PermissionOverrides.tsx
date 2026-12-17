@@ -7,6 +7,7 @@ import type { PermissionScope } from '../../../../services/domains/auth/permissi
 import { CompanyService } from '../../../../services/domains/organization/CompanyService';
 import { SiteService } from '../../../../services/domains/organization/SiteService';
 import { ProjectService } from '../../../../services/domains/projects/ProjectService';
+import { ManufacturingService } from '../../../../services/domains/manufacturing/ManufacturingService';
 import { useToast } from '../../../../components/ui/Toast';
 import type { Role, User } from '../../../../types';
 
@@ -20,7 +21,7 @@ export const PermissionOverrides: React.FC<{
   const [overrides, setOverrides] = useState<Record<string, { effect: 'GRANT' | 'DENY'; scope: PermissionScope }>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
-  const [scopeOptions, setScopeOptions] = useState<{ companies: { id: string; name: string }[]; sites: { id: string; name: string }[]; projects: { id: string; name: string }[] }>({ companies: [], sites: [], projects: [] });
+  const [scopeOptions, setScopeOptions] = useState<{ companies: { id: string; name: string }[]; sites: { id: string; name: string }[]; projects: { id: string; name: string }[]; assets: { id: string; name: string }[] }>({ companies: [], sites: [], projects: [], assets: [] });
   const rolePerms = useMemo(() => new Set(PermissionService.getRolePermissions(user.role)), [user.role]);
   const modules = useMemo(() => PermissionService.getModules(), []);
   const catalog = useMemo(() => PermissionService.getCatalog(), []);
@@ -35,7 +36,7 @@ export const PermissionOverrides: React.FC<{
       if (!map[row.code]) {
         map[row.code] = {
           effect: row.effect === 'DENY' ? 'DENY' : 'GRANT',
-          scope: { companyId: row.companyId || undefined, siteId: row.siteId || undefined, projectId: row.projectId || undefined },
+          scope: { companyId: row.companyId || undefined, siteId: row.siteId || undefined, projectId: row.projectId || undefined, assetId: row.assetId || undefined },
         };
       }
     }
@@ -46,6 +47,7 @@ export const PermissionOverrides: React.FC<{
         companies: new CompanyService().getAllCompanies(false).map((c) => ({ id: c.id, name: c.name })),
         sites: new SiteService().getSites({ includeInactive: false }).map((s) => ({ id: s.id, name: s.name })),
         projects: new ProjectService().getProjects().map((p) => ({ id: p.id, name: p.name ?? p.code ?? p.id })),
+        assets: new ManufacturingService().getMachineAssets().map((a) => ({ id: a.assetId, name: `${a.code} — ${a.name}` })),
       });
     } catch {
       /* قوائم فارغة — تبقى خانات «الكل» فقط */
@@ -160,6 +162,7 @@ export const PermissionOverrides: React.FC<{
                               {scopeSelect('companyId', 'شركة', scopeOptions.companies)}
                               {scopeSelect('siteId', 'موقع', scopeOptions.sites)}
                               {scopeSelect('projectId', 'مشروع', scopeOptions.projects)}
+                              {scopeSelect('assetId', 'أصل', scopeOptions.assets)}
                             </div>
                           )}
                           <select
