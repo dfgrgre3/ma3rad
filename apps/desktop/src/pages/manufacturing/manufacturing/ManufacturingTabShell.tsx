@@ -9,6 +9,9 @@ import { BranchService } from '../../../services/domains/organization/BranchServ
 import { SiteService, type OrgSite } from '../../../services/domains/organization/SiteService';
 import { InventoryService } from '../../../services/domains/inventory/InventoryService';
 import { EmployeeService } from '../../../services/domains/hr/EmployeeService';
+import { SupplierService } from '../../../services/domains/suppliers/SupplierService';
+import { PurchaseService } from '../../../services/domains/purchases/PurchaseService';
+import { ProcurementService } from '../../../services/domains/procurement/ProcurementService';
 import { usePermission } from '../../../hooks/domains/auth/usePermission';
 import { useToast } from '../../../components/ui/Toast';
 import { getEffectiveBusinessType } from '../../../services/domains/config/BusinessTypeService';
@@ -76,6 +79,9 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
         safe('ملخص يومي', () => service.getDailyProductionSnapshot(undefined, site), (value) => { next.dailySnapshot = value; });
         break;
       case 'orders':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('قوائم المواد', () => service.getBoms(), (value) => { next.boms = value; });
+        break;
       case 'floor':
       case 'shopFloor':
         safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
@@ -83,8 +89,31 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
         safe('تعريفات العيوب', () => service.getDefectCodes(true), (value) => { next.defectCodes = value; });
         safe('الموظفون', () => EmployeeService.getAll(), (value) => { next.employees = value; });
         break;
+      case 'sales':
+        safe('فرص التحويل إلى إنتاج', () => service.getSalesOrderProductionCandidates(site), (value) => { next.salesCandidates = value; });
+        break;
+      case 'downtime':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('سجلات التوقفات', () => service.getDowntimeRecords({ siteId: site }), (value) => { next.downtime = value; });
+        break;
+      case 'workCenters':
+        safe('خطوط الإنتاج', () => service.getProductionLines(undefined, site), (value) => { next.productionLines = value; });
+        safe('خطة الطاقة', () => service.getCapacityPlan(site), (value) => { next.capacityPlan = value; });
+        break;
+      case 'traceability':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('الموردون', () => new SupplierService().getAllSuppliers(), (value) => { next.suppliers = value; });
+        safe('استلامات المشتريات', () => new ProcurementService().getAllGoodsReceipts('', 'ALL'), (value) => { next.goodsReceipts = value; });
+        safe('فواتير المشتريات', () => new PurchaseService().getAllPurchases(), (value) => { next.purchases = value; });
+        break;
       case 'boms':
         safe('قوائم المواد', () => service.getBoms(), (value) => { next.boms = value; });
+        safe('تنبيهات نقص مكونات BOM', () => service.getBomStockAlerts(), (value) => { next.bomStockAlerts = value; });
+        break;
+      case 'scrap':
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('تعريفات العيوب', () => service.getDefectCodes(true), (value) => { next.defectCodes = value; });
+        safe('الهالك وإعادة التشغيل', () => service.getScrapReworkReport(site), (value) => { next.scrapRework = value; });
         break;
       case 'quality':
         safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
@@ -100,13 +129,25 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
         safe('تحت التصنيع', () => service.getWipValuation(site), (value) => { next.wip = value; });
         safe('تكاليف الإنتاج', () => service.getProductionCostReport(site), (value) => { next.costReport = value; });
         safe('تحليل المراكز', () => service.getManufacturingAnalytics(site), (value) => { next.analytics = value; });
+        safe('خطة الطاقة', () => service.getCapacityPlan(site), (value) => { next.capacityPlan = value; });
+        safe('جدول الإنتاج', () => service.getProductionSchedule({ siteId: site }), (value) => { next.productionSchedule = value; });
+        safe('OEE', () => service.getOeeAnalytics({ siteId: site }), (value) => { next.oee = value; });
+        safe('عمالة المشغلين', () => service.getOperatorLaborSummary(site), (value) => { next.operatorLabor = value; });
+        safe('عمالة المشغلين يومياً', () => service.getOperatorLaborDaily(site), (value) => { next.operatorLaborDaily = value; });
         break;
       case 'mrp':
+        safe('خطة MRP', () => service.getMrpPlan(site), (value) => { next.mrp = value; });
+        safe('MPS', () => service.getMpsEntries(undefined, site), (value) => { next.mpsEntries = value; });
+        safe('MRP المرحلي زمنيًا', () => service.getTimePhasedMrp(8, site), (value) => { next.timePhasedMrp = value; });
+        safe('جدول الإنتاج', () => service.getProductionSchedule({ siteId: site }), (value) => { next.productionSchedule = value; });
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        break;
       case 'schedule':
         safe('خطة MRP', () => service.getMrpPlan(site), (value) => { next.mrp = value; });
         safe('MPS', () => service.getMpsEntries(undefined, site), (value) => { next.mpsEntries = value; });
         safe('جدول الإنتاج', () => service.getProductionSchedule({ siteId: site }), (value) => { next.productionSchedule = value; });
         safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('خطة الطاقة', () => service.getCapacityPlan(site), (value) => { next.capacityPlan = value; });
         break;
       case 'hse':
         safe('حوادث السلامة', () => service.getHseIncidents({ siteId: site }), (value) => { next.hseIncidents = value; });
@@ -114,15 +155,15 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
         safe('تفتيش السلامة', () => service.getHseInspections({ siteId: site }), (value) => { next.hseInspections = value; });
         safe('تدريب السلامة', () => service.getHseTrainings({ siteId: site }), (value) => { next.hseTrainings = value; });
         safe('تنبيهات التصاريح', () => service.getHsePermitAlerts(7, site), (value) => { next.hsePermitAlerts = value; });
+        safe('الموظفون', () => EmployeeService.getAll(), (value) => { next.employees = value; });
         break;
       case 'lines':
       case 'machines':
         safe('خطوط الإنتاج', () => service.getProductionLines(undefined, site), (value) => { next.productionLines = value; });
         safe('OEE', () => service.getOeeAnalytics({ siteId: site }), (value) => { next.oee = value; });
         safe('التوقفات', () => service.getDowntimeRecords({ siteId: site }), (value) => { next.downtime = value; });
-        break;
-      case 'scrap':
-        safe('الهالك وإعادة التشغيل', () => service.getScrapReworkReport(site), (value) => { next.scrapRework = value; });
+        safe('أوامر الإنتاج', () => service.getProductionOrders(undefined, site), (value) => { next.orders = value; });
+        safe('سجلات الصيانة', () => service.getMaintenanceRecords({ siteId: site }), (value) => { next.maintenance = value; });
         break;
       case 'consumption':
       case 'receipts':
