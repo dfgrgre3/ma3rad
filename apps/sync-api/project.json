@@ -12,6 +12,14 @@
         "command": "node --check vercel.js",
         "cwd": "apps/sync-api"
       }
+    },
+    "test": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node --test",
+        "cwd": "apps/sync-api"
+      }
     }
   }
 }

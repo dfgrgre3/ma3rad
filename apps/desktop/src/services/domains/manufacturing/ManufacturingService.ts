@@ -1518,6 +1518,14 @@ export class ManufacturingService {
     return this.scheduling.updateScheduleEntry(entryId, input);
   }
 
+  public rescheduleSchedulePlan(planId: string, options?: Parameters<ManufacturingSchedulingModule['rescheduleSchedulePlan']>[1]) {
+    return this.scheduling.rescheduleSchedulePlan(planId, options);
+  }
+
+  public reschedulePlantPlans(options?: Parameters<ManufacturingSchedulingModule['reschedulePlantPlans']>[0]) {
+    return this.scheduling.reschedulePlantPlans(options);
+  }
+
   public async deleteScheduleEntry(entryId: string): Promise<void> {
     await this.scheduling.deleteScheduleEntry(entryId);
   }

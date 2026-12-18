@@ -970,6 +970,7 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
 
           {/* Execution buttons */}
           {canExecute && (
+            <SourceGate loadState={loadState} sources={['orders', 'employees', 'workCenters', 'defectCodes']} compact>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {order.status === 'RELEASED' && (
                 <BigButton
@@ -1052,6 +1053,7 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
                 />
               )}
             </div>
+            </SourceGate>
           )}
 
           {/* Materials */}
@@ -1063,7 +1065,7 @@ export const ShopFloorTab: React.FC<TabProps> = ({ service, data, reload, canMan
             {materials.length === 0 ? (
               <p className="text-xs text-muted">لا توجد خامات معرفة على الأمر.</p>
             ) : (
-              <SourceGate loadState={loadState} sources={['orders']} compact>
+              <SourceGate loadState={loadState} sources={['orders', 'warehouses']} compact>
               <DataTable
                 ariaLabel="خامات أمر الإنتاج"
                 rows={materials}

@@ -12,6 +12,7 @@ import {
 import { statusBadge } from './OverviewTab';
 import type { TabProps } from './OverviewTab';
 import { SourceGate } from '../ManufacturingSource';
+import { isSourceFresh } from '../manufacturingShared';
 
 const PRIORITY_OPTIONS = [
   { value: 'LOW', label: 'منخفضة' },
@@ -459,7 +460,12 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
                           <button className="rounded bg-danger-soft px-2 py-1 text-xs text-danger" onClick={() => { setRejectReason(''); setRejectTarget({ id: order.id, orderNumber: order.orderNumber }); }}>رفض</button>
                         </>
                       ) : (
-                        <button className="rounded bg-accent-soft px-2 py-1 text-xs text-primary" onClick={() => requestRelease(order)}>إصدار</button>
+                        <button
+                          className="rounded bg-accent-soft px-2 py-1 text-xs text-primary disabled:opacity-40"
+                          disabled={Boolean(loadState && ['boms', 'materialShortages', 'capacityPlan', 'workCenters', 'qualityChecks'].some((key) => !isSourceFresh(loadState, key as any)))}
+                          title={loadState && ['boms', 'materialShortages', 'capacityPlan', 'workCenters', 'qualityChecks'].some((key) => !isSourceFresh(loadState, key as any)) ? 'تعذر التحقق من جاهزية الإصدار: أحد مصادر الفحص غير متاح.' : ''}
+                          onClick={() => requestRelease(order)}
+                        >إصدار</button>
                       )}
                       <button className="rounded bg-surface-muted px-2 py-1 text-xs text-ink-secondary" onClick={() => { setEditForm({ priority: order.priority, startDate: order.startDate || '', dueDate: order.dueDate || '', notes: order.notes || '' }); setEditTarget(order); }}>تعديل</button>
                       <button className="rounded bg-danger-soft px-2 py-1 text-xs text-danger" onClick={() => { setCancelReason(''); setCancelTarget({ id: order.id, orderNumber: order.orderNumber }); }}>إلغاء</button>
@@ -489,6 +495,7 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
           </div>
 
           {source === 'sales' && (
+            <SourceGate loadState={loadState} sources={['salesCandidates', 'orders']} compact>
             <div className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs">
               <h3 className="font-black text-ink">التحويل من أمر بيع</h3>
               <select value={salesItemId} onChange={(e) => setSalesItemId(e.target.value)} className={inputCls}>
@@ -500,9 +507,11 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
               </select>
               <button className="w-full rounded-lg bg-primary py-1.5 font-bold text-white disabled:opacity-50" disabled={!salesItemId} onClick={createFromSales}>إنشاء أمر من أمر البيع</button>
             </div>
+            </SourceGate>
           )}
 
           {source === 'mps' && (
+            <SourceGate loadState={loadState} sources={['mpsEntries']} compact>
             <div className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs">
               <h3 className="font-black text-ink">من الخطة الرئيسية MPS</h3>
               <select value={mpsId} onChange={(e) => setMpsId(e.target.value)} className={inputCls}>
@@ -513,9 +522,11 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
               </select>
               <button className="w-full rounded-lg bg-primary py-1.5 font-bold text-white disabled:opacity-50" disabled={!mpsId} onClick={applyMps}>تعبئة النموذج من MPS</button>
             </div>
+            </SourceGate>
           )}
 
           {source === 'mrp' && (
+            <SourceGate loadState={loadState} sources={['mrp', 'orders']} compact>
             <div className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs">
               <h3 className="font-black text-ink">من خطة MRP</h3>
               <div className="max-h-64 space-y-1 overflow-y-auto">
@@ -536,8 +547,10 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
                 })}
               </div>
             </div>
+            </SourceGate>
           )}
 
+          <SourceGate loadState={loadState} sources={['boms', 'workCenters']} compact>
           <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-surface p-3 text-xs">
             <h3 className="font-black text-ink">إنشاء أمر إنتاج</h3>
             <ProductPicker
@@ -672,6 +685,7 @@ export const OrdersTab: React.FC<TabProps> = ({ service, data, reload, canManage
               </div>
             )}
           </form>
+          </SourceGate>
         </div>
       )}
 

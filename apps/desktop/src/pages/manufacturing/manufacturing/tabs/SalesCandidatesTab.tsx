@@ -7,6 +7,7 @@ import { AlertTriangle, CalendarClock, CheckCircle2, Factory, Link2, PackageSear
 import type { SalesOrderProductionOverviewRow } from '../../../../services/domains/manufacturing/ManufacturingService/types';
 import type { TabProps } from './OverviewTab';
 import { SourceGate } from '../ManufacturingSource';
+import { isSourceFresh } from '../manufacturingShared';
 
 const PRIORITY_OPTIONS = [
   { value: 'LOW', label: 'منخفضة' },
@@ -231,7 +232,7 @@ export const SalesCandidatesTab: React.FC<TabProps> = ({ service, data, reload, 
             ))}
           </div>
         </div>
-        <SourceGate loadState={loadState} sources={['salesCandidates']} compact>
+        <SourceGate loadState={loadState} sources={['salesProductionOverview']} compact>
         <DataTable
           ariaLabel="متابعة أوامر البيع والإنتاج"
           rows={filtered}
@@ -319,7 +320,11 @@ export const SalesCandidatesTab: React.FC<TabProps> = ({ service, data, reload, 
         footer={
           <>
             <button disabled={busy} onClick={() => setSelected(null)} className="rounded-lg px-3 py-1.5 text-sm text-ink-secondary">إلغاء</button>
-            <button disabled={busy || !checks} onClick={createFromItem} className="rounded-lg bg-primary px-4 py-1.5 text-sm font-bold text-white disabled:opacity-50">إنشاء أمر إنتاج</button>
+            <button
+              disabled={busy || !checks || Boolean(loadState && (!isSourceFresh(loadState, 'workCenters') || !isSourceFresh(loadState, 'apsCapacity')))}
+              onClick={createFromItem}
+              className="rounded-lg bg-primary px-4 py-1.5 text-sm font-bold text-white disabled:opacity-50"
+            >إنشاء أمر إنتاج</button>
           </>
         }
       >
@@ -357,6 +362,7 @@ export const SalesCandidatesTab: React.FC<TabProps> = ({ service, data, reload, 
               <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inputCls} />
             </label>
 
+            <SourceGate loadState={loadState} sources={['workCenters', 'apsCapacity']} compact>
             {checks && (
               <div className="space-y-2 rounded-lg border border-line p-2">
                 <div className="flex flex-wrap items-center gap-2 text-[10px]">
@@ -404,6 +410,7 @@ export const SalesCandidatesTab: React.FC<TabProps> = ({ service, data, reload, 
                 {!selected.warehouseId && <p className="text-[10px] text-warning">طلب البيع بلا مخزن محدد — تعذر التحقق من المخزون الفعلي.</p>}
               </div>
             )}
+            </SourceGate>
           </div>
         )}
       </Modal>

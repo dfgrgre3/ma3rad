@@ -84,9 +84,17 @@ function formRanges(source) {
 
 const isInside = (ranges, index) => ranges.some(([start, end]) => index > start && index < end);
 
+/**
+ * Blanks block comments (including JSX `{/* ... *\/}`) while keeping newlines,
+ * so JSDoc usage examples like `<button>...</button>` are not reported as dead UI.
+ */
+function blankBlockComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '));
+}
+
 for (const file of walk(SRC)) {
   const rel = path.relative(APP_ROOT, file).replace(/\\/g, '/');
-  const source = fs.readFileSync(file, 'utf8');
+  const source = blankBlockComments(fs.readFileSync(file, 'utf8'));
   const forms = formRanges(source);
 
   // Buttons
@@ -130,6 +138,9 @@ for (const file of walk(SRC)) {
     if (/type=["'](hidden|checkbox|radio)["']/.test(text)) continue;
     if (FIELD_BINDING.test(text)) continue;
     if (/readOnly/.test(text)) continue;
+    // Uncontrolled field read imperatively: id="x" + document.getElementById('x').
+    const id = /\bid=["']([^"']+)["']/.exec(text)?.[1];
+    if (id && (source.includes(`getElementById('${id}')`) || source.includes(`getElementById("${id}")`))) continue;
     gaps.push({
       kind: `unbound-${match[1]}`,
       file: rel,

@@ -293,3 +293,232 @@ test('finite APS reports late orders and work that does not fit the horizon', as
   assert.ok(unscheduledSecond, 'the second operation is reported as unscheduled');
   assert.equal(unscheduledSecond.reason, 'CAPACITY_HORIZON_EXCEEDED');
 });
+
+test('finite APS never schedules a later operation when an earlier one is unscheduled', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const branchId = freshBranch(db);
+  const tight = service.createWorkCenter({ code: `WC-APS-PRE-${Date.now()}`, name: 'خط APS ضيق', capacityPerDay: 1, branchId });
+  const free = service.createWorkCenter({ code: `WC-APS-NEXT-${Date.now()}`, name: 'خط APS لاحق', capacityPerDay: 8, branchId });
+  const product = createProduct('منتج APS أسبقية');
+
+  const order = await createOrderWithOperations(service, {
+    productId: product, branchId,
+    operations: [
+      { workCenterId: tight.id, plannedMinutes: 90 },
+      { workCenterId: free.id, plannedMinutes: 30 },
+    ],
+  });
+
+  const result = service.getFiniteApsSchedule({ horizonDays: 1 });
+  assert.equal(result.rows.filter((r) => r.orderId === order.id).length, 0, 'nothing from the order is scheduled');
+  const reasons = result.unscheduled
+    .filter((u) => u.orderId === order.id)
+    .sort((a, b) => a.sequence - b.sequence)
+    .map((u) => u.reason);
+  assert.equal(reasons[0], 'CAPACITY_HORIZON_EXCEEDED');
+  assert.equal(reasons[1], 'PREDECESSOR_UNSCHEDULED', 'the later operation does not jump ahead');
+});
+
+test('finite APS falls back to a real daily capacity when the center capacity is zero', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const branchId = freshBranch(db);
+  const center = service.createWorkCenter({ code: `WC-APS-ZERO-${Date.now()}`, name: 'خط APS بلا سعة', capacityPerDay: 0, branchId });
+  const product = createProduct('منتج APS سعة افتراضية');
+
+  const order = await createOrderWithOperations(service, {
+    productId: product, branchId,
+    operations: [{ workCenterId: center.id, plannedMinutes: 90 }],
+  });
+
+  const result = service.getFiniteApsSchedule({ horizonDays: 30 });
+  const row = result.rows.find((r) => r.orderId === order.id);
+  assert.ok(row, 'the operation fits the default daily capacity instead of one minute per day');
+  assert.equal(row.startDate, localDateString());
+  assert.equal(row.finishDate, localDateString());
+  assert.equal(row.finishMinute, 90);
+});
+
+test('finite APS flags the most loaded center as the bottleneck', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const branchId = freshBranch(db);
+  const tight = service.createWorkCenter({ code: `WC-APS-BN-${Date.now()}`, name: 'خط APS عنق', capacityPerDay: 1, branchId });
+  const roomy = service.createWorkCenter({ code: `WC-APS-ROOM-${Date.now()}`, name: 'خط APS واسع', capacityPerDay: 8, branchId });
+  const product = createProduct('منتج APS عنق الزجاجة');
+
+  await createOrderWithOperations(service, {
+    productId: product, branchId,
+    operations: [{ workCenterId: tight.id, plannedMinutes: 60 }],
+  });
+  await createOrderWithOperations(service, {
+    productId: product, branchId,
+    operations: [{ workCenterId: roomy.id, plannedMinutes: 30 }],
+  });
+
+  const result = service.getFiniteApsSchedule({ horizonDays: 30 });
+  const tightLoad = result.centers.find((c) => c.workCenterId === tight.id)!;
+  const roomyLoad = result.centers.find((c) => c.workCenterId === roomy.id)!;
+  assert.equal(tightLoad.isBottleneck, true, 'the fully loaded center is the bottleneck');
+  assert.equal(roomyLoad.isBottleneck, false);
+  assert.equal(result.summary.bottleneckCenterId, tight.id);
+});
+
+test('finite APS keeps an operation whole when splitting is disabled', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const branchId = freshBranch(db);
+  const tight = service.createWorkCenter({ code: `WC-APS-NOSPLIT-${Date.now()}`, name: 'خط APS بلا تجزئة', capacityPerDay: 1, branchId });
+  const roomy = service.createWorkCenter({ code: `WC-APS-ROOMY-${Date.now()}`, name: 'خط APS كافٍ', capacityPerDay: 2, branchId });
+  const product = createProduct('منتج APS بلا تجزئة');
+
+  const longOrder = await createOrderWithOperations(service, {
+    productId: product, branchId,
+    operations: [{ workCenterId: tight.id, plannedMinutes: 90 }],
+  });
+  const fittingOrder = await createOrderWithOperations(service, {
+    productId: product, branchId,
+    operations: [{ workCenterId: roomy.id, plannedMinutes: 90 }],
+  });
+
+  // Default: 90 minutes split over two one-hour days.
+  const split = service.getFiniteApsSchedule({ horizonDays: 30 });
+  const splitRow = split.rows.find((r) => r.orderId === longOrder.id)!;
+  assert.ok(splitRow);
+  assert.notEqual(splitRow.startDate, splitRow.finishDate);
+
+  // Non-splittable: the 90-minute operation no longer fits a 60-minute day…
+  const whole = service.getFiniteApsSchedule({ horizonDays: 30, allowOperationSplit: false });
+  assert.equal(whole.rows.filter((r) => r.orderId === longOrder.id).length, 0);
+  assert.equal(whole.unscheduled.find((u) => u.orderId === longOrder.id)?.reason, 'CAPACITY_HORIZON_EXCEEDED');
+  // …while a 120-minute day still takes it in one piece.
+  const fittingRow = whole.rows.find((r) => r.orderId === fittingOrder.id)!;
+  assert.ok(fittingRow);
+  assert.equal(fittingRow.startDate, fittingRow.finishDate);
+  assert.equal(fittingRow.finishMinute, 90);
+});
+
+test('finite APS OPTIMIZE is never worse than a fixed dispatch rule', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const branchId = freshBranch(db);
+  const center = service.createWorkCenter({ code: `WC-APS-OPT-${Date.now()}`, name: 'خط APS تحسين', capacityPerDay: 2, branchId });
+  const product = createProduct('منتج APS تحسين');
+
+  for (let i = 0; i < 3; i += 1) {
+    await createOrderWithOperations(service, {
+      productId: product, branchId,
+      dueDate: addDays(localDateString(), i === 0 ? 1 : 5),
+      operations: [{ workCenterId: center.id, plannedMinutes: 100 }],
+    });
+  }
+
+  const rules = ['DUE_DATE', 'PRIORITY', 'SPT', 'CRITICAL_RATIO'] as const;
+  const candidates = rules.map((rule) => service.getFiniteApsSchedule({ horizonDays: 30, dispatchRule: rule }));
+  const optimized = service.getFiniteApsSchedule({ horizonDays: 30, dispatchRule: 'OPTIMIZE' });
+  assert.ok(rules.includes(optimized.dispatchRule as any), 'OPTIMIZE reports the concrete rule it picked');
+  const score = (r: typeof optimized) => [r.unscheduled.length, r.summary.lateOrders.length, r.summary.makespanDays];
+  for (const candidate of candidates) {
+    const a = score(optimized);
+    const b = score(candidate);
+    const notWorse = a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] <= b[2])));
+    assert.ok(notWorse, `OPTIMIZE (${a.join('/')}) must not be worse than ${candidate.dispatchRule} (${b.join('/')})`);
+  }
+  assert.equal(typeof optimized.summary.totalLateMinutes, 'number');
+
+  // Objective weights: with makespan dominant the optimizer must pick the
+  // shortest plan among the same candidates.
+  const throughput = service.getFiniteApsSchedule({
+    horizonDays: 30, dispatchRule: 'OPTIMIZE',
+    optimizeWeights: { makespanDays: 1e12, lateOrders: 1e3, lateMinutes: 1e3, setupMinutes: 1 },
+  });
+  const minMakespan = Math.min(...candidates.map((candidate) => candidate.summary.makespanDays));
+  assert.equal(throughput.summary.makespanDays, minMakespan, 'throughput weighting picks the shortest makespan');
+});
+
+test('finite APS respects the operations shift window, not just the daily total', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const branchId = freshBranch(db);
+  const today = localDateString();
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  db.run(
+    `INSERT INTO attendance_shifts (id, branch_id, name, start_time, end_time, is_active, is_operations, workdays_json, created_by)
+     VALUES (?, ?, 'APS window shift', '08:00', '12:00', 1, 1, ?, 'usr_aps_admin')`,
+    [`shift_aps_window_${Date.now()}`, branchId, JSON.stringify([weekday])]
+  );
+  const center = service.createWorkCenter({ code: `WC-APS-WIN-${Date.now()}`, name: 'خط APS وردية', capacityPerDay: 8, branchId });
+  const product = createProduct('منتج APS وردية');
+  const order = await createOrderWithOperations(service, {
+    productId: product, branchId,
+    operations: [{ workCenterId: center.id, plannedMinutes: 60 }],
+  });
+
+  const result = service.getFiniteApsSchedule({ horizonDays: 30 });
+  const row = result.rows.find((r) => r.orderId === order.id)!;
+  assert.ok(row, 'the operation is scheduled inside the shift');
+  assert.equal(row.startDate, today);
+  assert.equal(row.startMinute, 8 * 60, 'work starts at the shift opening, not midnight');
+  assert.equal(row.finishMinute, 9 * 60);
+  const load = result.centers.find((c) => c.workCenterId === center.id)!;
+  // The shift runs on one weekday only: 5 occurrences in a 30-day horizon × 4h.
+  assert.equal(load.capacityMinutes, 5 * 4 * 60, 'capacity comes from the 4-hour shift window');
+});
+
+test('finite APS assembles a multi-skill crew and blocks an understaffed operation', async () => {
+  const db = await boot();
+  const service = new ManufacturingService();
+  const branchId = freshBranch(db);
+  const stamp = Date.now();
+  const today = localDateString();
+
+  const makeEmployee = (suffix: string, skill: string | null) => {
+    const id = `emp_aps_${suffix}_${stamp}`;
+    db.run(
+      `INSERT INTO employees (id, code, full_name, phone, job_title, hired_at, branch_id, is_active)
+       VALUES (?, ?, ?, '01000000000', 'مشغّل', ?, ?, 1)`,
+      [id, `APS-EMP-${suffix}-${stamp}`, `مشغّل ${suffix}`, today, branchId],
+    );
+    if (skill) {
+      const skillId = `skill_aps_${skill}`;
+      db.run(`INSERT OR IGNORE INTO skills (id, name) VALUES (?, ?)`, [skillId, skill]);
+      db.run(`INSERT INTO employee_skills (id, employee_id, skill_id) VALUES (?, ?, ?)`, [`es_${suffix}_${stamp}`, id, skillId]);
+    }
+    return id;
+  };
+  // Two welders are available; only one painter.
+  makeEmployee('weld_a', 'WELD');
+  makeEmployee('weld_b', 'WELD');
+  makeEmployee('paint_a', 'PAINT');
+
+  const weldCenter = service.createWorkCenter({ code: `WC-APS-CREW-${stamp}`, name: 'خط لحام', capacityPerDay: 8, requiredOperators: 2, branchId });
+  const paintCenter = service.createWorkCenter({ code: `WC-APS-PAINT-${stamp}`, name: 'خط دهان', capacityPerDay: 8, requiredOperators: 2, branchId });
+
+  const makeRoutedOrder = async (name: string, centerId: string, skill: string) => {
+    const productId = createProduct(name);
+    const component = createProduct(`${name} مكوّن`);
+    const bom = await service.createBom({
+      productId, name: `APS Crew BOM ${name} ${stamp}`,
+      items: [{ componentProductId: component, quantity: 1 }],
+    });
+    await service.setBomOperations(bom.id, [{ workCenterId: centerId, minutesPerUnit: 1, laborCount: 2, skillRequired: skill }]);
+    service.activateBom(bom.id);
+    return service.createProductionOrder({
+      productId, bomId: bom.id, quantity: 1, branchId,
+      operations: [{ workCenterId: centerId, plannedMinutes: 60 }],
+    });
+  };
+
+  const weldOrder = await makeRoutedOrder('منتج لحام', weldCenter.id, 'WELD');
+  const paintOrder = await makeRoutedOrder('منتج دهان', paintCenter.id, 'PAINT');
+
+  const result = service.getFiniteApsSchedule({ horizonDays: 30, respectOperatorSkills: true });
+  const weldRow = result.rows.find((r) => r.orderId === weldOrder.id)!;
+  assert.ok(weldRow, 'the welder crew is scheduled');
+  assert.equal(weldRow.operatorName, 'مشغّل weld_a + مشغّل weld_b');
+
+  const paintGap = result.unscheduled.find((u) => u.orderId === paintOrder.id);
+  assert.ok(paintGap, 'the painter operation is not scheduled with only one qualified operator');
+  assert.equal(paintGap.reason, 'SKILL_MISMATCH:paint');
+});

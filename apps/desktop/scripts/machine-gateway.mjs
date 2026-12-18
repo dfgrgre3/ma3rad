@@ -284,8 +284,16 @@ function pruneRateBuckets() {
 let events = [];
 let nextSeq = 1;
 let ackCursor = 0;
+/** Highest sequence ever issued; persisted with the ack cursor so it never regresses. */
+let highWaterSeq = 0;
 const ACK_FILE = `${DATA_FILE}.ack`;
+const DEDUP_FILE = `${DATA_FILE}.dedup`;
+// Dedupe keys outlive the event backlog: once an event is acknowledged and
+// compacted, its key moves here so a retry is still rejected as a duplicate.
+const DEDUP_TTL_DAYS = Math.max(1, Number(argValue('dedup-ttl-days', process.env.MACHINE_GATEWAY_DEDUP_TTL_DAYS || 30)) || 30);
+const DEDUP_TTL_MS = DEDUP_TTL_DAYS * 24 * 60 * 60 * 1000;
 const seenExternalIds = new Set();
+const dedupSeenAt = new Map();
 const metrics = {
   accepted: 0, rejected: 0, duplicates: 0, persistErrors: 0,
   lastPersistErrorAt: null, ackRequests: 0, rateLimited: 0, startedAt: new Date().toISOString(),
@@ -308,18 +316,103 @@ function persistAtomic(filePath, content) {
   } catch { /* directory fsync is not supported on every platform */ }
 }
 
-function readAckCursor() {
+/**
+ * Ack state is persisted as { ackCursor, highWaterSeq }. Plain numbers are the
+ * legacy format and are still accepted. Keeping the high-water mark next to the
+ * cursor means a restart can never reissue a sequence number that was already
+ * acknowledged or compacted away.
+ */
+function readAckState() {
   try {
-    if (!fs.existsSync(ACK_FILE)) return 0;
-    return Math.max(0, Number(fs.readFileSync(ACK_FILE, 'utf8').trim()) || 0);
-  } catch { return 0; }
+    if (!fs.existsSync(ACK_FILE)) return { ackCursor: 0, highWaterSeq: 0 };
+    const raw = fs.readFileSync(ACK_FILE, 'utf8').trim();
+    if (!raw) return { ackCursor: 0, highWaterSeq: 0 };
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw);
+      return {
+        ackCursor: Math.max(0, Math.floor(Number(parsed?.ackCursor) || 0)),
+        highWaterSeq: Math.max(0, Math.floor(Number(parsed?.highWaterSeq) || 0)),
+      };
+    }
+    const legacy = Math.max(0, Math.floor(Number(raw) || 0));
+    return { ackCursor: legacy, highWaterSeq: legacy };
+  } catch { return { ackCursor: 0, highWaterSeq: 0 }; }
+}
+
+function persistAckState() {
+  persistAtomic(ACK_FILE, JSON.stringify({ ackCursor, highWaterSeq: Math.max(highWaterSeq, ackCursor, nextSeq - 1) }));
+}
+
+function dedupeKeyFor(event) {
+  return event.externalId ? `${event.source || ''}:${event.externalId}` : null;
+}
+
+function rememberDedupeKey(key, at = Date.now()) {
+  seenExternalIds.add(key);
+  if (!dedupSeenAt.has(key)) dedupSeenAt.set(key, at);
+}
+
+/** Append dedupe keys durably: once written they survive ACK compaction and restarts. */
+function appendDedupeEntries(entries) {
+  if (!entries.length) return;
+  const payload = entries.map((entry) => JSON.stringify(entry) + '\n').join('');
+  const fd = fs.openSync(DEDUP_FILE, 'a', 0o600);
+  try {
+    fs.writeSync(fd, payload, null, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  for (const entry of entries) rememberDedupeKey(entry.key, entry.at);
+}
+
+function loadDedupLedger() {
+  if (!fs.existsSync(DEDUP_FILE)) return;
+  const now = Date.now();
+  let expired = 0;
+  try {
+    for (const line of fs.readFileSync(DEDUP_FILE, 'utf8').split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const entry = JSON.parse(trimmed);
+        if (typeof entry?.key !== 'string' || !entry.key) continue;
+        const at = Number(entry.at) || 0;
+        if (at && now - at > DEDUP_TTL_MS) { expired += 1; continue; }
+        rememberDedupeKey(entry.key, at || now);
+      } catch { /* skip corrupt ledger line */ }
+    }
+  } catch (error) {
+    console.warn(`[machine-gateway] failed to read dedupe ledger: ${error.message}`);
+  }
+  if (expired) pruneDedupLedger();
+}
+
+/** Rewrite the ledger without expired keys (atomic replace). */
+function pruneDedupLedger() {
+  const now = Date.now();
+  for (const [key, at] of [...dedupSeenAt]) {
+    if (at && now - at > DEDUP_TTL_MS) {
+      dedupSeenAt.delete(key);
+      seenExternalIds.delete(key);
+    }
+  }
+  const content = [...dedupSeenAt].map(([key, at]) => JSON.stringify({ key, at })).join('\n') + (dedupSeenAt.size ? '\n' : '');
+  persistAtomic(DEDUP_FILE, content);
 }
 
 async function loadStore() {
-  ackCursor = readAckCursor();
+  const ackState = readAckState();
+  ackCursor = ackState.ackCursor;
+  highWaterSeq = ackState.highWaterSeq;
+  // Sequences never restart from 1: the cursor (and high-water mark) is the
+  // floor even when the event file was compacted empty.
+  nextSeq = Math.max(1, ackCursor + 1, highWaterSeq + 1);
+  loadDedupLedger();
   try {
     if (!fs.existsSync(DATA_FILE)) return;
     let corrupt = 0;
+    const recoveredDedupeEntries = [];
     const rl = readline.createInterface({ input: fs.createReadStream(DATA_FILE, 'utf8'), crlfDelay: Infinity });
     for await (const line of rl) {
       const trimmed = line.trim();
@@ -327,19 +420,26 @@ async function loadStore() {
       try {
         const event = JSON.parse(trimmed);
         if (typeof event.seq === 'number') {
+          nextSeq = Math.max(nextSeq, event.seq + 1);
+          const key = dedupeKeyFor(event);
+          if (key && !seenExternalIds.has(key)) {
+            const at = Date.parse(event.receivedAt || '') || Date.now();
+            rememberDedupeKey(key, at);
+            recoveredDedupeEntries.push({ key, at });
+          }
           if (event.seq <= ackCursor) continue;
           events.push(event);
-          if (event.externalId) seenExternalIds.add(`${event.source || ''}:${event.externalId}`);
-          nextSeq = Math.max(nextSeq, event.seq + 1);
         } else corrupt += 1;
       } catch { corrupt += 1; }
     }
+    // Acknowledged-but-not-yet-compacted events still contribute their keys.
+    if (recoveredDedupeEntries.length) appendDedupeEntries(recoveredDedupeEntries);
     if (corrupt) console.warn(`[machine-gateway] recovery: skipped ${corrupt} corrupt line(s) in ${DATA_FILE}`);
     if (events.length > MAX_EVENTS_IN_MEMORY) {
       console.warn(`[machine-gateway] ${events.length} events exceed memory cap; keeping the newest ${MAX_EVENTS_IN_MEMORY} in memory (all remain on disk).`);
       events = events.slice(-MAX_EVENTS_IN_MEMORY);
     }
-    console.log(`[machine-gateway] loaded ${events.length} events from ${DATA_FILE} (ack cursor ${ackCursor})`);
+    console.log(`[machine-gateway] loaded ${events.length} events from ${DATA_FILE} (ack cursor ${ackCursor}, next seq ${nextSeq})`);
   } catch (error) {
     console.error(`[machine-gateway] failed to load store: ${error.message}`);
   }
@@ -375,17 +475,39 @@ function appendEvent(event) {
 }
 
 /**
- * Consumer acknowledgement: persists the cursor first, then compacts the
- * store to unacknowledged events. A crash in between is safe because loadStore
- * drops everything at or below the persisted cursor.
+ * Consumer acknowledgement: durably record the dedupe keys of the events being
+ * removed, persist the cursor + high-water mark, then compact the store.
+ * Every step is crash-safe: a crash after the ledger keeps dedupe intact, and a
+ * crash after the cursor is safe because loadStore drops everything at or below
+ * the persisted cursor.
  */
 function acknowledge(after) {
   const cursor = Math.max(ackCursor, Math.floor(Number(after) || 0));
-  persistAtomic(ACK_FILE, String(cursor));
+  let keptLines = [];
+  const dedupeEntries = [];
+  if (fs.existsSync(DATA_FILE)) {
+    for (const line of fs.readFileSync(DATA_FILE, 'utf8').split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let event;
+      try { event = JSON.parse(trimmed); } catch { continue; }
+      if (typeof event.seq !== 'number') continue;
+      if (event.seq <= cursor) {
+        const key = dedupeKeyFor(event);
+        // Always write keys for removed events, even if this process already
+        // holds them in memory: the ledger is what survives the restart.
+        if (key) dedupeEntries.push({ key, at: Date.parse(event.receivedAt || '') || Date.now() });
+        continue;
+      }
+      keptLines.push(trimmed);
+    }
+  }
+  appendDedupeEntries(dedupeEntries);
   ackCursor = cursor;
-  const keep = events.filter((event) => event.seq > ackCursor);
-  persistAtomic(DATA_FILE, keep.map((event) => JSON.stringify(event)).join('\n') + (keep.length ? '\n' : ''));
-  events = keep;
+  highWaterSeq = Math.max(highWaterSeq, nextSeq - 1);
+  persistAckState();
+  persistAtomic(DATA_FILE, keptLines.join('\n') + (keptLines.length ? '\n' : ''));
+  events = events.filter((event) => event.seq > ackCursor);
   return { acked: ackCursor, remaining: events.length };
 }
 
@@ -500,7 +622,7 @@ async function handleRequest(req, res) {
 
     if (req.method === 'GET' && url.pathname === '/health') {
       sendJson(res, 200, {
-        ok: true, events: events.length, nextSeq, ackCursor,
+        ok: true, events: events.length, nextSeq, ackCursor, highWaterSeq,
         oldestSeq: events[0]?.seq ?? null,
         newestSeq: events[events.length - 1]?.seq ?? null,
         tls: TLS_ENABLED, mtls: Boolean(TLS_OPTIONS?.requestCert),
@@ -549,7 +671,7 @@ async function handleRequest(req, res) {
         sendJson(res, 503, { error: `failed to persist telemetry: ${error instanceof Error ? error.message : String(error)}`, retry: true });
         return;
       }
-      for (const row of prepared) if (row.dedupeKey) seenExternalIds.add(row.dedupeKey);
+      for (const row of prepared) if (row.dedupeKey) rememberDedupeKey(row.dedupeKey);
       metrics.accepted += prepared.length;
       metrics.rejected += rejected.length;
       metrics.duplicates += duplicates.length;
@@ -581,6 +703,11 @@ async function handleRequest(req, res) {
       try { parsed = JSON.parse(body || '{}'); } catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
       const after = Math.floor(Number(parsed?.after));
       if (!Number.isFinite(after) || after < 0) { sendJson(res, 400, { error: 'after must be a non-negative sequence number' }); return; }
+      const highestIssued = nextSeq - 1;
+      if (after > highestIssued) {
+        sendJson(res, 400, { error: `after ${after} exceeds the highest issued sequence ${highestIssued}` });
+        return;
+      }
       try {
         metrics.ackRequests += 1;
         sendJson(res, 200, acknowledge(after));
@@ -596,6 +723,7 @@ async function handleRequest(req, res) {
         events: events.length,
         nextSeq,
         ackCursor,
+        highWaterSeq,
         oldestSeq: events[0]?.seq ?? null,
         newestSeq: events[events.length - 1]?.seq ?? null,
         deviceIdentities: clientIdentities.length,

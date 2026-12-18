@@ -233,12 +233,19 @@ test('APS schedule nets out maintenance windows and suggests alternatives', asyn
     operations: [{ workCenterId: sameProd.id, plannedMinutes: 600 }],
   });
 
-  // A PM plan due tomorrow blocks 180 minutes on the busy center.
-  const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+  // A PM plan due on the next working day blocks 180 minutes on the busy
+  // center. The seeded operations shift works Sunday–Thursday, so "tomorrow"
+  // is not enough: on a weekend the blocked minutes are legitimately zero.
+  const pmDate = (() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    while ([5, 6].includes(d.getDay())) d.setDate(d.getDate() + 1); // skip Friday/Saturday
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
   db.run(
     `INSERT INTO cmms_pm_plans (id, plan_number, work_center_id, name, status, next_due_date, estimated_duration_min, branch_id)
      VALUES ('pm_aps_1', 'PM-APS-1', ?, 'Spindle service', 'ACTIVE', ?, 180, 'br_main')`,
-    [busy.id, tomorrow]
+    [busy.id, pmDate]
   );
 
   const report = service.getApsCapacityReport(30);
@@ -247,7 +254,7 @@ test('APS schedule nets out maintenance windows and suggests alternatives', asyn
   assert.ok(busyRow && spareRow);
   assert.equal(busyRow.scheduledMinutes, 5000);
   assert.equal(busyRow.maintenanceBlocks, 1);
-  assert.equal(busyRow.nextMaintenanceDate, tomorrow);
+  assert.equal(busyRow.nextMaintenanceDate, pmDate);
   assert.equal(busyRow.maintenanceMinutesBlocked, 180);
   // Busy center lost 180 min of capacity vs the unblocked spare center.
   assert.equal(busyRow.capacityMinutes, spareRow.capacityMinutes - 180);

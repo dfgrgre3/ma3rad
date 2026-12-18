@@ -286,6 +286,60 @@ test('412: manufacturing schedule plans lifecycle (APS snapshot, approval, publi
     assert.equal(updatedEntry.sequence, 3);
     assert.equal(updatedEntry.note, 'تعديل بند اختبار');
 
+    // A manual edit that overflows the day reflows the whole plan: no center
+    // may end up with overlapping entries afterwards.
+    const bigEdit = service.updateScheduleEntry(editableEntry.id, { plannedMinutes: 3000, plannedStartMinutes: 0 });
+    assert.equal(bigEdit.plannedMinutes, 3000);
+    const reflowed = service.getSchedulePlan(planB.id)!.entries;
+    for (const centerId of new Set(reflowed.map((entry) => entry.workCenterId))) {
+      const list = reflowed
+        .filter((entry) => entry.workCenterId === centerId)
+        .sort((a, b) => a.plannedStartMinutes - b.plannedStartMinutes || a.id.localeCompare(b.id));
+      for (let i = 1; i < list.length; i += 1) {
+        assert.ok(
+          list[i].plannedStartMinutes >= list[i - 1].plannedEndMinutes,
+          `overlapping entries on ${centerId}: ${list[i - 1].plannedEndMinutes} > ${list[i].plannedStartMinutes}`,
+        );
+      }
+    }
+
+    // Plant-wide pass: published plan A reserves capacity, B and C are reflowed
+    // together against one shared pool.
+    const planC = await service.createSchedulePlan({ name: 'خطة جدولة اختبار C', horizonFrom, horizonTo });
+    rows.planIds.push(planC.id);
+    const cEntry = planC.entries.find((entry) => entry.operationId === operationIds[0])!;
+    service.updateScheduleEntry(cEntry.id, { plannedMinutes: 5000, plannedStartMinutes: 0 });
+    const plant = service.reschedulePlantPlans({ planIds: [planA.id, planB.id, planC.id] });
+    assert.equal(plant.plans.length, 2, 'only editable plans are rewritten');
+    assert.ok(plant.updated > 0);
+    assert.ok(plant.reservedPublished > 0, 'the published plan reserves capacity');
+    for (const targetPlanId of [planB.id, planC.id]) {
+      const entries = service.getSchedulePlan(targetPlanId)!.entries;
+      for (const centerId of new Set(entries.map((entry) => entry.workCenterId))) {
+        const list = entries
+          .filter((entry) => entry.workCenterId === centerId)
+          .sort((a, b) => a.plannedStartMinutes - b.plannedStartMinutes || a.id.localeCompare(b.id));
+        for (let i = 1; i < list.length; i += 1) {
+          assert.ok(
+            list[i].plannedStartMinutes >= list[i - 1].plannedEndMinutes,
+            `plant-wide overlap in ${targetPlanId} on ${centerId}`,
+          );
+        }
+      }
+    }
+    // Dry run: the same input now produces no changes and writes nothing.
+    const beforeDry = [planB, planC]
+      .flatMap((plan) => service.getSchedulePlan(plan.id)!.entries)
+      .map((entry) => `${entry.id}:${entry.plannedStartMinutes}:${entry.plannedEndMinutes}`)
+      .join('|');
+    const dry = service.reschedulePlantPlans({ planIds: [planA.id, planB.id, planC.id], dryRun: true });
+    assert.equal(dry.changes.length, 0, 'a stable plan produces no preview changes');
+    const afterDry = [planB, planC]
+      .flatMap((plan) => service.getSchedulePlan(plan.id)!.entries)
+      .map((entry) => `${entry.id}:${entry.plannedStartMinutes}:${entry.plannedEndMinutes}`)
+      .join('|');
+    assert.equal(afterDry, beforeDry, 'the dry run does not write');
+
     assert.throws(
       () => service.updateScheduleEntry(editableEntry.id, { plannedMinutes: -5 }),
       /غير سالب/,

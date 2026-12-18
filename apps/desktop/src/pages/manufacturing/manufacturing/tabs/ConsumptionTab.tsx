@@ -6,6 +6,7 @@ import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import { statusBadge } from './OverviewTab';
 import type { TabProps } from './OverviewTab';
 import { SourceGate } from '../ManufacturingSource';
+import { isSourceFresh } from '../manufacturingShared';
 
 const MAT_STATUS: Record<string, string> = {
   PLANNED: 'مخططة', RESERVED: 'محجوزة', ISSUED: 'مصروفة جزئياً', CONSUMED: 'مصروفة', SHORTAGE: 'ناقص',
@@ -270,14 +271,14 @@ export const ConsumptionTab: React.FC<TabProps> = ({ service, data, reload, canM
             {activeOrders.map((o: any) => <option key={o.id} value={o.id}>{o.orderNumber} — {o.productName}</option>)}
           </select>
           {orderFilter && (
-            <button type="button" disabled={busy || !canExecute} onClick={runBackflush}
+            <button type="button" disabled={busy || !canExecute || Boolean(loadState && !isSourceFresh(loadState, 'orders'))} onClick={runBackflush}
               className="rounded-lg bg-surface-sunken px-2 py-1.5 text-[11px] font-bold text-ink-secondary disabled:opacity-50"
               title="صرف المواد المتبقية المتوقعة حسب نسبة الإنتاج المنجزة">
               Backflush للأمر
             </button>
           )}
         </div>
-        <SourceGate loadState={loadState} sources={['orders']} compact>
+        <SourceGate loadState={loadState} sources={['orders', 'warehouses']} compact>
         <DataTable
           ariaLabel="استهلاك الخامات"
           rows={rows}

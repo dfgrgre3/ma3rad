@@ -582,7 +582,7 @@ export const LinesMonitorTab: React.FC<TabProps> = ({ service, data, reload, can
       {/* مقارنة الخطوط: الأفضل والأسوأ */}
       <div className="rounded-xl border border-line bg-surface p-3">
         <h3 className="mb-2 flex items-center gap-1.5 text-sm font-black text-ink"><BarChart3 className="h-4 w-4 text-primary" /> مقارنة الخطوط — الأفضل والأسوأ</h3>
-        <SourceGate loadState={loadState} sources={['productionLines', 'oee']} compact>
+        <SourceGate loadState={loadState} sources={['productionLines', 'oee', 'energy', 'downtime', 'orders', 'workCenters']} compact>
         <DataTable
           ariaLabel="مقارنة أداء خطوط الإنتاج"
           rows={rankedLines}
@@ -623,6 +623,7 @@ export const LinesMonitorTab: React.FC<TabProps> = ({ service, data, reload, can
       <div className="grid gap-3 lg:grid-cols-2">
         <div className="rounded-xl border border-line bg-surface p-3">
           <h3 className="mb-2 flex items-center gap-1.5 text-sm font-black text-ink"><TrendingDown className="h-4 w-4 text-danger" /> Pareto أسباب التوقف وفقد الإنتاجية</h3>
+          <SourceGate loadState={loadState} sources={['downtime', 'oee']} compact>
           {paretoRows.length === 0 ? <p className="text-[11px] text-muted">لا توجد أسباب توقف مسجلة.</p> : (
             <div className="space-y-1">
               {paretoRows.slice(0, 10).map((row) => (
@@ -639,6 +640,7 @@ export const LinesMonitorTab: React.FC<TabProps> = ({ service, data, reload, can
               <p className="pt-1 text-[10px] text-muted">الأسباب حتى 80% التراكمي هي أولوية التحسين.</p>
             </div>
           )}
+          </SourceGate>
         </div>
 
         <div className="rounded-xl border border-line bg-surface p-3">
@@ -688,6 +690,7 @@ export const LinesMonitorTab: React.FC<TabProps> = ({ service, data, reload, can
       {/* الصيانة الحالية والقادمة */}
       <div className="rounded-xl border border-line bg-surface p-3">
         <h3 className="mb-2 flex items-center gap-1.5 text-sm font-black text-ink"><Wrench className="h-4 w-4 text-primary" /> الصيانة الحالية والقادمة</h3>
+        <SourceGate loadState={loadState} sources={['maintenanceAlerts', 'maintenance']} compact>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-lg border border-danger-border bg-danger-soft/30 p-2 text-[11px]">
             <div className="font-black text-danger">متأخرة ({data.maintenanceAlerts.overdue.length})</div>
@@ -702,6 +705,7 @@ export const LinesMonitorTab: React.FC<TabProps> = ({ service, data, reload, can
             {data.maintenance.filter((row) => row.status === 'IN_PROGRESS').length === 0 ? <p className="text-muted">لا يوجد.</p> : data.maintenance.filter((row) => row.status === 'IN_PROGRESS').slice(0, 5).map((row) => <p key={row.id}>{row.equipmentName} · {row.maintenanceType}</p>)}
           </div>
         </div>
+        </SourceGate>
       </div>
 
       <Modal

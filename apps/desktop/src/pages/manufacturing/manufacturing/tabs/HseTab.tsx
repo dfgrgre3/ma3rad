@@ -119,12 +119,14 @@ export const HseTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
 
   return (
     <div className="space-y-3">
+      <SourceGate loadState={loadState} sources={['hsePermitAlerts']} compact>
       {(alerts.expired.length > 0 || alerts.expiring.length > 0) && (
         <div className={`rounded-xl border p-3 text-xs ${alerts.expired.length > 0 ? 'border-danger-border bg-danger-soft text-danger' : 'border-warning-border bg-warning-soft text-warning'}`}>
           {alerts.expired.length > 0 && <div className="font-bold">{alerts.expired.length} تصريح منتهي: {alerts.expired.map((p) => p.permitNumber).join('، ')}</div>}
           {alerts.expiring.length > 0 && <div className={alerts.expired.length > 0 ? 'mt-1' : 'font-bold'}>{alerts.expiring.length} تصريح ينتهي خلال 7 أيام: {alerts.expiring.map((p) => `${p.permitNumber} (${p.validTo})`).join('، ')}</div>}
         </div>
       )}
+      </SourceGate>
       <HseControlPanel service={service} data={data} reload={reload} canManage={canManage} toast={toast} siteId={siteId} />
 
       <div className="flex flex-wrap gap-1">

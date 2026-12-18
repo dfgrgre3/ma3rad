@@ -606,6 +606,7 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
           </div>
         </div>
         <p className="mb-2 text-[11px] text-muted">طلبات البيع + MPS تُفجَّر عبر قوائم المواد وتُسوّى مخزونياً أسبوعاً بأسبوع (صافي متطلبات لكل دلو).</p>
+        <SourceGate loadState={loadState} sources={['timePhasedMrp']} compact>
         {bucketIssues.length > 0
           ? <p className="mb-2 rounded-lg bg-danger-soft p-2 text-[11px] text-danger"><AlertTriangle className="ml-1 inline h-3.5 w-3.5" /> مشاكل في الفترات: {bucketIssues.slice(0, 4).join(' · ')}</p>
           : <p className="mb-2 flex items-center gap-1 text-[11px] text-success"><CheckCircle2 className="h-3.5 w-3.5" /> الفترات مرتبة وسليمة ({buckets.length} أسبوعًا).</p>}
@@ -642,6 +643,7 @@ export const MrpTab: React.FC<TabProps> = ({ service, data, reload, canManage, t
             />
           </>
         )}
+        </SourceGate>
       </div>
 
       <Modal

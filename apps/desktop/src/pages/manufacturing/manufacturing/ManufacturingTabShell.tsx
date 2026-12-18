@@ -378,7 +378,8 @@ export const ManufacturingTabShell: React.FC<{ tab: ManufacturingTab; children: 
               <ul className="space-y-0.5">
                 {loadState.issues.slice(0, 6).map((issue) => (
                   <li key={`${issue.key}-${issue.at}`} className="truncate" title={`${issue.label}: ${issue.message}`}>
-                    <span className="font-bold">{issue.label}</span>: {issue.message}
+                    <span className="font-bold">{issue.label}</span>
+                    <span className="text-muted"> ({loadState.sources[issue.key] === 'stale' ? 'بيانات قديمة' : 'فشل التحميل'} · {new Date(issue.at).toLocaleTimeString()})</span>: {issue.message}
                   </li>
                 ))}
                 {loadState.issues.length > 6 && (

@@ -128,6 +128,18 @@ export const centralApiEnvSchema = Object.freeze({
   PG_ENABLE_RLS: { type: 'boolNot0', default: true },
 });
 
+/** Standalone Sync API (apps/sync-api) on Vercel: Postgres event log + bearer tokens. */
+export const syncApiEnvSchema = Object.freeze({
+  NODE_ENV: { default: 'production' },
+  DATABASE_URL: { required: true, secret: true },
+  // "token:tenantId:push,pull;token2:tenantId2:pull" — hashed in memory after parsing.
+  SYNC_API_TOKENS: { required: true, secret: true },
+  SYNC_MAX_BATCH: { type: 'positiveInt', default: 500 },
+  SYNC_MAX_PAYLOAD_BYTES: { type: 'positiveInt', default: 204800 },
+  PGSSL: { type: 'bool01', default: false },
+});
+
 export const parseDesktopClientEnv = (raw) => parseEnv(desktopClientEnvSchema, raw, { client: true });
 export const parseDesktopServerEnv = (raw) => parseEnv(desktopServerEnvSchema, raw);
 export const parseCentralApiEnv = (raw) => parseEnv(centralApiEnvSchema, raw);
+export const parseSyncApiEnv = (raw) => parseEnv(syncApiEnvSchema, raw);

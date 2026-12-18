@@ -1,267 +1,24 @@
 {
-  "generatedAt": "2026-12-14T13:53:33.297Z",
+  "generatedAt": "2026-12-17T23:32:42.198Z",
   "summary": {
-    "totalPathsCompared": 298,
-    "declaredRoutes": 289,
-    "pageViewEntries": 243,
-    "routePermissionRules": 227,
-    "navItems": 247,
-    "granularPermissions": 5701,
-    "sectionPermissions": 897,
-    "pagesWithTabs": 143,
-    "tabbedPagesGuarded": 62,
-    "tabbedPagesUnguarded": 81,
-    "pathsGuardVsRulesDiverge": 9,
+    "totalPathsCompared": 299,
+    "declaredRoutes": 290,
+    "pageViewEntries": 245,
+    "routePermissionRules": 228,
+    "navItems": 246,
+    "granularPermissions": 5741,
+    "sectionPermissions": 912,
+    "pagesWithTabs": 146,
+    "tabbedPagesGuarded": 64,
+    "tabbedPagesUnguarded": 82,
+    "pathsGuardVsRulesDiverge": 0,
     "pathsNoGuardPermission": 0,
-    "pathsNoRouteRule": 3,
+    "pathsNoRouteRule": 0,
     "pathsUncoveredByAnything": 0
   },
-  "divergences": [
-    {
-      "path": "/hr/attendance-devices",
-      "guard": "ui.hr.hr_attendance_devices.view",
-      "guardLegacy": "employees.payroll.view",
-      "rule": {
-        "all": [
-          "employees.attendance.manage"
-        ],
-        "any": [],
-        "source": "nav",
-        "path": "/hr/attendance-devices"
-      },
-      "navPerms": [
-        "employees.attendance.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/reports/designer",
-      "guard": "ui.reports.hub.view",
-      "guardLegacy": "reports.view",
-      "rule": {
-        "all": [
-          "reports.custom.view"
-        ],
-        "any": [],
-        "source": "nav",
-        "path": "/reports/designer"
-      },
-      "navPerms": [
-        "reports.custom.view"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/restaurant/alerts",
-      "guard": "ui.restaurant.alerts_center.view",
-      "guardLegacy": "restaurant.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.leaks.view",
-          "restaurant.reports.view",
-          "restaurant.manage"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/alerts"
-      },
-      "navPerms": [
-        "restaurant.leaks.view",
-        "restaurant.reports.view",
-        "restaurant.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/restaurant/gift-cards",
-      "guard": "ui.restaurant.dashboard.view",
-      "guardLegacy": "restaurant.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.coupons.manage",
-          "restaurant.coupons.view",
-          "restaurant.manage"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/gift-cards"
-      },
-      "navPerms": [
-        "restaurant.coupons.manage",
-        "restaurant.coupons.view",
-        "restaurant.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/restaurant/maintenance",
-      "guard": "ui.restaurant.restaurant_maintenance.view",
-      "guardLegacy": "restaurant.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.tasks.manage",
-          "restaurant.manage"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/maintenance"
-      },
-      "navPerms": [
-        "restaurant.tasks.manage",
-        "restaurant.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/restaurant/online-orders",
-      "guard": "ui.restaurant.dashboard.view",
-      "guardLegacy": "restaurant.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.delivery.manage"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/online-orders"
-      },
-      "navPerms": [
-        "restaurant.delivery.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/restaurant/staff",
-      "guard": "ui.restaurant.dashboard.view",
-      "guardLegacy": "restaurant.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.staff.view",
-          "restaurant.staff.manage"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/staff"
-      },
-      "navPerms": [
-        "restaurant.staff.view",
-        "restaurant.staff.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/restaurant/supplier-contracts",
-      "guard": "ui.restaurant.restaurant_supplier_contracts.view",
-      "guardLegacy": "suppliers.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.purchasing.view",
-          "restaurant.manage"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/supplier-contracts"
-      },
-      "navPerms": [
-        "restaurant.purchasing.view",
-        "restaurant.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    },
-    {
-      "path": "/restaurant/tasks",
-      "guard": "ui.restaurant.dashboard.view",
-      "guardLegacy": "restaurant.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.tasks.view",
-          "restaurant.tasks.submit",
-          "restaurant.tasks.manage"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/tasks"
-      },
-      "navPerms": [
-        "restaurant.tasks.view",
-        "restaurant.tasks.submit",
-        "restaurant.tasks.manage"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
-      ]
-    }
-  ],
+  "divergences": [],
   "noGuardPermission": [],
-  "noRouteRule": [
-    {
-      "path": "/custom",
-      "guard": "ui.settings.custom_pages.view",
-      "guardLegacy": "dashboard.view",
-      "rule": null,
-      "navPerms": null,
-      "declared": false,
-      "flags": [
-        "NO_ROUTE_RULE",
-        "NOT_IN_NAV",
-        "NOT_A_DECLARED_ROUTE"
-      ]
-    },
-    {
-      "path": "/custom/*",
-      "guard": "ui.settings.custom_pages.view",
-      "guardLegacy": "dashboard.view",
-      "rule": null,
-      "navPerms": null,
-      "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "NO_ROUTE_RULE",
-        "NOT_IN_NAV"
-      ]
-    },
-    {
-      "path": "/professional/time-billing",
-      "guard": "ui.projects.professional_time_billing.view",
-      "guardLegacy": "projects.view",
-      "rule": null,
-      "navPerms": null,
-      "declared": true,
-      "flags": [
-        "NO_ROUTE_RULE",
-        "NOT_IN_NAV"
-      ]
-    }
-  ],
+  "noRouteRule": [],
   "uncoveredPaths": [],
   "tabbedPages": {
     "guarded": [
@@ -490,6 +247,14 @@
         "tabPaths": []
       },
       {
+        "file": "src/pages/manufacturing/batch-assembly/BatchAssemblyPage.tsx",
+        "mechanisms": [
+          "permission-checks"
+        ],
+        "guarded": true,
+        "tabPaths": []
+      },
+      {
         "file": "src/pages/manufacturing/manufacturing/ManufacturingTabShell.tsx",
         "mechanisms": [
           "permission-checks"
@@ -523,6 +288,14 @@
       },
       {
         "file": "src/pages/operations/facility-management/useFacilityManagementBase.tsx",
+        "mechanisms": [
+          "permission-checks"
+        ],
+        "guarded": true,
+        "tabPaths": []
+      },
+      {
+        "file": "src/pages/operations/factories/FactoryDashboardPage.tsx",
         "mechanisms": [
           "permission-checks"
         ],
@@ -587,14 +360,6 @@
       },
       {
         "file": "src/pages/platform/PlatformCustomizationSettingsPage.tsx",
-        "mechanisms": [
-          "platform-rbac"
-        ],
-        "guarded": true,
-        "tabPaths": []
-      },
-      {
-        "file": "src/pages/platform/PlatformIntegrationsPage.tsx",
         "mechanisms": [
           "platform-rbac"
         ],
@@ -767,6 +532,14 @@
       },
       {
         "file": "src/pages/restaurant/maintenance/RestaurantEquipmentPanel.tsx",
+        "mechanisms": [
+          "permission-checks"
+        ],
+        "guarded": true,
+        "tabPaths": []
+      },
+      {
+        "file": "src/pages/restaurant/menu/RestaurantMenuPage.tsx",
         "mechanisms": [
           "permission-checks"
         ],
@@ -1052,7 +825,7 @@
         "tabPaths": []
       },
       {
-        "file": "src/pages/manufacturing/batch-assembly/BatchAssemblyPage.tsx",
+        "file": "src/pages/manufacturing/interplant/InterplantPage.tsx",
         "mechanisms": [],
         "guarded": false,
         "tabPaths": []
@@ -1232,13 +1005,29 @@
         "tabPaths": []
       },
       {
-        "file": "src/pages/restaurant/intelligence/RestaurantIntelligencePage.tsx",
+        "file": "src/pages/restaurant/dashboard/useDashboardDerived.tsx",
         "mechanisms": [],
         "guarded": false,
         "tabPaths": []
       },
       {
-        "file": "src/pages/restaurant/menu/RestaurantMenuPage.tsx",
+        "file": "src/pages/restaurant/dashboard/useRestaurantDashboardPart2.tsx",
+        "mechanisms": [],
+        "guarded": false,
+        "tabPaths": [
+          "/restaurant/pos",
+          "/restaurant/reservations",
+          "/finance/expenses",
+          "/restaurant/menu",
+          "/inventory/receiving",
+          "/purchases/requests",
+          "/customers",
+          "/employees",
+          "/restaurant/reports"
+        ]
+      },
+      {
+        "file": "src/pages/restaurant/intelligence/RestaurantIntelligencePage.tsx",
         "mechanisms": [],
         "guarded": false,
         "tabPaths": []
@@ -1786,11 +1575,17 @@
       "path": "/custom",
       "guard": "ui.settings.custom_pages.view",
       "guardLegacy": "dashboard.view",
-      "rule": null,
+      "rule": {
+        "all": [
+          "dashboard.view"
+        ],
+        "any": [],
+        "source": "routePermissions",
+        "path": "/custom"
+      },
       "navPerms": null,
       "declared": false,
       "flags": [
-        "NO_ROUTE_RULE",
         "NOT_IN_NAV",
         "NOT_A_DECLARED_ROUTE"
       ]
@@ -1799,12 +1594,18 @@
       "path": "/custom/*",
       "guard": "ui.settings.custom_pages.view",
       "guardLegacy": "dashboard.view",
-      "rule": null,
+      "rule": {
+        "all": [
+          "dashboard.view"
+        ],
+        "any": [],
+        "source": "routePermissions",
+        "path": "/custom"
+      },
       "navPerms": null,
       "declared": true,
       "flags": [
         "GUARD_VIA_PATTERN_ONLY",
-        "NO_ROUTE_RULE",
         "NOT_IN_NAV"
       ]
     },
@@ -3002,9 +2803,7 @@
         "employees.attendance.manage"
       ],
       "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
+      "flags": []
     },
     {
       "path": "/hr/benefits",
@@ -3954,8 +3753,8 @@
     },
     {
       "path": "/manufacturing/batch-assembly",
-      "guard": "ui.manufacturing.overview.view",
-      "guardLegacy": "manufacturing.view",
+      "guard": "ui.manufacturing.batch_assembly.view",
+      "guardLegacy": "manufacturing.quality.view",
       "rule": {
         "all": [],
         "any": [
@@ -3967,12 +3766,10 @@
         "path": "/manufacturing/batch-assembly"
       },
       "navPerms": [
-        "manufacturing.view"
+        "ui.manufacturing.batch_assembly.view"
       ],
       "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY"
-      ]
+      "flags": []
     },
     {
       "path": "/manufacturing/boms",
@@ -3980,14 +3777,14 @@
       "guardLegacy": "manufacturing.view",
       "rule": {
         "all": [
-          "manufacturing.view"
+          "ui.manufacturing.bom.view"
         ],
         "any": [],
         "source": "nav",
         "path": "/manufacturing/boms"
       },
       "navPerms": [
-        "manufacturing.view"
+        "ui.manufacturing.bom.view"
       ],
       "declared": true,
       "flags": [
@@ -4047,6 +3844,25 @@
       ],
       "declared": true,
       "flags": []
+    },
+    {
+      "path": "/manufacturing/deliveries",
+      "guard": "ui.manufacturing.overview.view",
+      "guardLegacy": "manufacturing.view",
+      "rule": {
+        "all": [
+          "manufacturing.view"
+        ],
+        "any": [],
+        "source": "routePermissions",
+        "path": "/manufacturing"
+      },
+      "navPerms": null,
+      "declared": true,
+      "flags": [
+        "GUARD_VIA_PATTERN_ONLY",
+        "NOT_IN_NAV"
+      ]
     },
     {
       "path": "/manufacturing/downtime",
@@ -4178,7 +3994,7 @@
     },
     {
       "path": "/manufacturing/interplant",
-      "guard": "ui.manufacturing.overview.view",
+      "guard": "ui.manufacturing.interplant.view",
       "guardLegacy": "manufacturing.view",
       "rule": {
         "all": [],
@@ -4191,11 +4007,30 @@
         "path": "/manufacturing/interplant"
       },
       "navPerms": [
-        "manufacturing.view"
+        "ui.manufacturing.interplant.view"
       ],
       "declared": true,
+      "flags": []
+    },
+    {
+      "path": "/manufacturing/interplant/pricing",
+      "guard": "ui.manufacturing.interplant.view",
+      "guardLegacy": "manufacturing.view",
+      "rule": {
+        "all": [],
+        "any": [
+          "manufacturing.view",
+          "manufacturing.manage",
+          "manufacturing.costing.view"
+        ],
+        "source": "routePermissions",
+        "path": "/manufacturing/interplant"
+      },
+      "navPerms": null,
+      "declared": true,
       "flags": [
-        "GUARD_VIA_PATTERN_ONLY"
+        "GUARD_VIA_PATTERN_ONLY",
+        "NOT_IN_NAV"
       ]
     },
     {
@@ -4240,14 +4075,14 @@
       "guardLegacy": "manufacturing.view",
       "rule": {
         "all": [
-          "manufacturing.view"
+          "ui.manufacturing.maintenance.view"
         ],
         "any": [],
         "source": "nav",
         "path": "/manufacturing/maintenance"
       },
       "navPerms": [
-        "manufacturing.view"
+        "ui.manufacturing.maintenance.view"
       ],
       "declared": true,
       "flags": [
@@ -4333,14 +4168,14 @@
       "guardLegacy": "manufacturing.view",
       "rule": {
         "all": [
-          "manufacturing.view"
+          "ui.manufacturing.quality.view"
         ],
         "any": [],
         "source": "nav",
         "path": "/manufacturing/quality"
       },
       "navPerms": [
-        "manufacturing.view"
+        "ui.manufacturing.quality.view"
       ],
       "declared": true,
       "flags": [
@@ -4849,11 +4684,17 @@
       "path": "/professional/time-billing",
       "guard": "ui.projects.professional_time_billing.view",
       "guardLegacy": "projects.view",
-      "rule": null,
+      "rule": {
+        "all": [
+          "projects.view"
+        ],
+        "any": [],
+        "source": "routePermissions",
+        "path": "/professional/time-billing"
+      },
       "navPerms": null,
       "declared": true,
       "flags": [
-        "NO_ROUTE_RULE",
         "NOT_IN_NAV"
       ]
     },
@@ -5476,8 +5317,7 @@
       ],
       "declared": true,
       "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
+        "GUARD_VIA_PATTERN_ONLY"
       ]
     },
     {
@@ -5629,9 +5469,7 @@
         "restaurant.manage"
       ],
       "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
+      "flags": []
     },
     {
       "path": "/restaurant/audit",
@@ -5846,8 +5684,7 @@
       ],
       "declared": true,
       "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
+        "GUARD_VIA_PATTERN_ONLY"
       ]
     },
     {
@@ -5869,30 +5706,6 @@
       ],
       "declared": true,
       "flags": []
-    },
-    {
-      "path": "/restaurant/integrations",
-      "guard": "ui.restaurant.dashboard.view",
-      "guardLegacy": "restaurant.view",
-      "rule": {
-        "all": [],
-        "any": [
-          "restaurant.settings.manage",
-          "restaurant.manage",
-          "restaurant.view"
-        ],
-        "source": "routePermissions",
-        "path": "/restaurant/integrations"
-      },
-      "navPerms": [
-        "restaurant.settings.manage",
-        "restaurant.manage",
-        "restaurant.view"
-      ],
-      "declared": true,
-      "flags": [
-        "GUARD_VIA_PATTERN_ONLY"
-      ]
     },
     {
       "path": "/restaurant/intelligence",
@@ -6034,9 +5847,7 @@
         "restaurant.manage"
       ],
       "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
+      "flags": []
     },
     {
       "path": "/restaurant/menu",
@@ -6139,8 +5950,7 @@
       ],
       "declared": true,
       "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
+        "GUARD_VIA_PATTERN_ONLY"
       ]
     },
     {
@@ -6456,8 +6266,7 @@
       ],
       "declared": true,
       "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
+        "GUARD_VIA_PATTERN_ONLY"
       ]
     },
     {
@@ -6500,9 +6309,7 @@
         "restaurant.manage"
       ],
       "declared": true,
-      "flags": [
-        "GUARD_VS_RULES_DIVERGE"
-      ]
+      "flags": []
     },
     {
       "path": "/restaurant/tables",
@@ -6545,8 +6352,7 @@
       ],
       "declared": true,
       "flags": [
-        "GUARD_VIA_PATTERN_ONLY",
-        "GUARD_VS_RULES_DIVERGE"
+        "GUARD_VIA_PATTERN_ONLY"
       ]
     },
     {

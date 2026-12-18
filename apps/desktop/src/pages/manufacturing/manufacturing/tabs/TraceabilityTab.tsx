@@ -9,6 +9,7 @@ import type {
 import type { TabProps } from './OverviewTab';
 import { nextSubmitKey, resetSubmitKey } from '../../../../utils/manufacturing/submitKey';
 import { statusBadge } from './OverviewTab';
+import { SourceGate } from '../ManufacturingSource';
 
 const inputCls = 'rounded-lg border border-line px-2 py-1.5 text-xs';
 
@@ -17,7 +18,7 @@ const inputCls = 'rounded-lg border border-line px-2 py-1.5 text-xs';
  * suppliers/GRNs → produced batches → customer) and backward traceability
  * (supplier / goods receipt / purchase / raw batch → finished batches).
  */
-export const TraceabilityTab: React.FC<TabProps> = ({ service, data, toast }) => {
+export const TraceabilityTab: React.FC<TabProps> = ({ service, data, toast, loadState }) => {
   // ── Backward traceability filters ──────────────────────────────────────────
   const [supplierId, setSupplierId] = useState('');
   const [grnId, setGrnId] = useState('');
@@ -186,6 +187,7 @@ export const TraceabilityTab: React.FC<TabProps> = ({ service, data, toast }) =>
           <GitBranch className="h-4 w-4 text-primary" />
           <h3 className="text-sm font-black text-ink">تتبع أمامي — من أمر الإنتاج إلى الخامات والعميل</h3>
         </div>
+        <SourceGate loadState={loadState} sources={['orders']} compact>
         <div className="flex flex-wrap items-center gap-2">
           <select value={orderId} onChange={(e) => setOrderId(e.target.value)} className={`${inputCls} min-w-64`}>
             <option value="">— اختر أمر الإنتاج —</option>
@@ -203,6 +205,7 @@ export const TraceabilityTab: React.FC<TabProps> = ({ service, data, toast }) =>
             <Map className="h-3.5 w-3.5" /> خريطة Genealogy
           </button>
         </div>
+        </SourceGate>
         {genealogyMap && (
           <div className="mt-2 rounded-lg border border-line p-2">
             <div className="mb-2 flex items-center justify-between"><h4 className="text-xs font-black">خريطة التسلسل المرئية</h4><button onClick={() => setGenealogyMap(null)} className="text-[11px] text-muted">إغلاق</button></div>
@@ -373,6 +376,7 @@ export const TraceabilityTab: React.FC<TabProps> = ({ service, data, toast }) =>
           <Truck className="h-4 w-4 text-success" />
           <h3 className="text-sm font-black text-ink">تتبع عكسي — من خامة/مورد إلى المنتجات النهائية</h3>
         </div>
+        <SourceGate loadState={loadState} sources={['suppliers', 'goodsReceipts', 'purchases', 'products']} compact>
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
           <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={`${inputCls} w-full`}>
             <option value="">— كل الموردين —</option>
@@ -405,6 +409,7 @@ export const TraceabilityTab: React.FC<TabProps> = ({ service, data, toast }) =>
           </button>
           <span className="text-[11px] text-muted">يمكن دمج أكثر من معيار — تُطبَّق كلها معاً.</span>
         </div>
+        </SourceGate>
         {backwardError && <p className="mt-2 text-xs text-danger">{backwardError}</p>}
 
         {backward !== null && (

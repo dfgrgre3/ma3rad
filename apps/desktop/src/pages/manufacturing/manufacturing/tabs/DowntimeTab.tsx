@@ -393,7 +393,7 @@ export const DowntimeTab: React.FC<TabProps> = ({ service, data, reload, canMana
           <button className="flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs font-bold" onClick={recalcOee}><Gauge className="h-3.5 w-3.5" /> إعادة حساب OEE</button>
         </div>
 
-        <SourceGate loadState={loadState} sources={['downtime', 'workCenters', 'productionLines']} compact>
+        <SourceGate loadState={loadState} sources={['downtime', 'workCenters', 'productionLines', 'orders']} compact>
         <DataTable
           ariaLabel="سجل التوقفات"
           rows={rows}

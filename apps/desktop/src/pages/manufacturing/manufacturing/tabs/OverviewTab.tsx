@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { DataTable } from '../../../../components/ui/DataTable';
 import type { RoutedManufacturingService } from '../../../../services/domains/manufacturing/manufacturingLanOps';
-import type { ManufacturingData, ManufacturingLoadState } from '../manufacturingShared';
+import { isSourceFresh, type ManufacturingData, type ManufacturingLoadState } from '../manufacturingShared';
 import { SourceGate } from '../ManufacturingSource';
 import { OeePanel } from '../OeePanel';
 import { addLocalDays, localDateString } from '../../../../utils/shared/date';
@@ -64,11 +64,13 @@ const fmtNum = (value: number | null | undefined) => (value == null ? '—' : Nu
 const fmtMoney = (value: number | null | undefined) => (value == null ? '—' : Number(value).toLocaleString());
 const fmtDate = (value?: string | null) => (value ? value.slice(0, 16).replace('T', ' ') : '—');
 
-const KpiCard: React.FC<{ label: string; value: React.ReactNode; sub?: string; tone?: string }> = ({ label, value, sub, tone = 'text-ink' }) => (
+const KpiCard: React.FC<{ label: string; value: React.ReactNode; sub?: string; tone?: string; blocked?: boolean }> = ({ label, value, sub, tone = 'text-ink', blocked = false }) => (
   <div className="rounded-xl border border-line bg-surface p-3">
     <div className="text-[11px] font-bold text-muted">{label}</div>
-    <div className={`mt-1 text-xl font-black ${tone}`}>{value}</div>
-    {sub && <div className="truncate text-[10px] text-muted" title={sub}>{sub}</div>}
+    <div className={`mt-1 text-xl font-black ${blocked ? 'text-muted' : tone}`}>{blocked ? '—' : value}</div>
+    {blocked
+      ? <div className="text-[10px] font-bold text-warning">المصدر غير متاح</div>
+      : sub && <div className="truncate text-[10px] text-muted" title={sub}>{sub}</div>}
   </div>
 );
 
@@ -290,19 +292,23 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
     { label: 'هالك اليوم', value: snap.scrapQtyToday.toLocaleString(), tone: snap.scrapQtyToday ? 'text-danger' : 'text-success' },
   ];
 
+  const fresh = (key: keyof ManufacturingData) => !loadState || isSourceFresh(loadState, key);
+  const riskSourcesFresh = fresh('orders') && fresh('productionSchedule') && fresh('materialShortages')
+    && fresh('capacityPlan') && fresh('apsCapacity') && fresh('maintenanceAlerts')
+    && fresh('downtime') && fresh('productionFloor');
   const kpis = [
-    { label: 'أوامر نشطة', value: active.length, tone: 'text-primary' },
-    { label: 'أوامر مخططة', value: planned.length, tone: 'text-ink' },
-    { label: 'أوامر متأخرة', value: delayed.length, tone: delayed.length ? 'text-danger' : 'text-success' },
-    { label: 'إجمالي المكتملة', value: completed.length, tone: 'text-success' },
-    { label: 'تكلفة WIP (مواد)', value: data.wip.totalMaterialCost.toLocaleString(), tone: 'text-warning' },
-    { label: 'مراكز فوق الطاقة', value: overloaded.length, tone: overloaded.length ? 'text-danger' : 'text-success' },
-    { label: 'صيانة وقائية متأخرة', value: data.maintenanceAlerts.overdue.length, tone: data.maintenanceAlerts.overdue.length ? 'text-danger' : 'text-success' },
-    { label: 'OEE متوسط', value: avgOee == null ? '—' : `${avgOee}%`, tone: avgOee == null ? 'text-muted' : avgOee >= 65 ? 'text-success' : avgOee >= 40 ? 'text-warning' : 'text-danger' },
-    { label: 'حوادث سلامة مفتوحة', value: openIncidents.length, tone: seriousIncidents.length ? 'text-danger' : openIncidents.length ? 'text-warning' : 'text-success' },
-    { label: 'تصاريح منتهية/قاربت', value: permitAlerts.expired.length + permitAlerts.expiring.length, tone: permitAlerts.expired.length ? 'text-danger' : permitAlerts.expiring.length ? 'text-warning' : 'text-success' },
-    { label: 'أوامر معرضة للتأخير', value: riskRows.length, tone: riskRows.length ? 'text-danger' : 'text-success' },
-    { label: 'اختناقات إنتاجية', value: bottleneckRows.filter((row) => row.isBottleneck).length, tone: bottleneckRows.some((row) => row.isBottleneck) ? 'text-danger' : 'text-success' },
+    { label: 'أوامر نشطة', value: active.length, tone: 'text-primary', blocked: !fresh('orders') },
+    { label: 'أوامر مخططة', value: planned.length, tone: 'text-ink', blocked: !fresh('orders') },
+    { label: 'أوامر متأخرة', value: delayed.length, tone: delayed.length ? 'text-danger' : 'text-success', blocked: !fresh('orders') },
+    { label: 'إجمالي المكتملة', value: completed.length, tone: 'text-success', blocked: !fresh('orders') },
+    { label: 'تكلفة WIP (مواد)', value: data.wip.totalMaterialCost.toLocaleString(), tone: 'text-warning', blocked: !fresh('wip') },
+    { label: 'مراكز فوق الطاقة', value: overloaded.length, tone: overloaded.length ? 'text-danger' : 'text-success', blocked: !fresh('capacityPlan') },
+    { label: 'صيانة وقائية متأخرة', value: data.maintenanceAlerts.overdue.length, tone: data.maintenanceAlerts.overdue.length ? 'text-danger' : 'text-success', blocked: !fresh('maintenanceAlerts') },
+    { label: 'OEE متوسط', value: avgOee == null ? '—' : `${avgOee}%`, tone: avgOee == null ? 'text-muted' : avgOee >= 65 ? 'text-success' : avgOee >= 40 ? 'text-warning' : 'text-danger', blocked: !fresh('oee') },
+    { label: 'حوادث سلامة مفتوحة', value: openIncidents.length, tone: seriousIncidents.length ? 'text-danger' : openIncidents.length ? 'text-warning' : 'text-success', blocked: !fresh('hseIncidents') },
+    { label: 'تصاريح منتهية/قاربت', value: permitAlerts.expired.length + permitAlerts.expiring.length, tone: permitAlerts.expired.length ? 'text-danger' : permitAlerts.expiring.length ? 'text-warning' : 'text-success', blocked: !fresh('hsePermitAlerts') },
+    { label: 'أوامر معرضة للتأخير', value: riskRows.length, tone: riskRows.length ? 'text-danger' : 'text-success', blocked: !riskSourcesFresh },
+    { label: 'اختناقات إنتاجية', value: bottleneckRows.filter((row) => row.isBottleneck).length, tone: bottleneckRows.some((row) => row.isBottleneck) ? 'text-danger' : 'text-success', blocked: !fresh('capacityPlan') || !fresh('apsCapacity') },
   ];
 
   return (
@@ -328,6 +334,7 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
             مبنية على السعة والمواد والعمليات المتبقية والصيانة والتوقفات المفتوحة
           </span>
         </div>
+        <SourceGate loadState={loadState} sources={['orders', 'productionSchedule', 'materialShortages', 'capacityPlan', 'apsCapacity', 'maintenanceAlerts', 'downtime', 'productionFloor']} compact>
         <div className="mb-2 grid gap-2 sm:grid-cols-3">
           <KpiCard label="أوامر حرجة" value={riskRows.filter((row) => row.severity === 'HIGH').length} tone="text-danger" />
           <KpiCard label="أوامر متوسطة الخطورة" value={riskRows.filter((row) => row.severity === 'MEDIUM').length} tone="text-warning" />
@@ -367,14 +374,12 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
           emptyTitle="لا توجد أوامر معرضة للتأخير حاليًا."
           emptyDescription="الجدول يفحص السعة والمواد والعمليات المتبقية؛ ستظهر الأوامر هنا قبل تأخرها."
         />
+        </SourceGate>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
         {kpis.map((kpi) => (
-          <div key={kpi.label} className="rounded-xl border border-line bg-surface p-4">
-            <div className="text-[11px] font-bold text-muted">{kpi.label}</div>
-            <div className={`mt-1 text-2xl font-black ${kpi.tone}`}>{kpi.value}</div>
-          </div>
+          <KpiCard key={kpi.label} label={kpi.label} value={kpi.value} tone={kpi.tone} blocked={kpi.blocked} />
         ))}
       </div>
 
@@ -652,6 +657,7 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
           </button>
         )}
       >
+        <SourceGate loadState={loadState} sources={['purchaseSuggestions']} compact>
         {data.purchaseSuggestions.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1">
             {data.purchaseSuggestions.slice(0, 6).map((row) => (
@@ -661,6 +667,8 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
             ))}
           </div>
         )}
+        </SourceGate>
+        <SourceGate loadState={loadState} sources={['bomStockAlerts']} compact>
         {data.bomStockAlerts.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1">
             {data.bomStockAlerts.slice(0, 6).map((row) => (
@@ -670,6 +678,7 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
             ))}
           </div>
         )}
+        </SourceGate>
         <DataTable
           ariaLabel="مخاطر نقص مواد أوامر الإنتاج"
           rows={shortageRisk.slice(0, 12)}
@@ -833,6 +842,7 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
         </Section>
 
         <Section title="حمل مراكز العمل" icon={<TrendingUp className="h-4 w-4 text-primary" />}>
+          <SourceGate loadState={loadState} sources={['capacityPlan']} compact>
           <DataTable
             ariaLabel="حمل مراكز العمل"
             rows={data.capacityPlan}
@@ -852,6 +862,7 @@ export const OverviewTab: React.FC<TabProps> = ({ service, data, reload, canMana
             ]}
             emptyTitle="لا توجد مراكز عمل."
           />
+          </SourceGate>
         </Section>
       </div>
 

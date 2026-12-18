@@ -217,6 +217,12 @@ export const SchedulingBoardPage: React.FC = () => {
 
   const [busy, setBusy] = useState(false);
   const createPlanKeyRef = React.useRef('');
+  const [plantPreview, setPlantPreview] = useState<null | {
+    plans: Array<{ planId: string; planNumber: string; updated: number }>;
+    updated: number;
+    reservedPublished: number;
+    changes: Array<{ entryId: string; planId: string; fromStart: number; fromEnd: number; toStart: number; toEnd: number }>;
+  }>(null);
 
   /* ----- محرك APS المحدود: معاينة، سيناريوهات، مصفوفة تهيئة ----- */
   const [preview, setPreview] = useState<FiniteApsResult | null>(null);
@@ -370,7 +376,7 @@ export const SchedulingBoardPage: React.FC = () => {
   }, [entries]);
 
   const runPlanAction = async (
-    action: 'approve' | 'publish' | 'archive',
+    action: 'approve' | 'publish' | 'archive' | 'reschedule',
     plan: SchedulePlanSummary,
   ) => {
     if (!canManage) {
@@ -382,8 +388,9 @@ export const SchedulingBoardPage: React.FC = () => {
       if (action === 'approve') await service.approveSchedulePlan(plan.id, plan.version);
       if (action === 'publish') await service.publishSchedulePlan(plan.id);
       if (action === 'archive') await service.archiveSchedulePlan(plan.id);
+      if (action === 'reschedule') await service.rescheduleSchedulePlan(plan.id);
       toast.success(
-        action === 'approve' ? 'تم اعتماد الخطة' : action === 'publish' ? 'تم نشر الخطة' : 'تمت أرشفة الخطة',
+        action === 'approve' ? 'تم اعتماد الخطة' : action === 'publish' ? 'تم نشر الخطة' : action === 'reschedule' ? 'تمت إعادة جدولة الخطة' : 'تمت أرشفة الخطة',
         (plan.planNumber ? plan.planNumber + ' · ' : '') + (plan.name ?? ''),
       );
       loadPlans();
@@ -391,6 +398,28 @@ export const SchedulingBoardPage: React.FC = () => {
       if (tab === 'variance') loadVariance(plan.id);
     } catch (error) {
       toast.error('تعذر تنفيذ العملية', errText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runPlantReschedule = async (dryRun = false) => {
+    if (!canManage) {
+      toast.error('غير مصرح', 'تحتاج صلاحية إدارة التصنيع لتنفيذ هذه العملية.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await service.reschedulePlantPlans({ siteId: siteFilter || undefined, dryRun });
+      if (dryRun) {
+        setPlantPreview(res);
+        return;
+      }
+      toast.success('تمت إعادة الجدولة الشاملة', `${res.plans.length} خطة · ${res.updated} عملية · ${res.changes.length} تغيير`);
+      setPlantPreview(null);
+      refreshAll();
+    } catch (error) {
+      toast.error('تعذر إعادة الجدولة', errText(error));
     } finally {
       setBusy(false);
     }
@@ -659,6 +688,17 @@ export const SchedulingBoardPage: React.FC = () => {
             leadingIcon={<Send className="h-3.5 w-3.5" />}
           >
             نشر
+          </Button>
+        )}
+        {canManage && (status === 'DRAFT' || status === 'APPROVED') && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void runPlanAction('reschedule', plan)}
+            leadingIcon={<CalendarClock className="h-3.5 w-3.5" />}
+          >
+            إعادة جدولة
           </Button>
         )}
         {canManage && status !== 'ARCHIVED' && (
@@ -1070,6 +1110,11 @@ export const SchedulingBoardPage: React.FC = () => {
       {canManage && (
         <Button variant="secondary" size="sm" onClick={() => openCreate('BREAKDOWN')} leadingIcon={<AlertTriangle className="h-3.5 w-3.5" />}>
           إعادة جدولة بعد عطل
+        </Button>
+      )}
+      {canManage && (
+        <Button variant="secondary" size="sm" disabled={busy} onClick={() => void runPlantReschedule(true)} leadingIcon={<CalendarClock className="h-3.5 w-3.5" />}>
+          إعادة جدولة المصنع
         </Button>
       )}
       {canManage && (
@@ -1732,6 +1777,71 @@ export const SchedulingBoardPage: React.FC = () => {
             </table>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={!!plantPreview}
+        onClose={() => { if (!busy) setPlantPreview(null); }}
+        title="معاينة إعادة جدولة المصنع"
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setPlantPreview(null)} disabled={busy}>إلغاء</Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void runPlantReschedule(false)}
+              disabled={busy || !plantPreview?.changes.length}
+            >
+              تطبيق إعادة الجدولة
+            </Button>
+          </>
+        }
+      >
+        {plantPreview && (
+          <div className="space-y-3 text-xs">
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div className="rounded-lg border border-line p-2">
+                <div className="text-[10px] text-muted">خطط ستُعاد جدولتها</div>
+                <div className="text-lg font-black text-primary">{plantPreview.plans.length}</div>
+              </div>
+              <div className="rounded-lg border border-line p-2">
+                <div className="text-[10px] text-muted">بنود ستتغير</div>
+                <div className="text-lg font-black text-warning">{plantPreview.changes.length}</div>
+              </div>
+              <div className="rounded-lg border border-line p-2">
+                <div className="text-[10px] text-muted">بنود منشورة حجزت سعتها</div>
+                <div className="text-lg font-black text-ink-secondary">{plantPreview.reservedPublished}</div>
+              </div>
+            </div>
+            {plantPreview.changes.length === 0 ? (
+              <p className="rounded-lg bg-success-soft p-2 font-bold text-success">لا تغييرات مطلوبة — الجدول متسق بالفعل.</p>
+            ) : (
+              <div className="max-h-80 overflow-y-auto rounded-lg border border-line">
+                <table className="w-full text-right text-[11px]">
+                  <thead className="sticky top-0 bg-surface-muted text-ink-secondary">
+                    <tr>{['الخطة', 'من', 'إلى'].map((header) => <th key={header} className="px-2 py-1.5 font-bold">{header}</th>)}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {plantPreview.changes.slice(0, 100).map((change) => {
+                      const plan = plans.find((candidate) => candidate.id === change.planId);
+                      return (
+                        <tr key={`${change.planId}-${change.entryId}`}>
+                          <td className="px-2 py-1 font-mono text-[10px]">{plan?.planNumber ?? change.planId}</td>
+                          <td className="px-2 py-1 text-muted">{fmtClock(change.fromStart, plan?.horizonFrom)} → {fmtClock(change.fromEnd, plan?.horizonFrom)}</td>
+                          <td className="px-2 py-1 font-bold text-ink">{fmtClock(change.toStart, plan?.horizonFrom)} → {fmtClock(change.toEnd, plan?.horizonFrom)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {plantPreview.changes.length > 100 && (
+              <p className="text-[10px] text-muted">تُعرض أول 100 تغيير فقط من أصل {plantPreview.changes.length}.</p>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

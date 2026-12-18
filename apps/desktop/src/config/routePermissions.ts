@@ -47,6 +47,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/retail/display-units', all: ['sales.view'] },
   { path: '/retail', all: ['sales.view'] },
   { path: '/time-billing', all: ['projects.view'] },
+  { path: '/professional/time-billing', all: ['projects.view'] },
   { path: '/sales', all: ['sales.view'] },
   { path: '/sales/analytics', any: ['sales.analytics.view', 'sales.view'] },
   { path: '/sales/cycle', any: ['sales.cycle.view', 'sales.view'] },
@@ -115,6 +116,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { path: '/customers', all: ['customers.view'] },
   { path: '/customers/imported-products', all: ['sales.view'] },
   { path: '/customers/ready-deliveries', all: ['sales.view'] },
+  { path: '/custom', all: ['dashboard.view'] },
 
   // المشتريات
   { path: '/purchases', all: ['purchases.view'] },

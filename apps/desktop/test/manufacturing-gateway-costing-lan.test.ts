@@ -64,8 +64,8 @@ function runGatewayExpectExit(args: string[], env: Record<string, string | undef
   });
 }
 
-async function startGateway(extraArgs: string[] = []): Promise<{ baseUrl: string; stop: () => Promise<void> }> {
-  const dataFile = path.join(mkdtempSync(path.join(tmpdir(), 'mfg-gw-')), 'events.jsonl');
+async function startGateway(extraArgs: string[] = [], existingDataFile?: string): Promise<{ baseUrl: string; stop: () => Promise<void> }> {
+  const dataFile = existingDataFile ?? path.join(mkdtempSync(path.join(tmpdir(), 'mfg-gw-')), 'events.jsonl');
   const child = spawn(process.execPath, [GATEWAY_SCRIPT, '--port', '0', '--data', dataFile, ...extraArgs], {
     env: { ...process.env, MACHINE_GATEWAY_TOKEN: STRONG_TOKEN },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -166,6 +166,135 @@ test('machine gateway enforces bearer auth and source allowlist', async () => {
     assert.equal(res.status, 403);
   } finally {
     await restricted.stop();
+  }
+});
+
+test('machine gateway never reissues an acknowledged sequence after restart', async () => {
+  const dataFile = path.join(mkdtempSync(path.join(tmpdir(), 'mfg-gw-seq-')), 'events.jsonl');
+  const headers = { authorization: `Bearer ${STRONG_TOKEN}`, 'content-type': 'application/json' };
+  let gw = await startGateway([], dataFile);
+  try {
+    const first = await httpRequest(gw.baseUrl, '/telemetry', {
+      method: 'POST', headers,
+      body: JSON.stringify({ source: 'plc-a', eventType: 'PRODUCTION', producedDelta: 5 }),
+    });
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.json.seqs, [1]);
+
+    const ack = await httpRequest(gw.baseUrl, '/telemetry/ack', {
+      method: 'POST', headers, body: JSON.stringify({ after: 1 }),
+    });
+    assert.equal(ack.status, 200);
+    assert.equal(ack.json.acked, 1);
+  } finally {
+    await gw.stop();
+  }
+
+  gw = await startGateway([], dataFile);
+  try {
+    const second = await httpRequest(gw.baseUrl, '/telemetry', {
+      method: 'POST', headers,
+      body: JSON.stringify({ source: 'plc-a', eventType: 'PRODUCTION', producedDelta: 3 }),
+    });
+    assert.equal(second.status, 200);
+    assert.ok(second.json.seqs[0] > 1, 'the sequence continues after the acknowledged cursor');
+
+    const pending = await httpRequest(gw.baseUrl, '/telemetry/pending?after=1', { headers });
+    assert.ok(pending.json.events.some((event: any) => event.seq === second.json.seqs[0]), 'the new event is visible to the consumer');
+  } finally {
+    await gw.stop();
+  }
+});
+
+test('machine gateway rejects an acknowledgement beyond the highest issued sequence', async () => {
+  const gw = await startGateway();
+  try {
+    const headers = { authorization: `Bearer ${STRONG_TOKEN}`, 'content-type': 'application/json' };
+    const ack = await httpRequest(gw.baseUrl, '/telemetry/ack', {
+      method: 'POST', headers, body: JSON.stringify({ after: 1 }),
+    });
+    assert.equal(ack.status, 400);
+    assert.match(String(ack.json.error), /highest issued sequence/);
+  } finally {
+    await gw.stop();
+  }
+});
+
+test('machine gateway keeps externalId dedupe after acknowledgement and restart', async () => {
+  const dataFile = path.join(mkdtempSync(path.join(tmpdir(), 'mfg-gw-dedup-')), 'events.jsonl');
+  const headers = { authorization: `Bearer ${STRONG_TOKEN}`, 'content-type': 'application/json' };
+  const event = { source: 'plc-a', externalId: 'evt-42', eventType: 'PRODUCTION', producedDelta: 5 };
+
+  let gw = await startGateway([], dataFile);
+  try {
+    const first = await httpRequest(gw.baseUrl, '/telemetry', { method: 'POST', headers, body: JSON.stringify(event) });
+    assert.equal(first.status, 200);
+    assert.equal(first.json.accepted, 1);
+    const ack = await httpRequest(gw.baseUrl, '/telemetry/ack', {
+      method: 'POST', headers, body: JSON.stringify({ after: first.json.seqs[0] }),
+    });
+    assert.equal(ack.status, 200);
+  } finally {
+    await gw.stop();
+  }
+
+  gw = await startGateway([], dataFile);
+  try {
+    const retry = await httpRequest(gw.baseUrl, '/telemetry', { method: 'POST', headers, body: JSON.stringify(event) });
+    assert.equal(retry.status, 200);
+    assert.equal(retry.json.accepted, 0);
+    assert.equal(retry.json.duplicates.length, 1);
+    const pending = await httpRequest(gw.baseUrl, '/telemetry/pending?after=0', { headers });
+    assert.equal(pending.json.events.length, 0, 'the duplicate is not stored again');
+  } finally {
+    await gw.stop();
+  }
+});
+
+test('machine gateway resumes sequencing from a compacted store with a legacy ack file', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mfg-gw-compact-'));
+  const dataFile = path.join(dir, 'events.jsonl');
+  writeFileSync(dataFile, '');
+  writeFileSync(`${dataFile}.ack`, '7');
+
+  const gw = await startGateway([], dataFile);
+  try {
+    const headers = { authorization: `Bearer ${STRONG_TOKEN}`, 'content-type': 'application/json' };
+    const push = await httpRequest(gw.baseUrl, '/telemetry', {
+      method: 'POST', headers,
+      body: JSON.stringify({ source: 'plc-a', eventType: 'PRODUCTION', producedDelta: 1 }),
+    });
+    assert.equal(push.status, 200);
+    assert.ok(push.json.seqs[0] > 7, 'a compacted store must not restart the sequence at 1');
+    const pending = await httpRequest(gw.baseUrl, '/telemetry/pending?after=7', { headers });
+    assert.equal(pending.json.events.length, 1);
+  } finally {
+    await gw.stop();
+  }
+});
+
+test('machine gateway recovers dedupe when a crash left acknowledged events uncompacted', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mfg-gw-crash-'));
+  const dataFile = path.join(dir, 'events.jsonl');
+  const event = {
+    seq: 3, receivedAt: new Date().toISOString(), clientId: 'gateway',
+    source: 'plc-a', externalId: 'evt-crash', eventType: 'PRODUCTION',
+  };
+  writeFileSync(dataFile, `${JSON.stringify(event)}\n`);
+  writeFileSync(`${dataFile}.ack`, JSON.stringify({ ackCursor: 3, highWaterSeq: 3 }));
+
+  const gw = await startGateway([], dataFile);
+  try {
+    const headers = { authorization: `Bearer ${STRONG_TOKEN}`, 'content-type': 'application/json' };
+    const retry = await httpRequest(gw.baseUrl, '/telemetry', {
+      method: 'POST', headers,
+      body: JSON.stringify({ source: 'plc-a', externalId: 'evt-crash', eventType: 'PRODUCTION' }),
+    });
+    assert.equal(retry.status, 200);
+    assert.equal(retry.json.accepted, 0);
+    assert.equal(retry.json.duplicates.length, 1);
+  } finally {
+    await gw.stop();
   }
 });
 

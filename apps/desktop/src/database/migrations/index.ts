@@ -1143,6 +1143,13 @@ export function runMigrations(db: Database): MigrationReport {
   if (columnMissing('restaurant_recipes', 'deduct_stock')) {
     forceMigrationIds.add('329_restaurant_recipe_consumption');
   }
+  // Recipe completion columns are read/written by the recipe and profit-leak
+  // services; a restored or partially rebuilt table must get them back too.
+  if (columnMissing('restaurant_recipes', 'packaging_cost_minor')
+    || columnMissing('restaurant_recipe_items', 'yield_percent')
+    || columnMissing('restaurant_recipe_versions', 'packaging_cost_minor')) {
+    forceMigrationIds.add('462_restaurant_recipe_completion');
+  }
   if (tableMissing('restaurant_recipe_size_factors') || tableMissing('restaurant_recipe_size_items')) {
     forceMigrationIds.add('328_restaurant_recipe_sizes');
   }

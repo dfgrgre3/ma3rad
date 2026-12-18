@@ -1252,8 +1252,25 @@ test('stock control: expired lot is disposed only through approved waste; count 
   const line = control.getCount(count.id).lines!.find((l) => l.productId === 'prod_rst_ctl')!;
   assert.throws(() => control.submitCount(count.id), /الكمية الفعلية/);
   control.saveCountLines(count.id, control.getCount(count.id).lines!.map((l) => ({ lineId: l.id, countedQty: l.id === line.id ? l.bookQty - 1 : l.bookQty })));
-  control.submitCount(count.id);
-  const approved = await control.approveCount(count.id);
+  // A line whose first count differs from the book needs an independent second count.
+  assert.throws(() => control.submitCount(count.id), /العدّ الثاني/);
+  const admin = AuthService.getCurrentUser()!;
+  const manager = installProfileRole('RESTAURANT_MANAGER');
+  // Posting the count adjustment goes through InventoryService, which requires
+  // inventory.adjust; the restaurant profile grants it to waste approvers.
+  assert.ok(profileRole('RESTAURANT_MANAGER').permissions.includes('inventory.adjust'));
+  AuthService.setCurrentUser(manager);
+  let approved;
+  try {
+    const needsSecond = control.getCount(count.id).lines!.filter((l) => l.needsSecondCount);
+    assert.ok(needsSecond.length > 0);
+    control.saveSecondCount(count.id, needsSecond.map((l) => ({ lineId: l.id, secondCountedQty: l.bookQty - 1 })));
+    control.submitCount(count.id);
+    // The count and its approval must be different people.
+    approved = await control.approveCount(count.id);
+  } finally {
+    AuthService.setCurrentUser(admin);
+  }
   assert.equal(approved.status, 'APPROVED');
   assert.ok(approved.lines!.find((l) => l.id === line.id)!.adjustmentId, 'difference posted as an adjustment');
 
@@ -1316,7 +1333,7 @@ test('restaurant routes, sidebar navigation and profile navigation stay in sync'
 
 test('restaurant enhancements: price lists, messaging integrations, and QR orders are exposed', async () => {
   const { RestaurantMenuService } = await import('../src/services/domains/restaurant/RestaurantMenuService');
-  const { RestaurantSettingsService } = await import('../src/services/domains/restaurant/RestaurantSettingsService');
+  const { RestaurantScopedSettingsService } = await import('../src/services/domains/restaurant/RestaurantScopedSettingsService');
   const { QrMenuService } = await import('../src/services/domains/restaurant/QrMenuService');
 
   assert.equal(typeof RestaurantMenuService.prototype.listPriceLists, 'function');
@@ -1324,8 +1341,8 @@ test('restaurant enhancements: price lists, messaging integrations, and QR order
   assert.equal(typeof RestaurantMenuService.prototype.upsertPriceListItem, 'function');
   assert.equal(typeof RestaurantMenuService.prototype.resolveEffectivePriceMap, 'function');
 
-  assert.equal(typeof RestaurantSettingsService.prototype.getIntegrations, 'function');
-  assert.equal(typeof RestaurantSettingsService.prototype.saveIntegrations, 'function');
+  assert.equal(typeof RestaurantScopedSettingsService.prototype.getIntegrations, 'function');
+  assert.equal(typeof RestaurantScopedSettingsService.prototype.saveIntegration, 'function');
   assert.equal(typeof QrMenuService.prototype.createOnlineOrder, 'function');
 
 });

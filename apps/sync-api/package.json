@@ -2,5 +2,18 @@
   "name": "ma3rad-sync-server",
   "version": "1.0.0",
   "private": true,
-  "main": "vercel.js"
+  "main": "vercel.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@ceramisys/config": "*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
+  },
+  "engines": {
+    "node": ">=20"
+  }
 }

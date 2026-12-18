@@ -229,6 +229,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
             <h3 className="text-sm font-black text-ink">سجل الهالك وإعادة التشغيل</h3>
           </div>
           {canQuality && (
+            <SourceGate loadState={loadState} sources={['orders', 'defectCodes', 'employees', 'workCenters']} compact>
             <div className="flex gap-1.5">
               <button onClick={() => openAction('qcRequest')} className="flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-bold text-ink-secondary">
                 <BadgeCheck className="h-3.5 w-3.5" /> إرسال لفحص الجودة
@@ -240,6 +241,7 @@ export const ScrapReworkTab: React.FC<TabProps> = ({ service, data, reload, canM
                 <Recycle className="h-3.5 w-3.5" /> تسجيل إعادة تشغيل
               </button>
             </div>
+            </SourceGate>
           )}
         </div>
         <SourceGate loadState={loadState} sources={['scrapRework']} compact>

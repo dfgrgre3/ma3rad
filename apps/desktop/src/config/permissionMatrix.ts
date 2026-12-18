@@ -574,7 +574,7 @@ const PAGES: PageSpec[] = [
     legacyView: 'employees.payroll.view', legacyAliases: ['employees.view', 'employees.payroll.manage'],
     actions: ['view', 'manage', 'print', 'export_excel'] },
   { key: 'hr_attendance_devices', label: 'أجهزة الحضور والانصراف', module: 'HR', route: '/hr/attendance-devices',
-    legacyView: 'employees.payroll.view', legacyAliases: ['employees.view', 'employees.payroll.manage'],
+    legacyView: 'employees.payroll.view', legacyAliases: ['employees.view', 'employees.payroll.manage', 'employees.attendance.manage'],
     actions: ['view', 'manage', 'print', 'export_excel'] },
   { key: 'hr_permissions_missions', label: 'الأذونات والمأموريات', module: 'HR', route: '/hr/permissions-missions',
     legacyView: 'hr.leave.view', legacyAliases: ['employees.view', 'employees.attendance.manage'],
@@ -753,7 +753,7 @@ const PAGES: PageSpec[] = [
     actions: [...DOCS, 'manage'] },
 
   // التقارير
-  { key: 'hub', label: 'مركز التقارير', module: 'REPORTS', route: '/reports', legacyView: 'reports.view',
+  { key: 'hub', label: 'مركز التقارير', module: 'REPORTS', route: '/reports', legacyView: 'reports.view', legacyAliases: ['reports.custom.view'],
     actions: [...ANALYTICS, 'print', 'export_excel', 'export_pdf', 'saved_views'] },
   { key: 'financial', label: 'التقارير المالية', module: 'REPORTS', route: '/reports/category/finance', legacyView: 'reports.financial.view', strictView: true,
     actions: [...ANALYTICS, 'print'] },
@@ -863,7 +863,7 @@ const PAGES: PageSpec[] = [
     sections: [section('requests', 'طلبات التوريد'), section('settlement', 'التسوية والترحيل')] },
 
   // المطاعم والمقاهي
-  { key: 'dashboard', label: 'لوحة تحكم المطعم', module: 'RESTAURANT', route: '/restaurant', legacyView: 'restaurant.view',
+  { key: 'dashboard', label: 'لوحة تحكم المطعم', module: 'RESTAURANT', route: '/restaurant', legacyView: 'restaurant.view', legacyAliases: ['restaurant.manage', 'restaurant.coupons.manage', 'restaurant.coupons.view', 'restaurant.staff.view', 'restaurant.staff.manage', 'restaurant.delivery.manage', 'restaurant.tasks.view', 'restaurant.tasks.submit', 'restaurant.tasks.manage'],
     actions: [...READ, 'kpi'],
     sections: [section('kpis', 'المؤشرات'), section('recent_orders', 'أحدث الطلبات'), section('floor_map', 'خريطة الصالة')] },
   { key: 'floor', label: 'خريطة الصالة والطاولات', module: 'RESTAURANT', route: '/restaurant/floor', legacyView: 'restaurant.view',
@@ -905,7 +905,7 @@ const PAGES: PageSpec[] = [
   { key: 'orders_analysis', label: 'تحليل طلبات المطعم', module: 'RESTAURANT', route: '/restaurant/orders-analysis', legacyView: 'restaurant.reports.view',
     actions: [...READ],
     sections: [section('summary', 'الملخص'), section('peaks', 'أوقات الذروة')] },
-  { key: 'alerts_center', label: 'مركز تنبيهات المطعم', module: 'RESTAURANT', route: '/restaurant/alerts', legacyView: 'restaurant.view',
+  { key: 'alerts_center', label: 'مركز تنبيهات المطعم', module: 'RESTAURANT', route: '/restaurant/alerts', legacyView: 'restaurant.view', legacyAliases: ['restaurant.leaks.view', 'restaurant.reports.view', 'restaurant.manage'],
     actions: [...READ],
     sections: [section('alerts', 'التنبيهات')] },
   { key: 'menu_engineering', label: 'محلل ربحية المنيو', module: 'RESTAURANT', route: '/restaurant/menu-engineering', legacyView: 'restaurant.reports.view',
@@ -938,10 +938,10 @@ const PAGES: PageSpec[] = [
   { key: 'restaurant_item_360', label: 'بطاقة الصنف 360', module: 'RESTAURANT', route: '/restaurant/item-360', legacyView: 'restaurant.reports.view',
     actions: [...READ],
     sections: [section('sales', 'المبيعات'), section('recipe', 'الوصفة')] },
-  { key: 'restaurant_supplier_contracts', label: 'عقود الموردين', module: 'RESTAURANT', route: '/restaurant/supplier-contracts', legacyView: 'suppliers.view',
+  { key: 'restaurant_supplier_contracts', label: 'عقود الموردين', module: 'RESTAURANT', route: '/restaurant/supplier-contracts', legacyView: 'suppliers.view', legacyAliases: ['restaurant.purchasing.view', 'restaurant.manage'],
     actions: [...READ, 'create', 'update', 'cancel'],
     sections: [section('contracts', 'العقود'), section('compare', 'مقارنة العروض')] },
-  { key: 'restaurant_maintenance', label: 'الصيانة الدورية للمطعم', module: 'RESTAURANT', route: '/restaurant/maintenance', legacyView: 'restaurant.view',
+  { key: 'restaurant_maintenance', label: 'الصيانة الدورية للمطعم', module: 'RESTAURANT', route: '/restaurant/maintenance', legacyView: 'restaurant.view', legacyAliases: ['restaurant.tasks.manage', 'restaurant.manage'],
     actions: [...READ, 'create'],
     sections: [section('presets', 'قوالب الصيانة')] },
   { key: 'restaurant_intelligence', label: 'الذكاء المالي للمطعم', module: 'RESTAURANT', route: '/restaurant/intelligence', legacyView: 'restaurant.reports.view',

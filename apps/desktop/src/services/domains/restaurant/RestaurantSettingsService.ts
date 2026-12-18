@@ -361,8 +361,6 @@ function assertRange(label: string, value: number, min: number, max: number): vo
 
 export class RestaurantSettingsService {
   private db = DatabaseManager.getInstance();
-  getIntegrations: any;
-  saveIntegrations: any;
 
   private actor() {
     ModuleRegistryService.assertModuleEnabled('restaurant');

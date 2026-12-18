@@ -297,6 +297,7 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId, toast, reload, ca
         </SourceGate>
       </div>
 
+      <SourceGate loadState={loadState} sources={['analytics']} compact>
       <div className="grid gap-3 lg:grid-cols-3">
         <div className="rounded-xl border border-line bg-surface p-3">
           <h3 className="mb-2 text-sm font-black text-ink">كفاءة مراكز العمل</h3>
@@ -358,8 +359,10 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId, toast, reload, ca
           />
         </div>
       </div>
+      </SourceGate>
 
       <div className="grid gap-3 lg:grid-cols-2">
+        <SourceGate loadState={loadState} sources={['oee']} compact>
         <div className="rounded-xl border border-line bg-surface p-3">
           <h3 className="mb-1 text-sm font-black text-ink">فعالية المعدات OEE — لكل مركز عمل</h3>
           <p className="mb-2 text-[11px] text-muted">{data.oee.periodNote}</p>
@@ -383,7 +386,9 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId, toast, reload, ca
             emptyTitle="لا توجد مراكز عمل."
           />
         </div>
+        </SourceGate>
 
+        <SourceGate loadState={loadState} sources={['operatorLabor']} compact>
         <div className="rounded-xl border border-line bg-surface p-3">
           <h3 className="mb-1 text-sm font-black text-ink">عمالة المشغلين — مطابقة الحضور</h3>
           <p className="mb-2 text-[11px] text-muted">دقائق الإنتاج الفعلية مقابل worked_minutes المسجلة في حضور الموارد البشرية</p>
@@ -411,8 +416,10 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId, toast, reload, ca
             emptyTitle="لم يُسند أي مشغل لعمليات مكتملة."
           />
         </div>
+        </SourceGate>
       </div>
 
+      <SourceGate loadState={loadState} sources={['operatorLaborDaily']} compact>
       <div className="rounded-xl border border-line bg-surface p-3">
         <h3 className="mb-1 text-sm font-black text-ink">مطابقة عمالة المشغلين مع الحضور (يومياً)</h3>
         <p className="mb-2 text-[11px] text-muted">دقائق الإنتاج المسجلة لكل عملية مقابل بصمات الحضور في نفس اليوم.</p>
@@ -447,7 +454,9 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId, toast, reload, ca
           emptyTitle="لا توجد سجلات عمالة يومية بعد."
         />
       </div>
+      </SourceGate>
 
+      <SourceGate loadState={loadState} sources={['productionSchedule']} compact>
       <div className="rounded-xl border border-line bg-surface p-3">
         <div className="mb-2 flex items-center gap-2">
           <FlaskConical className="h-4 w-4 text-primary" />
@@ -506,6 +515,7 @@ export const CostingTab: React.FC<TabProps> = ({ data, siteId, toast, reload, ca
           emptyTitle="لا توجد عمليات مجدولة."
         />
       </div>
+      </SourceGate>
 
       <div className="rounded-xl border border-line bg-surface p-3">
         <div className="mb-2 flex items-center gap-2">

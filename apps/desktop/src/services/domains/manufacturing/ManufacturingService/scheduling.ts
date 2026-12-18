@@ -812,9 +812,424 @@ export class ManufacturingSchedulingModule {
       planId: entry.planId, workCenterId, sequence, plannedMinutes,
       plannedStartMinutes: plannedStart, plannedEndMinutes: plannedEnd,
     });
+    // A manual edit can push the operation into another operation or beyond a
+    // day's capacity: reflow the whole plan so no downstream entry overlaps.
+    this.rescheduleSchedulePlan(entry.planId, { anchorEntryId: entryId });
     const updated = this.loadEntryRow(entryId);
     if (!updated) throw new Error('تعذر تحميل بند الجدولة بعد تعديله.');
     return this.mapEntry(updated);
+  }
+
+  /**
+   * Global rescheduling of a plan: every entry is re-flowed through
+   * finite daily capacity, order precedence (routing sequence) and the plan's
+   * horizon. Frozen-horizon entries keep their times and reserve capacity.
+   * `anchorEntryId` keeps the edited entry's start as an earliest bound so a
+   * manual edit is not silently scheduled earlier.
+   */
+  public rescheduleSchedulePlan(
+    planId: string,
+    options?: { anchorEntryId?: string },
+  ): { updated: number; entries: ScheduleEntry[] } {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(MANAGE_PERMISSIONS);
+    const plan = this.loadPlanRow(planId);
+    if (!plan) throw new Error('خطة الجدولة غير موجودة.');
+    this.ctx.branchAccess.requireBranchAccess(plan.branchId, actor);
+    if (plan.status === 'PUBLISHED' || plan.status === 'ARCHIVED') {
+      throw new Error('لا يمكن إعادة جدولة خطة منشورة أو مؤرشفة. أنشئ خطة جديدة.');
+    }
+
+    const rows = this.ctx.db.query<any>(
+      `SELECT e.id, e.order_id AS orderId, e.operation_id AS operationId,
+              e.work_center_id AS workCenterId, e.sequence,
+              e.priority, e.due_date AS dueDate,
+              e.planned_minutes AS plannedMinutes,
+              e.planned_start_minutes AS plannedStartMinutes,
+              e.planned_end_minutes AS plannedEndMinutes,
+              COALESCE(op.sequence, e.sequence) AS routingSequence
+       FROM manufacturing_schedule_entries e
+       LEFT JOIN production_order_operations op ON op.id = e.operation_id
+       WHERE e.plan_id = ?
+       ORDER BY e.order_id, COALESCE(op.sequence, e.sequence), e.id`,
+      [planId],
+    );
+    if (!rows.length) return { updated: 0, entries: [] };
+
+    const capacityByCenter = new Map<string, number>();
+    const centerIds = [...new Set(rows.map((row) => row.workCenterId))];
+    for (const center of this.ctx.db.query<any>(
+      `SELECT id, capacity_per_day AS capacityPerDay FROM work_centers WHERE id IN (${centerIds.map(() => '?').join(',')})`,
+      centerIds,
+    )) capacityByCenter.set(center.id, Math.max(1, Number(center.capacityPerDay) || 0) * 60);
+    const capacityFor = (centerId: string) => capacityByCenter.get(centerId) || 480;
+
+    const bucketsByCenter = new Map<string, Array<{ used: number }>>();
+    const bucketsFor = (centerId: string) => {
+      let buckets = bucketsByCenter.get(centerId);
+      if (!buckets) { buckets = []; bucketsByCenter.set(centerId, buckets); }
+      return buckets;
+    };
+    const frozenUntil = Math.max(0, Number(plan.frozenDays) || 0) * 1440;
+    const anchor = options?.anchorEntryId ? rows.find((row) => row.id === options.anchorEntryId) : undefined;
+    const anchorMinStart = new Map<string, number>();
+    if (anchor) anchorMinStart.set(anchor.id, Math.max(0, Number(anchor.plannedStartMinutes) || 0));
+
+    // Reserve capacity for frozen entries (kept exactly where the planner left them).
+    const frozen = new Set<string>();
+    for (const row of rows) {
+      if ((Number(row.plannedStartMinutes) || 0) >= frozenUntil) continue;
+      frozen.add(row.id);
+      const buckets = bucketsFor(row.workCenterId);
+      const capacity = capacityFor(row.workCenterId);
+      let remaining = Math.max(0, Number(row.plannedMinutes) || 0);
+      let minute = Math.max(0, Number(row.plannedStartMinutes) || 0);
+      const end = minute + remaining;
+      while (minute < end && remaining > 0) {
+        const day = Math.floor(minute / 1440);
+        const within = minute - day * 1440;
+        if (!buckets[day]) buckets[day] = { used: 0 };
+        const from = Math.max(buckets[day].used, within);
+        const take = Math.min(Math.max(0, capacity - from), remaining, 1440 - from);
+        if (take > 0) { buckets[day].used = from + take; remaining -= take; minute = day * 1440 + from + take; }
+        else { minute = (day + 1) * 1440; }
+      }
+    }
+
+    const allocate = (centerId: string, earliest: number, minutes: number): { start: number; end: number } => {
+      const buckets = bucketsFor(centerId);
+      const capacity = capacityFor(centerId);
+      let remaining = minutes;
+      let day = Math.floor(earliest / 1440);
+      let within = earliest - day * 1440;
+      let start: number | null = null;
+      let end = earliest;
+      for (let guard = 0; remaining > 0 && guard < 100000; guard += 1) {
+        if (!buckets[day]) buckets[day] = { used: 0 };
+        const from = Math.max(buckets[day].used, within);
+        const take = Math.min(Math.max(0, capacity - from), remaining, 1440 - from);
+        if (take > 0) {
+          if (start === null) start = day * 1440 + from;
+          buckets[day].used = from + take;
+          remaining -= take;
+          end = day * 1440 + from + take;
+        }
+        day += 1;
+        within = 0;
+      }
+      return { start: start ?? earliest, end };
+    };
+
+    const byOrder = new Map<string, any[]>();
+    for (const row of rows) {
+      if (frozen.has(row.id)) continue;
+      const list = byOrder.get(row.orderId) ?? [];
+      list.push(row);
+      byOrder.set(row.orderId, list);
+    }
+    for (const list of byOrder.values()) {
+      list.sort((a, b) => Number(a.routingSequence) - Number(b.routingSequence) || String(a.id).localeCompare(String(b.id)));
+    }
+    const pointers = new Map<string, number>();
+    const orderEnd = new Map<string, number>();
+    const done = new Set<string>();
+    const priorityRank: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+    const readyOp = (orderId: string) => {
+      if (done.has(orderId)) return null;
+      const list = byOrder.get(orderId)!;
+      const index = pointers.get(orderId) ?? 0;
+      return index < list.length ? list[index] : null;
+    };
+    const orderIds = [...byOrder.keys()];
+    const result = new Map<string, { start: number; end: number }>();
+    for (let guard = 0; guard < 100000; guard += 1) {
+      const ready = orderIds.map(readyOp).filter(Boolean) as any[];
+      if (!ready.length) break;
+      ready.sort((a, b) => String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'))
+        || (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2)
+        || Number(a.routingSequence) - Number(b.routingSequence)
+        || String(a.id).localeCompare(String(b.id)));
+      const row = ready[0];
+      const earliest = Math.max(orderEnd.get(row.orderId) ?? 0, anchorMinStart.get(row.id) ?? 0);
+      const slot = allocate(row.workCenterId, earliest, Math.max(0, Number(row.plannedMinutes) || 0));
+      result.set(row.id, slot);
+      orderEnd.set(row.orderId, slot.end);
+      const next = (pointers.get(row.orderId) ?? 0) + 1;
+      pointers.set(row.orderId, next);
+      if (next >= byOrder.get(row.orderId)!.length) done.add(row.orderId);
+    }
+
+    const utilizationByCenter = new Map<string, number>();
+    const days = horizonDays(plan.horizonFrom, plan.horizonTo);
+    for (const [centerId, buckets] of bucketsByCenter) {
+      const used = buckets.reduce((sum, bucket) => sum + (bucket?.used || 0), 0);
+      utilizationByCenter.set(centerId, round2((used / (capacityFor(centerId) * days)) * 100));
+    }
+
+    let updated = 0;
+    this.ctx.db.executeTransaction(() => {
+      for (const [entryId, slot] of result) {
+        const row = rows.find((candidate) => candidate.id === entryId)!;
+        const utilization = utilizationByCenter.get(row.workCenterId) ?? null;
+        this.ctx.db.run(
+          `UPDATE manufacturing_schedule_entries
+           SET planned_start_minutes = ?, planned_end_minutes = ?, utilization_percent = ?, is_bottleneck = ?
+           WHERE id = ?`,
+          [round2(slot.start), round2(slot.end), utilization, utilization !== null && utilization > 100 ? 1 : 0, entryId],
+        );
+        updated += 1;
+      }
+      this.ctx.db.run(
+        `UPDATE manufacturing_schedule_plans
+         SET version = version + 1, bottleneck_count = ?, updated_at = ?
+         WHERE id = ?`,
+        [[...utilizationByCenter.values()].filter((value) => value > 100).length, new Date().toISOString(), planId],
+      );
+    });
+    this.ctx.audit('إعادة جدولة شاملة لخطة إنتاج', planId, {
+      planNumber: plan.planNumber, updated, frozen: frozen.size,
+      anchorEntryId: options?.anchorEntryId ?? null,
+    });
+    return { updated, entries: this.loadEntries(planId) };
+  }
+
+  /**
+   * Plant-wide rescheduling: reflows every editable plan (DRAFT/APPROVED) of a
+   * site against one shared capacity pool. PUBLISHED plans and frozen entries
+   * reserve capacity first, and an operation that appears in several plan
+   * snapshots is counted once (its slot is copied to the other snapshots).
+   */
+  public reschedulePlantPlans(options?: { siteId?: string; planIds?: string[]; dryRun?: boolean }): {
+    plans: Array<{ planId: string; planNumber: string; updated: number }>;
+    updated: number;
+    reservedPublished: number;
+    changes: Array<{ entryId: string; planId: string; fromStart: number; fromEnd: number; toStart: number; toEnd: number }>;
+  } {
+    this.ctx.guardWrites();
+    const actor = this.ctx.requireAny(MANAGE_PERMISSIONS);
+    const clauses = [`p.status IN ('DRAFT', 'APPROVED', 'PUBLISHED')`];
+    const params: any[] = [];
+    if (options?.planIds?.length) {
+      clauses.push(`p.id IN (${options.planIds.map(() => '?').join(',')})`);
+      params.push(...options.planIds);
+    }
+    if (options?.siteId) { clauses.push('p.site_id = ?'); params.push(options.siteId); }
+    const plans = this.ctx.db.query<any>(
+      `SELECT p.id, p.plan_number AS planNumber, p.site_id AS siteId, p.branch_id AS branchId,
+              p.horizon_from AS horizonFrom, p.horizon_to AS horizonTo, p.status,
+              COALESCE(p.frozen_days, 0) AS frozenDays, p.created_at AS createdAt
+       FROM manufacturing_schedule_plans p
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY CASE p.status WHEN 'PUBLISHED' THEN 0 WHEN 'APPROVED' THEN 1 ELSE 2 END, p.created_at, p.id`,
+      params,
+    );
+    if (!plans.length) throw new Error('لا توجد خطط جدولة قابلة لإعادة الجدولة.');
+    for (const plan of plans) this.ctx.branchAccess.requireBranchAccess(plan.branchId, actor);
+    const editable = plans.filter((plan) => plan.status !== 'PUBLISHED');
+    if (!editable.length) throw new Error('كل الخطط المحددة منشورة — لا توجد مسودة أو معتمدة لإعادة جدولتها.');
+
+    // One shared timeline: plan entries are minutes from each plan's horizonFrom.
+    const origin = plans.reduce((min: string, plan: any) => (plan.horizonFrom < min ? plan.horizonFrom : min), plans[0].horizonFrom as string);
+    const planOffset = new Map<string, number>(plans.map((plan) => [
+      plan.id,
+      Math.round((Date.parse(`${plan.horizonFrom}T00:00:00Z`) - Date.parse(`${origin}T00:00:00Z`)) / 86400000) * 1440,
+    ]));
+
+    const planIds = plans.map((plan) => plan.id);
+    const allRows = this.ctx.db.query<any>(
+      `SELECT e.id, e.plan_id AS planId, e.order_id AS orderId, e.operation_id AS operationId,
+              e.work_center_id AS workCenterId, e.sequence, e.priority, e.due_date AS dueDate,
+              e.planned_minutes AS plannedMinutes,
+              e.planned_start_minutes AS plannedStartMinutes,
+              e.planned_end_minutes AS plannedEndMinutes,
+              COALESCE(op.sequence, e.sequence) AS routingSequence
+       FROM manufacturing_schedule_entries e
+       LEFT JOIN production_order_operations op ON op.id = e.operation_id
+       WHERE e.plan_id IN (${planIds.map(() => '?').join(',')})
+       ORDER BY e.plan_id, e.order_id, COALESCE(op.sequence, e.sequence), e.id`,
+      planIds,
+    );
+    const rowsByPlan = new Map<string, any[]>();
+    for (const row of allRows) {
+      const list = rowsByPlan.get(row.planId) ?? [];
+      list.push(row);
+      rowsByPlan.set(row.planId, list);
+    }
+
+    const capacityByCenter = new Map<string, number>();
+    const centerIds = [...new Set(allRows.map((row) => row.workCenterId))];
+    if (centerIds.length) {
+      for (const center of this.ctx.db.query<any>(
+        `SELECT id, capacity_per_day AS capacityPerDay FROM work_centers WHERE id IN (${centerIds.map(() => '?').join(',')})`,
+        centerIds,
+      )) capacityByCenter.set(center.id, Math.max(1, Number(center.capacityPerDay) || 0) * 60);
+    }
+    const capacityFor = (centerId: string) => capacityByCenter.get(centerId) || 480;
+    const bucketsByCenter = new Map<string, Array<{ used: number }>>();
+    const bucketsFor = (centerId: string) => {
+      let buckets = bucketsByCenter.get(centerId);
+      if (!buckets) { buckets = []; bucketsByCenter.set(centerId, buckets); }
+      return buckets;
+    };
+    const consume = (centerId: string, startAbs: number, minutes: number): number => {
+      const buckets = bucketsFor(centerId);
+      const capacity = capacityFor(centerId);
+      let remaining = minutes;
+      let minute = startAbs;
+      for (let guard = 0; remaining > 0 && guard < 100000; guard += 1) {
+        const day = Math.floor(minute / 1440);
+        const within = minute - day * 1440;
+        if (!buckets[day]) buckets[day] = { used: 0 };
+        const from = Math.max(buckets[day].used, within);
+        const take = Math.min(Math.max(0, capacity - from), remaining, 1440 - from);
+        if (take > 0) { buckets[day].used = from + take; remaining -= take; minute = day * 1440 + from + take; }
+        else minute = (day + 1) * 1440;
+      }
+      return minute;
+    };
+    const allocate = (centerId: string, earliest: number, minutes: number): { start: number; end: number } => {
+      const buckets = bucketsFor(centerId);
+      const capacity = capacityFor(centerId);
+      let remaining = minutes;
+      let day = Math.floor(earliest / 1440);
+      let within = earliest - day * 1440;
+      let start: number | null = null;
+      let end = earliest;
+      for (let guard = 0; remaining > 0 && guard < 100000; guard += 1) {
+        if (!buckets[day]) buckets[day] = { used: 0 };
+        const from = Math.max(buckets[day].used, within);
+        const take = Math.min(Math.max(0, capacity - from), remaining, 1440 - from);
+        if (take > 0) {
+          if (start === null) start = day * 1440 + from;
+          buckets[day].used = from + take;
+          remaining -= take;
+          end = day * 1440 + from + take;
+        }
+        day += 1;
+        within = 0;
+      }
+      return { start: start ?? earliest, end };
+    };
+
+    // Reserve published plans and frozen entries first (they are not moved).
+    const claimed = new Map<string, { start: number; end: number }>();
+    let reservedPublished = 0;
+    const frozenByPlan = new Map<string, Set<string>>();
+    for (const plan of plans) {
+      const frozenUntil = Math.max(0, Number(plan.frozenDays) || 0) * 1440;
+      const frozen = new Set<string>();
+      for (const row of rowsByPlan.get(plan.id) ?? []) {
+        const isPublished = plan.status === 'PUBLISHED';
+        const isFrozen = !isPublished && (Number(row.plannedStartMinutes) || 0) < frozenUntil;
+        if (!isPublished && !isFrozen) continue;
+        if (isFrozen) frozen.add(row.id);
+        const startAbs = planOffset.get(plan.id)! + Math.max(0, Number(row.plannedStartMinutes) || 0);
+        const endAbs = consume(row.workCenterId, startAbs, Math.max(0, Number(row.plannedMinutes) || 0));
+        if (row.operationId) claimed.set(row.operationId, { start: startAbs, end: endAbs });
+        if (isPublished) reservedPublished += 1;
+      }
+      frozenByPlan.set(plan.id, frozen);
+    }
+
+    const priorityRank: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+    const slotsByPlan = new Map<string, Map<string, { start: number; end: number }>>();
+    for (const plan of editable) {
+      const frozen = frozenByPlan.get(plan.id) ?? new Set<string>();
+      const byOrder = new Map<string, any[]>();
+      for (const row of rowsByPlan.get(plan.id) ?? []) {
+        if (frozen.has(row.id)) continue;
+        const list = byOrder.get(row.orderId) ?? [];
+        list.push(row);
+        byOrder.set(row.orderId, list);
+      }
+      for (const list of byOrder.values()) {
+        list.sort((a, b) => Number(a.routingSequence) - Number(b.routingSequence) || String(a.id).localeCompare(String(b.id)));
+      }
+      const pointers = new Map<string, number>();
+      const orderEnd = new Map<string, number>();
+      const done = new Set<string>();
+      const readyOp = (orderId: string) => {
+        if (done.has(orderId)) return null;
+        const list = byOrder.get(orderId)!;
+        const index = pointers.get(orderId) ?? 0;
+        return index < list.length ? list[index] : null;
+      };
+      const orderIds = [...byOrder.keys()];
+      const slots = new Map<string, { start: number; end: number }>();
+      for (let guard = 0; guard < 100000; guard += 1) {
+        const ready = orderIds.map(readyOp).filter(Boolean) as any[];
+        if (!ready.length) break;
+        ready.sort((a, b) => String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'))
+          || (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2)
+          || Number(a.routingSequence) - Number(b.routingSequence)
+          || String(a.id).localeCompare(String(b.id)));
+        const row = ready[0];
+        const existing = row.operationId ? claimed.get(row.operationId) : undefined;
+        const slot = existing ?? allocate(row.workCenterId, orderEnd.get(row.orderId) ?? 0, Math.max(0, Number(row.plannedMinutes) || 0));
+        if (row.operationId) claimed.set(row.operationId, slot);
+        slots.set(row.id, slot);
+        orderEnd.set(row.orderId, Math.max(orderEnd.get(row.orderId) ?? 0, slot.end));
+        const next = (pointers.get(row.orderId) ?? 0) + 1;
+        pointers.set(row.orderId, next);
+        if (next >= byOrder.get(row.orderId)!.length) done.add(row.orderId);
+      }
+      slotsByPlan.set(plan.id, slots);
+    }
+
+    const summary: Array<{ planId: string; planNumber: string; updated: number }> = [];
+    const changes: Array<{ entryId: string; planId: string; fromStart: number; fromEnd: number; toStart: number; toEnd: number }> = [];
+    const apply = (write: boolean) => {
+      for (const plan of editable) {
+        const slots = slotsByPlan.get(plan.id) ?? new Map();
+        const offset = planOffset.get(plan.id)!;
+        const days = horizonDays(plan.horizonFrom, plan.horizonTo);
+        const loadByCenter = new Map<string, number>();
+        for (const row of rowsByPlan.get(plan.id) ?? []) {
+          loadByCenter.set(row.workCenterId, (loadByCenter.get(row.workCenterId) ?? 0) + (Number(row.plannedMinutes) || 0));
+        }
+        const utilizationByCenter = new Map<string, number>();
+        for (const [centerId, load] of loadByCenter) {
+          utilizationByCenter.set(centerId, round2((load / (capacityFor(centerId) * days)) * 100));
+        }
+        for (const [entryId, slot] of slots) {
+          const row = (rowsByPlan.get(plan.id) ?? []).find((candidate) => candidate.id === entryId)!;
+          const utilization = utilizationByCenter.get(row.workCenterId) ?? null;
+          const toStart = round2(Math.max(0, slot.start - offset));
+          const toEnd = round2(Math.max(0, slot.end - offset));
+          const fromStart = round2(Number(row.plannedStartMinutes) || 0);
+          const fromEnd = round2(Number(row.plannedEndMinutes) || 0);
+          if (fromStart !== toStart || fromEnd !== toEnd) {
+            changes.push({ entryId, planId: plan.id, fromStart, fromEnd, toStart, toEnd });
+          }
+          if (write) {
+            this.ctx.db.run(
+              `UPDATE manufacturing_schedule_entries
+               SET planned_start_minutes = ?, planned_end_minutes = ?, utilization_percent = ?, is_bottleneck = ?
+               WHERE id = ?`,
+              [toStart, toEnd, utilization, utilization !== null && utilization > 100 ? 1 : 0, entryId],
+            );
+          }
+        }
+        if (write) {
+          this.ctx.db.run(
+            `UPDATE manufacturing_schedule_plans
+             SET version = version + 1, bottleneck_count = ?, updated_at = ?
+             WHERE id = ?`,
+            [[...utilizationByCenter.values()].filter((value) => value > 100).length, new Date().toISOString(), plan.id],
+          );
+        }
+        summary.push({ planId: plan.id, planNumber: plan.planNumber, updated: slots.size });
+      }
+    };
+    if (options?.dryRun) {
+      apply(false);
+      return { plans: summary, updated: summary.reduce((sum, entry) => sum + entry.updated, 0), reservedPublished, changes };
+    }
+    this.ctx.db.executeTransaction(() => apply(true));
+    this.ctx.audit('إعادة جدولة شاملة على مستوى المصنع', options?.siteId || 'plant', {
+      plans: summary.map((entry) => entry.planId), reservedPublished, changed: changes.length,
+    });
+    return { plans: summary, updated: summary.reduce((sum, entry) => sum + entry.updated, 0), reservedPublished, changes };
   }
 
   /** حذف بند من خطة غير منشورة، مع تحديث عدادات الخطة. */

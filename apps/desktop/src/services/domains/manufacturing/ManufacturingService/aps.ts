@@ -25,7 +25,10 @@ import { localDateString } from '../../../../utils/shared/date';
  * Nothing is persisted: every call is a what-if simulation.
  */
 
-export type ApsDispatchRule = 'DUE_DATE' | 'PRIORITY' | 'SPT';
+export type ApsDispatchRule = 'DUE_DATE' | 'PRIORITY' | 'SPT' | 'CRITICAL_RATIO' | 'OPTIMIZE';
+/** Rules that produce a concrete schedule (OPTIMIZE evaluates all of them). */
+type ConcreteApsRule = Exclude<ApsDispatchRule, 'OPTIMIZE'>;
+const CONCRETE_APS_RULES: ConcreteApsRule[] = ['DUE_DATE', 'PRIORITY', 'SPT', 'CRITICAL_RATIO'];
 
 export interface FiniteApsOptions {
   siteId?: string;
@@ -42,6 +45,24 @@ export interface FiniteApsOptions {
   respectMaterialAvailability?: boolean;
   /** Block operations whose assigned operator lacks the operation's required skill (off by default). */
   respectOperatorSkills?: boolean;
+  /**
+   * Allow one operation to span several days (default true). When false an
+   * operation must fit entirely inside the remaining capacity of a single day,
+   * otherwise it is reported as unscheduled instead of being split.
+   */
+  allowOperationSplit?: boolean;
+  /**
+   * Weights used when dispatchRule is OPTIMIZE (higher = more important).
+   * Defaults: unscheduled 1e12, late orders 1e9, makespan 1e6, late minutes 1e3,
+   * setup minutes 1.
+   */
+  optimizeWeights?: {
+    unscheduled?: number;
+    lateOrders?: number;
+    lateMinutes?: number;
+    makespanDays?: number;
+    setupMinutes?: number;
+  };
 }
 
 export interface FiniteApsOperationRow {
@@ -113,6 +134,7 @@ export interface FiniteApsResult {
     onTimePercent: number | null;
     makespanDays: number;
     totalSetupMinutes: number;
+    totalLateMinutes: number;
     totalPlannedMinutes: number;
     totalCapacityMinutes: number;
     utilizationPercent: number | null;
@@ -124,9 +146,66 @@ export interface FiniteApsResult {
 
 interface Pos { day: number; minute: number }
 
-interface CenterBucket { date: string; capacity: number; used: number }
+/** A working interval inside one day, in minutes from midnight. */
+interface Window { start: number; end: number }
+
+interface CenterBucket {
+  date: string;
+  capacity: number;
+  used: number;
+  windows: Array<Window & { used: number }>;
+}
+
+const mergeWindows = (windows: Window[]): Window[] => {
+  const sorted = windows.filter((w) => w.end > w.start).sort((a, b) => a.start - b.start);
+  const merged: Window[] = [];
+  for (const window of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && window.start <= last.end) last.end = Math.max(last.end, window.end);
+    else merged.push({ ...window });
+  }
+  return merged;
+};
+
+/** Scale window lengths without overlapping the next window or midnight. */
+const scaleWindows = (windows: Window[], factor: number): Window[] => {
+  if (factor === 1) return windows.map((w) => ({ ...w }));
+  const scaled: Window[] = [];
+  let total = 0;
+  for (let i = 0; i < windows.length; i += 1) {
+    const window = windows[i];
+    const limit = i + 1 < windows.length ? windows[i + 1].start : 1440;
+    const length = Math.min((window.end - window.start) * factor, limit - window.start, 1440 - total);
+    if (length <= 0) continue;
+    scaled.push({ start: window.start, end: window.start + length });
+    total += length;
+    if (total >= 1440) break;
+  }
+  return scaled;
+};
+
+/** Remove blocked minutes from the end of the day's windows (maintenance). */
+const trimWindows = (windows: Window[], minutes: number): Window[] => {
+  const trimmed = windows.map((w) => ({ ...w }));
+  let left = minutes;
+  for (let i = trimmed.length - 1; i >= 0 && left > 0; i -= 1) {
+    const length = trimmed[i].end - trimmed[i].start;
+    const cut = Math.min(length, left);
+    trimmed[i].end -= cut;
+    left -= cut;
+    if (trimmed[i].end <= trimmed[i].start) trimmed.splice(i, 1);
+  }
+  return trimmed;
+};
+
+const capWindows = (windows: Window[], maxEnd: number): Window[] =>
+  windows
+    .map((w) => ({ start: Math.min(w.start, maxEnd), end: Math.min(w.end, maxEnd) }))
+    .filter((w) => w.end > w.start);
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
+/** Used only when a center has no positive capacity_per_day and no shift calendar. */
+const DEFAULT_DAILY_CAPACITY_MINUTES = 480;
 
 function addDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -148,13 +227,17 @@ export class ApsModule {
   private readonly ctx: ManufacturingContext;
   constructor(ctx: ManufacturingContext) { this.ctx = ctx; }
 
-  private branchCalendars = new Map<string, { weekdayMinutes: number[]; holidays: Set<string> } | null>();
+  private branchCalendars = new Map<string, { weekdayWindows: Window[][]; holidays: Set<string> } | null>();
 
-  /** Shift calendar per branch (same source as costing.ts): operations shifts − breaks, holidays. */
+  /**
+   * Shift calendar per branch: for every weekday, the actual working windows
+   * (shift start → end minus break, overnight shifts split at midnight,
+   * overlapping shifts merged). Holidays are kept separately.
+   */
   private calendarForBranch(branchId: string | null) {
     const key = branchId || '';
     if (this.branchCalendars.has(key)) return this.branchCalendars.get(key)!;
-    let result: { weekdayMinutes: number[]; holidays: Set<string> } | null = null;
+    let result: { weekdayWindows: Window[][]; holidays: Set<string> } | null = null;
     const shifts = this.ctx.db.query<any>(
       `SELECT start_time AS startTime, end_time AS endTime, break_minutes AS breakMinutes,
               workdays_json AS workdaysJson
@@ -163,7 +246,7 @@ export class ApsModule {
       [branchId || null]
     );
     if (shifts.length > 0) {
-      const weekdayMinutes = [0, 0, 0, 0, 0, 0, 0];
+      const weekdayWindows: Window[][] = Array.from({ length: 7 }, () => []);
       for (const shift of shifts) {
         const toMin = (t: unknown) => {
           const [h, m] = String(t || '0:0').split(':').map(Number);
@@ -172,17 +255,27 @@ export class ApsModule {
         let end = toMin(shift.endTime);
         const start = toMin(shift.startTime);
         if (end <= start) end += 1440;
-        const minutes = Math.max(0, end - start - (Number(shift.breakMinutes) || 0));
+        // The break is charged at the end of the shift window.
+        const effectiveEnd = Math.max(start, end - Math.max(0, Number(shift.breakMinutes) || 0));
         let workdays: number[] = [];
         try { workdays = JSON.parse(shift.workdaysJson || '[]') as number[]; } catch { workdays = []; }
-        for (const day of workdays) if (day >= 0 && day <= 6) weekdayMinutes[day] += minutes;
+        for (const day of workdays) {
+          if (day < 0 || day > 6) continue;
+          if (effectiveEnd <= 1440) {
+            weekdayWindows[day].push({ start, end: effectiveEnd });
+          } else {
+            weekdayWindows[day].push({ start, end: 1440 });
+            weekdayWindows[(day + 1) % 7].push({ start: 0, end: effectiveEnd - 1440 });
+          }
+        }
       }
+      for (let day = 0; day < 7; day += 1) weekdayWindows[day] = mergeWindows(weekdayWindows[day]);
       const holidays = new Set(
         this.ctx.db.query<{ date: string }>(
           'SELECT date FROM attendance_holidays WHERE branch_id IS ?', [branchId || null]
         ).map((row) => row.date)
       );
-      result = { weekdayMinutes, holidays };
+      result = { weekdayWindows, holidays };
     }
     this.branchCalendars.set(key, result);
     return result;
@@ -216,18 +309,43 @@ export class ApsModule {
     return blocks;
   }
 
+  /**
+   * Dispatch rule OPTIMIZE runs the greedy scheduler once per concrete rule and
+   * keeps the best plan: fewest unscheduled operations, then fewest late
+   * orders, then shortest makespan.
+   */
   public getFiniteSchedule(options?: FiniteApsOptions): FiniteApsResult {
+    const requested = options?.dispatchRule;
+    if (requested === 'OPTIMIZE') {
+      const candidates = CONCRETE_APS_RULES.map((rule) => this.computeFiniteSchedule(options, rule));
+      const weights = options?.optimizeWeights;
+      return candidates.reduce((best, current) => (
+        this.scheduleScore(current, weights) < this.scheduleScore(best, weights) ? current : best
+      ));
+    }
+    const dispatchRule: ConcreteApsRule = requested && CONCRETE_APS_RULES.includes(requested as ConcreteApsRule)
+      ? requested as ConcreteApsRule
+      : 'DUE_DATE';
+    return this.computeFiniteSchedule(options, dispatchRule);
+  }
+
+  private scheduleScore(result: FiniteApsResult, weights?: FiniteApsOptions['optimizeWeights']): number {
+    return result.unscheduled.length * (weights?.unscheduled ?? 1e12)
+      + result.summary.lateOrders.length * (weights?.lateOrders ?? 1e9)
+      + result.summary.totalLateMinutes * (weights?.lateMinutes ?? 1e3)
+      + (result.summary.makespanDays || 0) * (weights?.makespanDays ?? 1e6)
+      + (result.summary.totalSetupMinutes || 0) * (weights?.setupMinutes ?? 1);
+  }
+
+  private computeFiniteSchedule(options: FiniteApsOptions | undefined, dispatchRule: ConcreteApsRule): FiniteApsResult {
     const actor = this.ctx.requireAny(['manufacturing.view', 'manufacturing.orders.view', 'manufacturing.wip.view']);
     const horizonDays = Math.min(Math.max(Math.floor(Number(options?.horizonDays) || 30), 1), 365);
-    const dispatchRule: ApsDispatchRule =
-      options?.dispatchRule && ['DUE_DATE', 'PRIORITY', 'SPT'].includes(options.dispatchRule)
-        ? options.dispatchRule
-        : 'DUE_DATE';
     const exclude = new Set(options?.excludeOrderIds || []);
     const scale = Number.isFinite(options?.minutesScale) && (options?.minutesScale ?? 0) > 0
       ? Number(options!.minutesScale) : 1;
     const overtime = Number.isFinite(options?.overtimeFactor) && (options?.overtimeFactor ?? 0) > 0
       ? Math.min(Number(options!.overtimeFactor), 5) : 1;
+    const allowSplit = options?.allowOperationSplit !== false;
     const today = localDateString();
 
     const scope = this.ctx.branchAccess.sqlScope('o.branch_id', undefined, actor);
@@ -243,6 +361,7 @@ export class ApsModule {
               o.due_date AS dueDate, o.created_at AS orderCreatedAt,
               op.work_center_id AS workCenterId, wc.code AS workCenterCode, wc.name AS workCenterName,
               wc.capacity_per_day AS capacityPerDay, wc.branch_id AS centerBranchId,
+              COALESCE(wc.required_operators, 1) AS requiredOperators,
               op.operator_id AS operatorId, emp.full_name AS operatorName,
               op.sequence, op.planned_minutes AS plannedMinutes
        FROM production_order_operations op
@@ -272,6 +391,10 @@ export class ApsModule {
         } catch { /* materials table optional */ }
       }
     }
+    // Resolved crew per operation (multi-skill): the assigned operator first,
+    // then qualified operators, up to the work center's required headcount.
+    const crewByOp = new Map<string, string[]>();
+    const crewLabelByOp = new Map<string, string>();
     if (options?.respectOperatorSkills) {
       const skillByRoute = new Map<string, string>();
       try {
@@ -281,26 +404,44 @@ export class ApsModule {
            GROUP BY bom_id, work_center_id`,
         )) skillByRoute.set(`${row.bomId}|${row.workCenterId}`, String(row.skill).trim().toLowerCase());
       } catch { /* old schema */ }
-      const operatorSkills = new Map<string, Set<string>>();
+      const operatorsBySkill = new Map<string, string[]>();
+      const operatorName = new Map<string, string>();
       try {
         for (const row of this.ctx.db.query<any>(
-          `SELECT es.employee_id AS employeeId, LOWER(TRIM(s.name)) AS skill
-           FROM employee_skills es JOIN skills s ON s.id = es.skill_id`,
+          `SELECT es.employee_id AS employeeId, LOWER(TRIM(s.name)) AS skill, e.full_name AS employeeName
+           FROM employee_skills es
+           JOIN skills s ON s.id = es.skill_id
+           LEFT JOIN employees e ON e.id = es.employee_id`,
         )) {
-          if (!operatorSkills.has(row.employeeId)) operatorSkills.set(row.employeeId, new Set());
-          operatorSkills.get(row.employeeId)!.add(row.skill);
+          const list = operatorsBySkill.get(row.skill) ?? [];
+          if (!list.includes(row.employeeId)) list.push(row.employeeId);
+          operatorsBySkill.set(row.skill, list);
+          if (row.employeeName) operatorName.set(row.employeeId, row.employeeName);
         }
       } catch { /* skills tables optional */ }
       for (const op of loadedOps) {
-        if (!op.operatorId) continue;
         const required = skillByRoute.get(`${op.bomId}|${op.workCenterId}`);
-        if (!required) continue;
-        const held = operatorSkills.get(op.operatorId);
-        if (!held || !held.has(required)) blockedReason.set(op.operationId, `SKILL_MISMATCH:${required}`);
+        const crewSize = Math.max(1, Number(op.requiredOperators) || 1);
+        if (!required && crewSize === 1) continue;
+        if (op.operatorId && op.operatorName) operatorName.set(op.operatorId, op.operatorName);
+        const qualified = required ? [...(operatorsBySkill.get(required) ?? [])].sort() : [];
+        const crew: string[] = [];
+        if (op.operatorId && (!required || qualified.includes(op.operatorId))) crew.push(op.operatorId);
+        for (const id of qualified) {
+          if (crew.length >= crewSize) break;
+          if (!crew.includes(id)) crew.push(id);
+        }
+        if (crew.length < crewSize) {
+          blockedReason.set(op.operationId, `SKILL_MISMATCH:${required ?? 'CREW'}`);
+          continue;
+        }
+        crewByOp.set(op.operationId, crew);
+        crewLabelByOp.set(op.operationId, crew.map((id) => operatorName.get(id) ?? id).join(' + '));
       }
     }
-    const blockedOps = loadedOps.filter((op) => blockedReason.has(op.operationId));
-    const ops = loadedOps.filter((op) => !blockedReason.has(op.operationId));
+    // Blocked operations stay in their order's routing sequence: dropping them
+    // here would let a later operation be scheduled before its predecessor.
+    const ops = loadedOps;
 
     // Sequence-dependent setup per (order, work center) from its routing.
     const setupRows = this.ctx.db.query<any>(
@@ -331,18 +472,30 @@ export class ApsModule {
 
     // Per-center capacity buckets over the horizon (built lazily per center).
     const bucketsByCenter = new Map<string, CenterBucket[]>();
-    const capacityForDate = (center: any, date: string): number => {
+    const buildBucket = (center: any, date: string): CenterBucket => {
       const calendar = this.calendarForBranch(center.centerBranchId ?? null);
       const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-      const fallbackDaily = Math.max(1, Number(center.capacityPerDay || 0) * 60) || 480;
-      let base = calendar
-        ? (calendar.holidays.has(date) ? 0 : calendar.weekdayMinutes[weekday])
-        : fallbackDaily;
-      base = Math.round(base * overtime);
+      const capacityHours = Number(center.capacityPerDay);
+      // A missing/zero capacity must not collapse to one minute; either use a
+      // positive configured capacity or the explicit default.
+      const fallbackDaily = Number.isFinite(capacityHours) && capacityHours > 0
+        ? capacityHours * 60
+        : DEFAULT_DAILY_CAPACITY_MINUTES;
+      let windows: Window[] = calendar
+        ? (calendar.holidays.has(date) ? [] : calendar.weekdayWindows[weekday].map((w) => ({ ...w })))
+        : [{ start: 0, end: fallbackDaily }];
+      windows = scaleWindows(windows, overtime);
       const blocked = maintenance.get(`${center.workCenterId}|${date}`);
-      if (blocked === -1) return 0;
-      if (blocked && blocked > 0) base = Math.max(0, base - blocked);
-      return Math.min(base, 1440);
+      if (blocked === -1) windows = [];
+      else if (blocked && blocked > 0) windows = trimWindows(windows, blocked);
+      windows = capWindows(windows, 1440);
+      const capacity = Math.round(windows.reduce((sum, w) => sum + (w.end - w.start), 0));
+      return {
+        date,
+        capacity,
+        used: 0,
+        windows: windows.map((w) => ({ ...w, used: 0 })),
+      };
     };
     const bucketsFor = (center: any): CenterBucket[] => {
       let buckets = bucketsByCenter.get(center.workCenterId);
@@ -350,7 +503,7 @@ export class ApsModule {
         buckets = [];
         for (let day = 0; day < horizonDays; day += 1) {
           const date = day === 0 ? today : addDays(today, day);
-          buckets.push({ date, capacity: capacityForDate(center, date), used: 0 });
+          buckets.push(buildBucket(center, date));
         }
         bucketsByCenter.set(center.workCenterId, buckets);
       }
@@ -382,6 +535,13 @@ export class ApsModule {
       const minutes = Number(op.plannedMinutes || 0);
       if (dispatchRule === 'PRIORITY') return [prio, due < '9999' ? Date.parse(`${due}T00:00:00Z`) : Number.MAX_SAFE_INTEGER, minutes, 0, created, Number(op.sequence)];
       if (dispatchRule === 'SPT') return [minutes, due < '9999' ? Date.parse(`${due}T00:00:00Z`) : Number.MAX_SAFE_INTEGER, prio, 0, created, Number(op.sequence)];
+      if (dispatchRule === 'CRITICAL_RATIO') {
+        // Slack until the due date per remaining minute: lower = more critical.
+        const dueMs = due < '9999' ? Date.parse(`${due}T00:00:00Z`) : Number.MAX_SAFE_INTEGER;
+        const nowMs = Date.parse(`${today}T00:00:00Z`);
+        const ratio = (dueMs - nowMs) / 60000 / Math.max(1, minutes);
+        return [ratio, dueMs, prio, minutes, created, Number(op.sequence)];
+      }
       return [due < '9999' ? Date.parse(`${due}T00:00:00Z`) : Number.MAX_SAFE_INTEGER, prio, minutes, 0, created, Number(op.sequence)];
     };
     const compareScores = (a: any, b: any): number => {
@@ -408,10 +568,31 @@ export class ApsModule {
     const rows: FiniteApsOperationRow[] = [];
     const unscheduled: FiniteApsResult['unscheduled'] = [];
 
+    const doneOrders = new Set<string>();
     const readyOp = (orderId: string): any | null => {
+      if (doneOrders.has(orderId)) return null;
       const list = byOrder.get(orderId)!;
       const index = pointers.get(orderId) ?? 0;
       return index < list.length ? list[index] : null;
+    };
+    /**
+     * An order that cannot place its next operation must not advance: every
+     * later operation would otherwise be scheduled ahead of its predecessor.
+     * The whole remaining routing is reported as unscheduled instead.
+     */
+    const abandonOrder = (orderId: string, firstReason: string, restReason: string) => {
+      const list = byOrder.get(orderId)!;
+      const index = pointers.get(orderId) ?? 0;
+      for (let i = index; i < list.length; i += 1) {
+        const op = list[i];
+        unscheduled.push({
+          operationId: op.operationId, orderId, orderNumber: op.orderNumber,
+          sequence: Number(op.sequence), plannedMinutes: Number(op.plannedMinutes || 0),
+          reason: i === index ? firstReason : restReason,
+        });
+      }
+      pointers.set(orderId, list.length);
+      doneOrders.add(orderId);
     };
     const orderIds = [...byOrder.keys()];
 
@@ -423,6 +604,8 @@ export class ApsModule {
       if (ready.length === 0) break;
       ready.sort(compareScores);
       const op = ready[0];
+      const blocked = blockedReason.get(op.operationId);
+      if (blocked) { abandonOrder(op.orderId, blocked, 'PREDECESSOR_BLOCKED'); continue; }
       const center = {
         workCenterId: op.workCenterId,
         capacityPerDay: op.capacityPerDay,
@@ -432,7 +615,12 @@ export class ApsModule {
       const runMinutes = Math.max(0, Number(op.plannedMinutes || 0) * scale);
 
       const prevFinish = orderPrevFinish.get(op.orderId) ?? orderStart.get(op.orderId)!;
-      const operatorPos = op.operatorId ? operatorFreeAt.get(op.operatorId) : undefined;
+      const crew = crewByOp.get(op.operationId) ?? (op.operatorId ? [op.operatorId] : []);
+      let operatorPos: Pos | undefined;
+      for (const operatorId of crew) {
+        const pos = operatorFreeAt.get(operatorId);
+        if (pos) operatorPos = operatorPos ? laterPos(operatorPos, pos) : pos;
+      }
       const earliest = operatorPos ? laterPos(prevFinish, operatorPos) : prevFinish;
 
       // Setup applies when the center already ran a different product that day.
@@ -445,33 +633,49 @@ export class ApsModule {
       const totalMinutes = setupMinutes + runMinutes;
 
       // Allocate totalMinutes from `earliest` forward across capacity buckets.
+      // The allocation is staged in a shadow map and committed only on success,
+      // so an operation that does not fit does not consume capacity.
       let remaining = totalMinutes;
       let start: Pos | null = null;
       let finish: Pos | null = null;
       let day = earliest.day;
+      const shadowWindowUsed = new Map<string, number>();
+      const touchedDays = new Set<number>();
+      const shadowProducts = new Map<string, string>();
+      const usedInWindow = (index: number, windowIndex: number) =>
+        shadowWindowUsed.get(`${index}:${windowIndex}`) ?? buckets[index].windows[windowIndex].used;
       while (day < horizonDays && remaining > 0) {
         const bucket = buckets[day];
-        const from = day === earliest.day ? Math.max(bucket.used, earliest.minute) : bucket.used;
-        const available = bucket.capacity - from;
-        if (available <= 0) { day += 1; continue; }
-        if (!start) start = { day, minute: from };
-        const take = Math.min(available, remaining);
-        bucket.used = from + take;
-        remaining -= take;
-        finish = { day, minute: bucket.used };
-        centerLastProductByDay.set(`${op.workCenterId}|${day}`, op.productId);
+        for (let i = 0; i < bucket.windows.length && remaining > 0; i += 1) {
+          const window = bucket.windows[i];
+          const from = Math.max(window.start + usedInWindow(day, i), day === earliest.day ? earliest.minute : 0);
+          if (from >= window.end) continue;
+          const available = window.end - from;
+          // Non-splittable operations must fit entirely inside one window.
+          if (!allowSplit && available < remaining) continue;
+          if (!start) start = { day, minute: from };
+          const take = Math.min(available, remaining);
+          shadowWindowUsed.set(`${day}:${i}`, from + take - window.start);
+          touchedDays.add(day);
+          remaining -= take;
+          finish = { day, minute: from + take };
+          shadowProducts.set(`${op.workCenterId}|${day}`, op.productId);
+        }
         if (remaining > 0) day += 1;
       }
 
       if (!start || !finish || remaining > 0) {
-        unscheduled.push({
-          operationId: op.operationId, orderId: op.orderId, orderNumber: op.orderNumber,
-          sequence: Number(op.sequence), plannedMinutes: runMinutes,
-          reason: 'CAPACITY_HORIZON_EXCEEDED',
-        });
-        pointers.set(op.orderId, (pointers.get(op.orderId) ?? 0) + 1);
+        abandonOrder(op.orderId, 'CAPACITY_HORIZON_EXCEEDED', 'PREDECESSOR_UNSCHEDULED');
         continue;
       }
+      for (const [key, used] of shadowWindowUsed) {
+        const [bucketIndex, windowIndex] = key.split(':').map(Number);
+        buckets[bucketIndex].windows[windowIndex].used = used;
+      }
+      for (const index of touchedDays) {
+        buckets[index].used = buckets[index].windows.reduce((sum, window) => sum + window.used, 0);
+      }
+      for (const [key, productId] of shadowProducts) centerLastProductByDay.set(key, productId);
 
       const finishDate = buckets[finish.day].date;
       let lateMinutes = 0;
@@ -487,7 +691,7 @@ export class ApsModule {
       }
 
       orderPrevFinish.set(op.orderId, finish);
-      if (op.operatorId) operatorFreeAt.set(op.operatorId, finish);
+      for (const operatorId of crew) operatorFreeAt.set(operatorId, finish);
       const queuePosition = (centerQueueCount.get(op.workCenterId) ?? 0) + 1;
       centerQueueCount.set(op.workCenterId, queuePosition);
       rows.push({
@@ -495,7 +699,8 @@ export class ApsModule {
         productId: op.productId, productName: op.productName,
         orderStatus: op.orderStatus, priority: op.priority, dueDate: op.dueDate ?? null,
         workCenterId: op.workCenterId, workCenterCode: op.workCenterCode, workCenterName: op.workCenterName,
-        sequence: Number(op.sequence), operatorId: op.operatorId ?? null, operatorName: op.operatorName ?? null,
+        sequence: Number(op.sequence), operatorId: crew[0] ?? op.operatorId ?? null,
+        operatorName: crewLabelByOp.get(op.operationId) ?? op.operatorName ?? null,
         plannedMinutes: round2(runMinutes), setupMinutes: round2(setupMinutes), queuePosition,
         startDate: buckets[start.day].date, startMinute: round2(start.minute),
         finishDate, finishMinute: round2(finish.minute),
@@ -507,24 +712,7 @@ export class ApsModule {
     // Any remaining ready operations are unscheduled (defensive; the loop
     // above drains every order unless the guard trips).
     for (const orderId of orderIds) {
-      let op = readyOp(orderId);
-      while (op) {
-        unscheduled.push({
-          operationId: op.operationId, orderId, orderNumber: op.orderNumber,
-          sequence: Number(op.sequence), plannedMinutes: Number(op.plannedMinutes || 0),
-          reason: 'SCHEDULING_GUARD',
-        });
-        pointers.set(orderId, (pointers.get(orderId) ?? 0) + 1);
-        op = readyOp(orderId);
-      }
-    }
-
-    for (const op of blockedOps) {
-      unscheduled.push({
-        operationId: op.operationId, orderId: op.orderId, orderNumber: op.orderNumber,
-        sequence: Number(op.sequence), plannedMinutes: Number(op.plannedMinutes || 0),
-        reason: blockedReason.get(op.operationId)!,
-      });
+      if (readyOp(orderId)) abandonOrder(orderId, 'SCHEDULING_GUARD', 'PREDECESSOR_UNSCHEDULED');
     }
 
     rows.sort((a, b) =>
@@ -543,17 +731,34 @@ export class ApsModule {
         workCenterId, code: meta.code, name: meta.name,
         operations: rows.filter((r) => r.workCenterId === workCenterId).length,
         loadMinutes, capacityMinutes,
-        utilizationPercent, isBottleneck: utilizationPercent !== null && utilizationPercent > 100,
+        utilizationPercent, isBottleneck: false,
       });
     }
-    centers.sort((a, b) => (b.utilizationPercent ?? -1) - (a.utilizationPercent ?? -1) || a.code.localeCompare(b.code));
+    // Bottleneck = the center carrying the highest load relative to its
+    // capacity (a loaded center with zero capacity ranks highest), with the
+    // absolute load as tie-breaker. A hard "> 100%" test never fired because
+    // allocation cannot exceed capacity.
+    const effectiveUtilization = (center: FiniteApsCenterLoad): number =>
+      center.utilizationPercent ?? (center.loadMinutes > 0 ? Number.POSITIVE_INFINITY : 0);
+    const compareLoad = (a: FiniteApsCenterLoad, b: FiniteApsCenterLoad): number => {
+      const ua = effectiveUtilization(a);
+      const ub = effectiveUtilization(b);
+      if (ua !== ub) return ua < ub ? 1 : -1;
+      if (a.loadMinutes !== b.loadMinutes) return b.loadMinutes - a.loadMinutes;
+      return a.code.localeCompare(b.code);
+    };
+    const rankedCenters = [...centers].sort(compareLoad);
+    const bottleneck = rankedCenters.find((center) => center.loadMinutes > 0) ?? null;
+    for (const center of centers) {
+      center.isBottleneck = bottleneck !== null && center.workCenterId === bottleneck.workCenterId;
+    }
+    centers.sort(compareLoad);
 
     const lateOrders = [...new Set(rows.filter((r) => r.isLate).map((r) => r.orderNumber))];
     const ordersWithRows = new Set(rows.map((r) => r.orderId));
     const totalCapacity = centers.reduce((sum, c) => sum + c.capacityMinutes, 0);
     const totalLoad = centers.reduce((sum, c) => sum + c.loadMinutes, 0);
     const lastFinish = rows.reduce((max, r) => Math.max(max, daysBetween(today, r.finishDate)), 0);
-    const bottleneck = centers.find((c) => c.isBottleneck) ?? centers[0] ?? null;
 
     return {
       today, horizonDays, dispatchRule,
@@ -570,6 +775,7 @@ export class ApsModule {
           : null,
         makespanDays: rows.length ? lastFinish + 1 : 0,
         totalSetupMinutes: round2(rows.reduce((sum, r) => sum + r.setupMinutes, 0)),
+        totalLateMinutes: round2(rows.reduce((sum, r) => sum + r.lateMinutes, 0)),
         totalPlannedMinutes: round2(rows.reduce((sum, r) => sum + r.plannedMinutes, 0)),
         totalCapacityMinutes: totalCapacity,
         utilizationPercent: totalCapacity > 0 ? round2((totalLoad / totalCapacity) * 100) : null,

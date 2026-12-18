@@ -614,7 +614,7 @@ export const FloorTab: React.FC<TabProps> = ({ service, data, reload, canManage,
             </select>
           </div>
         </div>
-        <SourceGate loadState={loadState} sources={['productionFloor', 'orders']} compact>
+        <SourceGate loadState={loadState} sources={['productionFloor', 'orders', 'workCenters', 'productionSchedule', 'capacityPlan', 'apsCapacity', 'qualityChecks', 'maintenanceAlerts', 'downtime']} compact>
         <DataTable
           ariaLabel="قائمة توزيع أوامر التشغيل"
           rows={sortedDispatch}

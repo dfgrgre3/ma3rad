@@ -14,6 +14,16 @@ import { OperationsShiftService } from '../../../../services/domains/operations/
 const PRIORITY_LABEL: Record<string, string> = { LOW: 'منخفضة', MEDIUM: 'متوسطة', HIGH: 'عالية', URGENT: 'عاجلة' };
 const PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const;
 
+type ApsObjective = 'BALANCED' | 'DUE_DATE' | 'THROUGHPUT' | 'SETUP';
+/** Weights for OPTIMIZE; the unscheduled penalty stays dominant in every preset. */
+const APS_OBJECTIVE_WEIGHTS: Record<Exclude<ApsObjective, 'BALANCED'>, {
+  unscheduled: number; lateOrders: number; lateMinutes: number; makespanDays: number; setupMinutes: number;
+}> = {
+  DUE_DATE: { unscheduled: 1e15, lateOrders: 1e9, lateMinutes: 1e9, makespanDays: 1e3, setupMinutes: 1 },
+  THROUGHPUT: { unscheduled: 1e15, lateOrders: 1e3, lateMinutes: 1e3, makespanDays: 1e9, setupMinutes: 1 },
+  SETUP: { unscheduled: 1e15, lateOrders: 1e3, lateMinutes: 1e3, makespanDays: 1e3, setupMinutes: 1e9 },
+};
+
 interface ScheduleEditState {
   orderId: string;
   orderNumber: string;
@@ -30,7 +40,9 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
   const [apsReport, setApsReport] = useState<any[] | null>(null);
   const [finiteAps, setFiniteAps] = useState<FiniteApsResult | null>(null);
   const [apsHorizon, setApsHorizon] = useState('30');
-  const [apsConstraints, setApsConstraints] = useState<{ materials: boolean; skills: boolean }>({ materials: false, skills: false });
+  const [apsConstraints, setApsConstraints] = useState<{ materials: boolean; skills: boolean; noSplit: boolean }>({ materials: false, skills: false, noSplit: false });
+  const [apsRule, setApsRule] = useState<'DUE_DATE' | 'PRIORITY' | 'SPT' | 'CRITICAL_RATIO' | 'OPTIMIZE'>('DUE_DATE');
+  const [apsObjective, setApsObjective] = useState<ApsObjective>('BALANCED');
   const [ganttHorizon, setGanttHorizon] = useState(30);
   const [edit, setEdit] = useState<ScheduleEditState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -148,9 +160,11 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
       excludeOrderIds: simOrderId ? [simOrderId] : [],
       minutesScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
       siteId: siteId || undefined,
-      dispatchRule: 'DUE_DATE',
+      dispatchRule: apsRule,
       respectMaterialAvailability: apsConstraints.materials,
       respectOperatorSkills: apsConstraints.skills,
+      allowOperationSplit: !apsConstraints.noSplit,
+      optimizeWeights: apsObjective === 'BALANCED' ? undefined : APS_OBJECTIVE_WEIGHTS[apsObjective],
     }));
   };
 
@@ -340,6 +354,7 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
 
         <section className="rounded-xl border border-line bg-surface p-3">
           <h3 className="mb-1 flex items-center gap-1 text-xs font-black text-ink"><Gauge className="h-3.5 w-3.5 text-primary" /> الموارد والمعدات المتاحة</h3>
+          <SourceGate loadState={loadState} sources={['capacityPlan', 'workCenters']} compact>
           <p className="text-[11px] text-muted">مراكز عمل: {(data.workCenters || []).length} · ماكينات/أصول: {machines.length}</p>
           <p className="mt-0.5 text-[11px] text-muted">مراكز مختنقة حاليًا: {bottleneckSuggestions.length}</p>
           {bottleneckSuggestions.length > 0 && (
@@ -352,6 +367,7 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
               ))}
             </ul>
           )}
+          </SourceGate>
         </section>
       </div>
 
@@ -622,6 +638,21 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
           </label>
           <button type="button" onClick={runApsReport} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white">تحليل السعة</button>
           <button type="button" onClick={runApsSchedule} className="rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-bold text-primary">تشغيل الجدولة APS</button>
+          <select value={apsRule} onChange={(e) => setApsRule(e.target.value as typeof apsRule)} className="rounded-lg border border-line px-2 py-1.5 text-[11px] font-bold" title="قاعدة إرسال APS">
+            <option value="DUE_DATE">الأقرب استحقاقًا</option>
+            <option value="PRIORITY">الأولوية</option>
+            <option value="SPT">أقصر مدة</option>
+            <option value="CRITICAL_RATIO">النسبة الحرجة</option>
+            <option value="OPTIMIZE">تحسين (أفضل النتائج)</option>
+          </select>
+          {apsRule === 'OPTIMIZE' && (
+            <select value={apsObjective} onChange={(e) => setApsObjective(e.target.value as ApsObjective)} className="rounded-lg border border-line px-2 py-1.5 text-[11px] font-bold" title="هدف التحسين">
+              <option value="BALANCED">هدف متوازن</option>
+              <option value="DUE_DATE">تقليل التأخير</option>
+              <option value="THROUGHPUT">أقصر مدة إنجاز</option>
+              <option value="SETUP">أقل تهيئة</option>
+            </select>
+          )}
           <button type="button" onClick={runFiniteAps} className="rounded-lg bg-success-soft px-3 py-1.5 text-xs font-bold text-success">APS محدود السعة</button>
           <label className="flex items-center gap-1 text-[11px] font-bold text-ink-secondary">
             <input type="checkbox" checked={apsConstraints.materials} onChange={(e) => setApsConstraints({ ...apsConstraints, materials: e.target.checked })} />
@@ -630,6 +661,10 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
           <label className="flex items-center gap-1 text-[11px] font-bold text-ink-secondary">
             <input type="checkbox" checked={apsConstraints.skills} onChange={(e) => setApsConstraints({ ...apsConstraints, skills: e.target.checked })} />
             احترام مهارات المشغّل
+          </label>
+          <label className="flex items-center gap-1 text-[11px] font-bold text-ink-secondary" title="منع تجزئة العملية على أكثر من يوم">
+            <input type="checkbox" checked={apsConstraints.noSplit} onChange={(e) => setApsConstraints({ ...apsConstraints, noSplit: e.target.checked })} />
+            عدم تجزئة العملية
           </label>
           {(apsReport || apsRows || finiteAps) && (
             <button type="button" onClick={() => { setApsReport(null); setApsRows(null); setFiniteAps(null); }} className="rounded-lg bg-surface-sunken px-3 py-1.5 text-xs">مسح</button>
@@ -701,7 +736,7 @@ export const ScheduleTab: React.FC<TabProps> = ({ service, data, reload, canMana
         {finiteAps && (
           <div className="mt-3 rounded-lg border border-line bg-surface-muted/40 p-2">
             <p className="mb-1 text-[11px] font-bold text-ink-secondary">
-              APS محدود السعة — أفق {finiteAps.horizonDays} يوم · قاعدة الإرسال {finiteAps.dispatchRule === 'DUE_DATE' ? 'الأقرب استحقاقاً' : finiteAps.dispatchRule === 'PRIORITY' ? 'الأولوية' : 'أقصر مدة'}:
+              APS محدود السعة — أفق {finiteAps.horizonDays} يوم · قاعدة الإرسال {finiteAps.dispatchRule === 'DUE_DATE' ? 'الأقرب استحقاقاً' : finiteAps.dispatchRule === 'PRIORITY' ? 'الأولوية' : finiteAps.dispatchRule === 'SPT' ? 'أقصر مدة' : finiteAps.dispatchRule === 'CRITICAL_RATIO' ? 'النسبة الحرجة' : 'تحسين'}:
             </p>
             <div className="mb-2 flex flex-wrap gap-2 text-[11px]">
               <span className="rounded-full bg-surface px-2 py-0.5 font-bold">مجدول {finiteAps.summary.scheduledOperations}/{finiteAps.summary.operations}</span>

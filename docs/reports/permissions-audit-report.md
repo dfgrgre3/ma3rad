@@ -1,50 +1,39 @@
 # تدقيق توحيد الصلاحيات — المرحلة 0
 
-تاريخ التوليد: 2026-12-14T13:53:33.297Z
+تاريخ التوليد: 2026-12-17T23:32:42.198Z
 
 ## الملخص
 
 | المقياس | القيمة |
 |---|---|
-| totalPathsCompared | 298 |
-| declaredRoutes | 289 |
-| pageViewEntries | 243 |
-| routePermissionRules | 227 |
-| navItems | 247 |
-| granularPermissions | 5701 |
-| sectionPermissions | 897 |
-| pagesWithTabs | 143 |
-| tabbedPagesGuarded | 62 |
-| tabbedPagesUnguarded | 81 |
-| pathsGuardVsRulesDiverge | 9 |
+| totalPathsCompared | 299 |
+| declaredRoutes | 290 |
+| pageViewEntries | 245 |
+| routePermissionRules | 228 |
+| navItems | 246 |
+| granularPermissions | 5741 |
+| sectionPermissions | 912 |
+| pagesWithTabs | 146 |
+| tabbedPagesGuarded | 64 |
+| tabbedPagesUnguarded | 82 |
+| pathsGuardVsRulesDiverge | 0 |
 | pathsNoGuardPermission | 0 |
-| pathsNoRouteRule | 3 |
+| pathsNoRouteRule | 0 |
 | pathsUncoveredByAnything | 0 |
 
 ## المسارات المتضاربة (حارس المسار ≠ قواعد المسار/التبويبات)
 
-- `/hr/attendance-devices` — الحارس: `ui.hr.hr_attendance_devices.view` (legacy: employees.payroll.view) | القاعدة: all=["employees.attendance.manage"] any=[]
-- `/reports/designer` — الحارس: `ui.reports.hub.view` (legacy: reports.view) | القاعدة: all=["reports.custom.view"] any=[]
-- `/restaurant/alerts` — الحارس: `ui.restaurant.alerts_center.view` (legacy: restaurant.view) | القاعدة: all=[] any=["restaurant.leaks.view","restaurant.reports.view","restaurant.manage"]
-- `/restaurant/gift-cards` — الحارس: `ui.restaurant.dashboard.view` (legacy: restaurant.view) | القاعدة: all=[] any=["restaurant.coupons.manage","restaurant.coupons.view","restaurant.manage"]
-- `/restaurant/maintenance` — الحارس: `ui.restaurant.restaurant_maintenance.view` (legacy: restaurant.view) | القاعدة: all=[] any=["restaurant.tasks.manage","restaurant.manage"]
-- `/restaurant/online-orders` — الحارس: `ui.restaurant.dashboard.view` (legacy: restaurant.view) | القاعدة: all=[] any=["restaurant.delivery.manage"]
-- `/restaurant/staff` — الحارس: `ui.restaurant.dashboard.view` (legacy: restaurant.view) | القاعدة: all=[] any=["restaurant.staff.view","restaurant.staff.manage"]
-- `/restaurant/supplier-contracts` — الحارس: `ui.restaurant.restaurant_supplier_contracts.view` (legacy: suppliers.view) | القاعدة: all=[] any=["restaurant.purchasing.view","restaurant.manage"]
-- `/restaurant/tasks` — الحارس: `ui.restaurant.dashboard.view` (legacy: restaurant.view) | القاعدة: all=[] any=["restaurant.tasks.view","restaurant.tasks.submit","restaurant.tasks.manage"]
+_لا يوجد._
 
 ## مسارات بلا صلاحية حارس (PAGE_VIEW_PERMISSIONS)
 
 
 ## مسارات بلا قاعدة مسار/تبويب (ROUTE_PERMISSIONS + القوائم)
 
-- `/custom` NO_ROUTE_RULE, NOT_IN_NAV, NOT_A_DECLARED_ROUTE
-- `/custom/*` GUARD_VIA_PATTERN_ONLY, NO_ROUTE_RULE, NOT_IN_NAV
-- `/professional/time-billing` NO_ROUTE_RULE, NOT_IN_NAV
 
 ## صفحات التبويبات
 
-صفحات تحوي تبويبات: 143 — مفلترة بالصلاحيات: 62 — بلا فحص: 81
+صفحات تحوي تبويبات: 146 — مفلترة بالصلاحيات: 64 — بلا فحص: 82
 
 ### تبويبات بلا أي فحص صلاحيات
 
@@ -81,7 +70,7 @@
 - `src/pages/hr/workforce-planning/WorkforcePlanningPage.tsx`
 - `src/pages/intercompany/IntercompanyPage.tsx`
 - `src/pages/inventory/stock-transfers/components/StockTransfersTabs.tsx`
-- `src/pages/manufacturing/batch-assembly/BatchAssemblyPage.tsx`
+- `src/pages/manufacturing/interplant/InterplantPage.tsx`
 - `src/pages/operations/employees/EmployeeFilters.tsx`
 - `src/pages/operations/employees/EmployeeFormModal.tsx`
 - `src/pages/operations/employees/EmployeeTabs.tsx`
@@ -111,8 +100,9 @@
 - `src/pages/platform/PlatformUsersControlPage.tsx`
 - `src/pages/purchasing/supplier-detail/SupplierHeader.tsx`
 - `src/pages/restaurant/customers/RestaurantCustomersPage.tsx`
+- `src/pages/restaurant/dashboard/useDashboardDerived.tsx`
+- `src/pages/restaurant/dashboard/useRestaurantDashboardPart2.tsx`
 - `src/pages/restaurant/intelligence/RestaurantIntelligencePage.tsx`
-- `src/pages/restaurant/menu/RestaurantMenuPage.tsx`
 - `src/pages/restaurant/menu/RestaurantProductBuilderModal.tsx`
 - `src/pages/restaurant/pos/components/PosPendingModal.tsx`
 - `src/pages/restaurant/pos/components/PosTableManager.tsx`
@@ -153,11 +143,13 @@
 - `src/pages/inventory/packaging/PackagingPage.tsx` — permission-checks
 - `src/pages/inventory/receiving/WarehouseReceivingPage.tsx` — permission-checks
 - `src/pages/inventory/stock-transfers/StockTransfersPage.tsx` — permission-checks
+- `src/pages/manufacturing/batch-assembly/BatchAssemblyPage.tsx` — permission-checks
 - `src/pages/manufacturing/manufacturing/ManufacturingTabShell.tsx` — permission-checks
 - `src/pages/manufacturing/scheduling/SchedulingBoardPage.tsx` — permission-checks
 - `src/pages/operations/attendance/AttendancePage.tsx` — permission-checks
 - `src/pages/operations/employees/EmployeesPage.tsx` — permission-checks
 - `src/pages/operations/facility-management/useFacilityManagementBase.tsx` — permission-checks
+- `src/pages/operations/factories/FactoryDashboardPage.tsx` — permission-checks
 - `src/pages/operations/payroll/PayrollPage.tsx` — permission-checks
 - `src/pages/operations/shifts/OperationsShiftsPage/useOperationsShifts.ts` — permission-checks
 - `src/pages/platform/PlatformActivitySettingsPage.tsx` — platform-rbac
@@ -166,7 +158,6 @@
 - `src/pages/platform/PlatformBillingPage.tsx` — platform-rbac
 - `src/pages/platform/PlatformBrandingSettingsPage.tsx` — platform-rbac
 - `src/pages/platform/PlatformCustomizationSettingsPage.tsx` — platform-rbac
-- `src/pages/platform/PlatformIntegrationsPage.tsx` — platform-rbac
 - `src/pages/platform/PlatformOperationsSettingsPage.tsx` — platform-rbac
 - `src/pages/platform/PlatformPoliciesPage.tsx` — platform-rbac
 - `src/pages/platform/PlatformProductPage.tsx` — platform-rbac
@@ -186,6 +177,7 @@
 - `src/pages/restaurant/delivery/RestaurantDeliveryPage.tsx` — permission-checks
 - `src/pages/restaurant/haccp/RestaurantFoodSafetyRecords.tsx` — permission-checks
 - `src/pages/restaurant/maintenance/RestaurantEquipmentPanel.tsx` — permission-checks
+- `src/pages/restaurant/menu/RestaurantMenuPage.tsx` — permission-checks
 - `src/pages/restaurant/orders/RestaurantOrdersPage.tsx` — permission-checks
 - `src/pages/restaurant/pos/RestaurantPosPage.tsx` — permission-checks
 - `src/pages/restaurant/staff/RestaurantStaffPage.tsx` — permission-checks

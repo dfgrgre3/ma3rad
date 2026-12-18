@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import type { FacilityContext } from '../useFacilityManagement';
 import { typeLabels, formatDate, amountLabel } from '../facilityHelpers';
@@ -9,6 +9,45 @@ interface Props {
 
 export const FacilityWorkOrderModal: React.FC<Props> = ({ ctx }) => {
   const { canManage, load, loadWoDetail, service, setWoAttachments, setWoDetailId, setWoHistory, statusBadge, woAttachments, woDetailId, woHistory, workOrders } = ctx;
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
+  const [attachmentError, setAttachmentError] = useState('');
+
+  const addWorkOrderAttachment = async (workOrderId: string) => {
+    setAttachmentError('');
+    const importer = window.ceramisys?.documents?.importFile;
+    if (!importer) { setAttachmentError('رفع الملفات غير متاح في هذه البيئة.'); return; }
+    setAttachmentBusy(true);
+    try {
+      const file = await importer();
+      if (!file?.ok) {
+        if (file?.error) throw new Error(file.error);
+        return;
+      }
+      if (!file.storageName || !file.fileName) throw new Error('لم يتم اختيار الملف بشكل صحيح.');
+      await service.addWorkOrderAttachment({
+        workOrderId,
+        fileName: file.fileName,
+        mimeType: file.mimeType ?? null,
+        fileSize: file.fileSize ?? null,
+        storagePath: file.storageName,
+      });
+      loadWoDetail(workOrderId);
+      load();
+    } catch (cause) {
+      setAttachmentError(cause instanceof Error ? cause.message : 'تعذر إضافة المرفق.');
+    } finally {
+      setAttachmentBusy(false);
+    }
+  };
+
+  const openWorkOrderAttachment = async (storagePath: string) => {
+    setAttachmentError('');
+    const opener = window.ceramisys?.documents?.openFile;
+    if (!opener) { setAttachmentError('فتح الملفات غير متاح في هذه البيئة.'); return; }
+    const result = await opener(storagePath);
+    if (!result?.ok) setAttachmentError(result?.error || 'تعذر فتح الملف.');
+  };
+
   return (
     <>
       {/* --- MODAL: WORK ORDER DETAIL / LIFECYCLE --- */}
@@ -52,12 +91,13 @@ export const FacilityWorkOrderModal: React.FC<Props> = ({ ctx }) => {
                 <div className="border border-line p-4 rounded"><div className="text-xs font-bold text-ink mb-2">ملاحظات الإكمال</div><div className="text-ink-secondary">{item.resolutionNotes}</div></div>
               )}
               <div className="border border-line p-4 rounded">
-                <div className="flex items-center justify-between mb-3"><div className="text-xs font-bold text-ink">المرفقات</div><button onClick={() => { /* attachment upload UI can be extended later */ }} className="text-xs text-success hover:underline">إدارة المرفقات</button></div>
+                <div className="flex items-center justify-between mb-3"><div className="text-xs font-bold text-ink">المرفقات</div><button onClick={() => addWorkOrderAttachment(item.id)} disabled={attachmentBusy || !canManage} className="text-xs text-success hover:underline disabled:cursor-not-allowed disabled:opacity-50">{attachmentBusy ? 'جارٍ الرفع…' : 'إدارة المرفقات'}</button></div>
+                {attachmentError && <div className="mb-2 text-xs text-danger">{attachmentError}</div>}
                 <div className="grid gap-2">
                   {woAttachments.length === 0 && <div className="text-xs text-muted">لا توجد مرفقات.</div>}
                   {woAttachments.map((att) => (
                     <div key={att.id} className="flex items-center justify-between gap-2 text-xs text-ink-secondary">
-                      <span>{att.fileName}</span>
+                      <button onClick={() => openWorkOrderAttachment(att.storagePath)} className="truncate text-start hover:text-success hover:underline">{att.fileName}</button>
                       <button onClick={async () => { await service.removeWorkOrderAttachment(att.id); loadWoDetail(item.id); load(); }} className="text-danger hover:text-danger"><Trash2 size={14} /></button>
                     </div>
                   ))}

@@ -108,12 +108,14 @@ export const MaintenanceTab: React.FC<TabProps> = ({ service, data, reload, canM
           فتح نظام الصيانة
         </button>
       </div>
+      <SourceGate loadState={loadState} sources={['maintenanceAlerts']} compact>
       {(alerts.overdue.length > 0 || alerts.dueSoon.length > 0) && (
         <div className={`rounded-xl border p-3 text-xs ${alerts.overdue.length > 0 ? 'border-danger-border bg-danger-soft text-danger' : 'border-warning-border bg-warning-soft text-warning'}`}>
           {alerts.overdue.length > 0 && <div className="font-bold">{alerts.overdue.length} صيانة وقائية متأخرة: {alerts.overdue.map((r) => r.equipmentName).join('، ')}</div>}
           {alerts.dueSoon.length > 0 && <div className={alerts.overdue.length > 0 ? 'mt-1' : 'font-bold'}>{alerts.dueSoon.length} صيانة وقائية خلال 7 أيام: {alerts.dueSoon.map((r) => `${r.equipmentName} (${r.scheduledDate})`).join('، ')}</div>}
         </div>
       )}
+      </SourceGate>
       <MaintenanceControlPanel service={service} data={data} reload={reload} canManage={canManage} toast={toast} canMaintenance={canMaintenance} siteId={siteId} />
 
       <div className="grid gap-3 lg:grid-cols-3">

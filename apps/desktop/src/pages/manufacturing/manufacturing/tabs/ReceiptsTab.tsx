@@ -6,6 +6,7 @@ import { usePermission } from '../../../../hooks/domains/auth/usePermission';
 import { statusBadge } from './OverviewTab';
 import type { TabProps } from './OverviewTab';
 import { SourceGate } from '../ManufacturingSource';
+import { isSourceFresh } from '../manufacturingShared';
 
 export const ReceiptsTab: React.FC<TabProps> = ({ service, data, reload, canManage, toast, loadState }) => {
   const can = usePermission();
@@ -177,7 +178,7 @@ export const ReceiptsTab: React.FC<TabProps> = ({ service, data, reload, canMana
           {canExecute && (
             <button
               className="rounded-lg bg-success px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
-              disabled={eligibleOrders.length === 0}
+              disabled={eligibleOrders.length === 0 || Boolean(loadState && (!isSourceFresh(loadState, 'orders') || !isSourceFresh(loadState, 'warehouses')))}
               onClick={openForm}
               title={eligibleOrders.length === 0 ? 'لا توجد أوامر قيد التنفيذ بكمية متبقية' : ''}
             >
@@ -185,7 +186,7 @@ export const ReceiptsTab: React.FC<TabProps> = ({ service, data, reload, canMana
             </button>
           )}
         </div>
-        <SourceGate loadState={loadState} sources={['receipts']} compact>
+        <SourceGate loadState={loadState} sources={['receipts', 'orders', 'warehouses']} compact>
         <DataTable
           ariaLabel="سجل استلام الإنتاج"
           rows={data.receipts || []}

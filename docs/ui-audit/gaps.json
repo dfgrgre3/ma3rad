@@ -1,77 +1,61 @@
 {
-  "generatedAt": "2026-11-19T10:22:42.217Z",
+  "generatedAt": "2026-12-17T23:42:06.009Z",
   "tool": "scripts/ui-audit/gaps.mjs",
   "schemaVersion": 1,
   "totals": {
-    "gaps": 7,
+    "gaps": 5,
     "byKind": {
-      "button-without-handler": 7
+      "button-without-handler": 5
     },
-    "files": 5
+    "files": 4
   },
   "topFiles": [
-    {
-      "file": "src/pages/admin/admin/AppearanceCustomizationTab.tsx",
-      "count": 2
-    },
     {
       "file": "src/pages/platform/PlatformBrandingSettingsPage.tsx",
       "count": 2
     },
     {
-      "file": "src/components/auth/PermissionGate.tsx",
+      "file": "src/pages/admin/admin/AppearanceCustomizationTab/sections/CustomThemeSection.tsx",
       "count": 1
     },
     {
-      "file": "src/components/ui/Can.tsx",
+      "file": "src/pages/admin/admin/AppearanceCustomizationTab/sections/LivePreviewSection.tsx",
       "count": 1
     },
     {
-      "file": "src/components/ui/CentralLimitGuard.tsx",
+      "file": "src/pages/platform/components/DashboardBuilder.tsx",
       "count": 1
     }
   ],
   "gaps": [
     {
       "kind": "button-without-handler",
-      "file": "src/components/auth/PermissionGate.tsx",
-      "line": 25,
-      "snippet": "<button>"
-    },
-    {
-      "kind": "button-without-handler",
-      "file": "src/components/ui/Can.tsx",
-      "line": 14,
-      "snippet": "<button>"
-    },
-    {
-      "kind": "button-without-handler",
-      "file": "src/components/ui/CentralLimitGuard.tsx",
-      "line": 14,
-      "snippet": "<button>"
-    },
-    {
-      "kind": "button-without-handler",
-      "file": "src/pages/admin/admin/AppearanceCustomizationTab.tsx",
-      "line": 1064,
+      "file": "src/pages/admin/admin/AppearanceCustomizationTab/sections/CustomThemeSection.tsx",
+      "line": 112,
       "snippet": "<button type=\"button\" className=\"rounded-md px-2.5 py-1.5 text-xs font-bold\" style={{ backgroundColor: builder.primary, color: builderTextOnPrimary }}>"
     },
     {
       "kind": "button-without-handler",
-      "file": "src/pages/admin/admin/AppearanceCustomizationTab.tsx",
-      "line": 1233,
+      "file": "src/pages/admin/admin/AppearanceCustomizationTab/sections/LivePreviewSection.tsx",
+      "line": 140,
       "snippet": "<button type=\"button\" className=\"win-btn win-btn--primary\">"
     },
     {
       "kind": "button-without-handler",
+      "file": "src/pages/platform/components/DashboardBuilder.tsx",
+      "line": 608,
+      "snippet": "<button className=\"flex h-6 w-6 items-center justify-center rounded-lg bg-surface/80 text-ink-secondary hover:bg-primary/10 hover:text-primary backdrop-blur\" aria-label=\"سحب لإعادة الترتيب\" >"
+    },
+    {
+      "kind": "button-without-handler",
       "file": "src/pages/platform/PlatformBrandingSettingsPage.tsx",
-      "line": 738,
+      "line": 795,
       "snippet": "<button type=\"button\" className=\"w-full py-2.5 rounded font-semibold text-white shadow transition-transform active:scale-95 text-xs\" style={{ backgroundColor: primaryColor }} >"
     },
     {
       "kind": "button-without-handler",
       "file": "src/pages/platform/PlatformBrandingSettingsPage.tsx",
-      "line": 850,
+      "line": 907,
       "snippet": "<button type=\"button\" className=\"w-full py-2 rounded text-white font-semibold text-xs shadow\" style={{ backgroundColor: primaryColor }} >"
     }
   ]

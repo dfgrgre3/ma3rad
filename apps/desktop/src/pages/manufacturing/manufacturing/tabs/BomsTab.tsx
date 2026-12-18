@@ -484,6 +484,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
 
   return (
     <div className="space-y-3">
+      <SourceGate loadState={loadState} sources={['bomStockAlerts']} compact>
       {(data.bomStockAlerts || []).length > 0 && (
         <div className="rounded-xl border border-danger-border bg-danger-soft p-3">
           <h3 className="mb-2 text-sm font-black text-danger">
@@ -502,6 +503,7 @@ export const BomsTab: React.FC<TabProps> = ({ service, data, reload, canManage, 
           </div>
         </div>
       )}
+      </SourceGate>
       <div className="grid gap-3 lg:grid-cols-3">
       <SourceGate loadState={loadState} sources={['boms']} compact>
       <DataTable

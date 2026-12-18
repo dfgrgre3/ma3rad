@@ -7,6 +7,7 @@ import { createRoutedWorkInstructionService } from '../../../../services/domains
 import type { TabProps } from './OverviewTab';
 import { nextSubmitKey, resetSubmitKey } from '../../../../utils/manufacturing/submitKey';
 import { WorkInstructionDetailModal } from './workInstructions/WorkInstructionDetailModal';
+import { SourceGate } from '../ManufacturingSource';
 
 const inputCls = 'rounded border border-line bg-surface-muted px-2.5 py-1.5 text-xs';
 
@@ -23,7 +24,7 @@ const TYPE_LABEL: Record<string, string> = {
   MAINTENANCE: 'صيانة', SAFETY: 'سلامة',
 };
 
-export const WorkInstructionsTab: React.FC<TabProps> = ({ service: mfgService, data, toast }) => {
+export const WorkInstructionsTab: React.FC<TabProps> = ({ service: mfgService, data, toast, loadState }) => {
   const service = useMemo(() => createRoutedWorkInstructionService(), []);
   const can = usePermission();
   const canManage = can('manufacturing.manage');
@@ -110,6 +111,9 @@ export const WorkInstructionsTab: React.FC<TabProps> = ({ service: mfgService, d
         </div>
       </div>
 
+      <SourceGate loadState={loadState} sources={['products', 'workCenters']} compact>
+        {null}
+      </SourceGate>
       <div className="flex flex-wrap items-center gap-2 rounded border border-line bg-surface p-2">
         <Filter className="h-3.5 w-3.5 text-muted" />
         <div className="relative">
