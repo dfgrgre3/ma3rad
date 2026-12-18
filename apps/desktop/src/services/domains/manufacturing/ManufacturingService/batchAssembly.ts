@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
+import { createHash } from 'node:crypto';
 import type { ManufacturingContext } from './context';
 
 export interface BatchRecord {
@@ -84,38 +85,79 @@ export class BatchAssemblyModule {
   constructor(private readonly ctx: ManufacturingContext) {}
 
   /**
-   * Records an electronic signature. A supplied password is verified against
-   * the current user's hash (bcrypt); when the policy setting
-   * `manufacturing_esignature_required` is 1 a missing password is rejected.
-   * Legacy callers without a password still get a CONFIRM record, so every
-   * regulated decision has a signature row with user, time and content hash.
+   * Records an electronic signature for a regulated manufacturing decision.
+   *
+   * Compliance contract (strengthened in migration 490):
+   *  - Re-authentication by password is mandatory for RELEASE / deviation
+   *    acceptance decisions. It may only be relaxed by the explicit
+   *    `manufacturing_esignature_password_optional` setting for legacy
+   *    deployments; the old `manufacturing_esignature_required` flag is
+   *    honoured as a stricter override. A CONFIRM row is never accepted for a
+   *    decision that demands re-authentication.
+   *  - `content_hash` is a SHA-256 digest of a canonical signed string that
+   *    includes the entity, meaning, content, actor, timestamp and the hash of
+   *    the previous signature for the same entity. This makes the row
+   *    independently verifiable and tamper-evident (chained), unlike the old
+   *    32-bit FNV-1a value.
+   *
+   * The exact signed string is stored in `signed_content` so a verifier can
+   * recompute the digest without access to the original business payload.
    */
   private signDecision(
-    db: { run: (sql: string, params?: unknown[]) => void },
-    input: { actorId: string; actorName: string; meaning: string; entityType: string; entityId: string; password?: string; content?: string },
+    db: { run: (sql: string, params?: unknown[]) => void; query: <T = any>(sql: string, params?: unknown[]) => T[] },
+    input: { actorId: string; actorName: string; meaning: string; entityType: string; entityId: string; password?: string; content?: string; decision?: 'RELEASED' | 'ACCEPTED' | 'REJECTED' },
   ): void {
     const password = input.password?.trim();
-    let requiresPassword = false;
-    try {
-      requiresPassword = this.ctx.db.query<{ value: string }>(
-        'SELECT value FROM system_settings WHERE key = ?', ['manufacturing_esignature_required'],
-      )[0]?.value === '1';
-    } catch { requiresPassword = false; }
-    if (!password && requiresPassword) throw new Error('التوقيع الإلكتروني مطلوب لهذا القرار — أدخل كلمة المرور.');
+    const setting = (key: string): string | undefined => {
+      try {
+        return this.ctx.db.query<{ value: string }>(
+          'SELECT value FROM system_settings WHERE key = ?', [key],
+        )[0]?.value;
+      } catch { return undefined; }
+    };
+    const stricter = setting('manufacturing_esignature_required') === '1';
+    // RELEASE and deviation ACCEPTANCE are high-risk regulated decisions: they
+    // always require fresh authentication, even when a legacy deployment opts
+    // out for ordinary decisions. The stricter global flag still wins.
+    const highRisk = input.decision === 'RELEASED' || input.decision === 'ACCEPTED';
+    const optional = !highRisk && setting('manufacturing_esignature_password_optional') === '1' && !stricter;
+    const requiresPassword = !optional;
+    if (!password && requiresPassword) {
+      throw new Error('التوقيع الإلكتروني مطلوب لهذا القرار — أدخل كلمة المرور لإعادة المصادقة.');
+    }
     let method: 'PASSWORD' | 'CONFIRM' = 'CONFIRM';
     if (password) {
       const hash = this.ctx.db.query<{ hash: string }>('SELECT password_hash AS hash FROM users WHERE id = ?', [input.actorId])[0]?.hash;
       if (!hash || !bcrypt.compareSync(password, hash)) throw new Error('كلمة المرور غير صحيحة — لم يُسجَّل التوقيع.');
       method = 'PASSWORD';
     }
-    const content = `${input.entityType}:${input.entityId}:${input.meaning}:${input.content ?? ''}`;
-    let hash = 0x811c9dc5;
-    for (let i = 0; i < content.length; i += 1) { hash ^= content.charCodeAt(i); hash = Math.imul(hash, 0x01000193) >>> 0; }
+    const signedAt = new Date().toISOString();
+    const previous = db.query<{ content_hash: string | null }>(
+      `SELECT content_hash FROM manufacturing_esignatures
+       WHERE entity_type = ? AND entity_id = ? ORDER BY signed_at DESC, id DESC LIMIT 1`,
+      [input.entityType, input.entityId],
+    )[0]?.content_hash ?? null;
+    // Canonical content: every field that affects the decision's meaning is
+    // included, plus the prior chain link. JSON encoding avoids ambiguity from
+    // ':' appearing inside free-text notes.
+    const signedContent = JSON.stringify({
+      entityType: input.entityType,
+      entityId: input.entityId,
+      meaning: input.meaning,
+      content: input.content ?? '',
+      actorId: input.actorId,
+      actorName: input.actorName,
+      method,
+      signedAt,
+      previousHash: previous,
+    });
+    const contentHash = createHash('sha256').update(signedContent, 'utf8').digest('hex');
     db.run(
-      `INSERT INTO manufacturing_esignatures (id, user_id, user_name, meaning, entity_type, entity_id, method, content_hash, signed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO manufacturing_esignatures
+         (id, user_id, user_name, meaning, entity_type, entity_id, method, content_hash, signed_at, hash_algorithm, previous_hash, signed_content)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [`esig_${uuidv4().replace(/-/g, '').slice(0, 12)}`, input.actorId, input.actorName, input.meaning,
-        input.entityType, input.entityId, method, hash.toString(16), new Date().toISOString()],
+        input.entityType, input.entityId, method, contentHash, signedAt, 'SHA-256', previous, signedContent],
     );
   }
 
@@ -611,7 +653,7 @@ export class BatchAssemblyModule {
         this.signDecision(db, {
           actorId: actor.id, actorName: actor.fullName, meaning: 'إفراج عن تشغيلة',
           entityType: 'BATCH_RECORD', entityId: id, password: input.signaturePassword,
-          content: `${actual}:${scrap}`,
+          content: `${actual}:${scrap}`, decision: 'RELEASED',
         });
       }
       this.ctx.audit('تحديث سجل التشغيلة', id, { status: input.status, actualYield: actual, scrapQty: scrap });
@@ -716,6 +758,7 @@ export class BatchAssemblyModule {
         actorId: actor.id, actorName: actor.fullName,
         meaning: input.status === 'ACCEPTED' ? 'اعتماد انحراف تشغيلة' : 'رفض انحراف تشغيلة',
         entityType: 'BATCH_DEVIATION', entityId: id, password: input.signaturePassword, content: note,
+        decision: input.status,
       });
       this.ctx.audit(
         input.status === 'ACCEPTED' ? 'اعتماد انحراف تشغيلة' : 'رفض انحراف تشغيلة',

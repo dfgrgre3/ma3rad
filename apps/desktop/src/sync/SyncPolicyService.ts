@@ -32,6 +32,14 @@ export const SUPPORTED_SYNC_ENTITIES = [
   { entityType: 'hr_attendance', label: 'سجلات الحضور اليومية (بيانات مركزية حساسة)' },
   { entityType: 'hr_attendance_period', label: 'فترات حضور الموظفين (بيانات مركزية حساسة)' },
   { entityType: 'hr_payroll_run', label: 'دورات الرواتب (بيانات مركزية حساسة)' },
+  // Manufacturing / factory operational copies (reporting replicas). These are
+  // branch-local records replicated to head office for group reporting; they
+  // are not centrally managed master data.
+  { entityType: 'production_order', label: 'أوامر الإنتاج (نسخ تقارير)' },
+  { entityType: 'manufacturing_batch_record', label: 'سجلات الدفعات (نسخ تقارير)' },
+  { entityType: 'manufacturing_quality_check', label: 'فحوصات الجودة (نسخ تقارير)' },
+  { entityType: 'manufacturing_genealogy', label: 'التتبع والتسلسل الجيني (نسخ تقارير)' },
+  { entityType: 'hse_incident', label: 'حوادث السلامة والبيئة (نسخ تقارير)' },
   { entityType: 'customization_override', label: 'المصطلحات والنصوص المخصصة' },
   { entityType: 'custom_page', label: 'الصفحات المخصصة' },
   // Restaurant chain master data (managed by head office, see RestaurantChainSyncService)
@@ -102,6 +110,8 @@ const REMOTE_BUSINESS_RECORD_TYPES = new Set([
   'supplier_payment',
   'stock_transfer', 'inventory_transaction', 'stock_adjustment', 'expense',
   'hr_employee', 'hr_attendance', 'hr_attendance_period', 'hr_payroll_run',
+  'production_order', 'manufacturing_batch_record', 'manufacturing_quality_check',
+  'manufacturing_genealogy', 'hse_incident',
 ]);
 export const CENTRAL_ONLY_HR_ENTITY_TYPES = new Set([
   'hr_employee',

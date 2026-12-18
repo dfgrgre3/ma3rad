@@ -25,6 +25,8 @@
 
 > الصفحتان مرشحتان للاكتمال وفق الأدلة الآلية للمستويات 1-9، ويحصلان على نتيجة نهائية للمستوى 10 فقط بعد تجربة تشغيل فرع حقيقي.
 
+تحديث المستوى 9 (اختبارات) للفجوات الأربع: `test/manufacturing-esignature-chain.test.ts` (التوقيع SHA-256 المتسلسل)، `test/manufacturing-sync-entities.test.ts` (الكيانات التصنيعية في المزامنة المركزية)، `test/manufacturing-industrial-connectors.test.ts` (MQTT/S7/OPC UA bridge)، و`test/manufacturing-aps-dynamic.test.ts` (إعادة الجدولة بالأسباب والقيود). المسجل في `PAGE_COMPLETENESS_REGISTRY` لصفحات الدفعات والمراقبة ولوحة الجدولة.
+
 ## نتيجة التقييم الحالية (47 صفحة، من بوابة الاختبار)
 
 - **45 صفحة عند 9/9** (مكتملة المرشحة 1-9) وفق بوابة الاختبار.

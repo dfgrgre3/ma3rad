@@ -217,7 +217,10 @@
 - **الأمان:** رمز وصول إلزامي قوي (16 حرفاً على الأقل، ورفض الرمز الافتراضي القديم)، مقارنة ثابتة الزمن، TLS عبر `--cert/--key` وmTLS عبر `--ca`، استماع افتراضي على `127.0.0.1`، وقائمة مصادر مسموحة `--allow`. التطبيق يرفض `http://` على غير localhost ويرفض الرموز الضعيفة عند الحفظ والسحب.
 - **الموصلات:** `scripts/machine-connectors.mjs` يعرّف واجهة الموصل `{ name, poll(), stop() }`:
   - `modbus-tcp` مدمج: قراءة Holding Registers (وظيفة 3) بتكوين JSON يربط كل سجل بمقياس الماكينة (`producedQty`، `goodQty`، `scrapQty`، `status` مع `statusMap`)، مع كشف تغيّر القيم قبل إلحاق حدث جديد.
-  - OPC UA / Siemens S7 / EtherNet/IP / MQTT: تُحمّل عبر `--connector-module <file.mjs>` الذي يصدّر `createConnector(config)` بنفس الواجهة، دون إضافة تبعيات إلى نواة البوابة.
+  - `mqtt` مدمج: عميل MQTT 3.1.1 أدنى عبر TCP (CONNECT/CONNACK/SUBSCRIBE/PUBLISH مع QoS1)، يقرأ حزمة JSON واحدة لكل استطلاع ويربط المواضيع بمقاييس الماكينة.
+  - `s7` مدمج: قراءة متغيرات Siemens S7 عبر ISO-on-TCP (RFC 1006) وS7comm Read Job، مع دعم int32be/uint16be/float32be/float64be و`statusMap`.
+  - `opc-ua-bridge` مدمج: محوّل إلى جسر OPC UA→JSON على شبكة OT (سطر JSON بعقد `nodeIds`)؛ لا يشغّل حزمة OPC UA ثنائية كاملة داخل البوابة الخالية من التبعيات.
+  - بروتوكولات أخرى (OPC UA المباشر، EtherNet/IP، أو بروتوكول خاص بمورد): تُحمّل عبر `--connector-module <file.mjs>` الذي يصدّر `createConnector(config)` بنفس الواجهة، دون إضافة تبعيات إلى نواة البوابة.
   - مثال تشغيل: `node scripts/machine-gateway.mjs --connector-config connectors.json` بعد ضبط `MACHINE_GATEWAY_TOKEN` وTLS.
 - **عزل شبكة OT:** البوابة تُشغّل على جهاز Edge داخل شبكة المصنع، ولا ينبغي تعريض منفذها للإنترنت؛ قائمة `--allow` وTLS/mTLS هما الحد الأدنى عند عبور الشبكة.
 

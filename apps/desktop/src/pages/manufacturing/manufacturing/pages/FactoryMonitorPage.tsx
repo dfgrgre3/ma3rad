@@ -586,8 +586,8 @@ export const FactoryMonitorPage: React.FC = () => {
             <br />
             لربط PLC مباشرة أضف موصلات محلية:
             <code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">--connector-config connectors.json</code>
-            (Modbus TCP مدمج)، و<code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">--connector-module</code>
-            لموصلات OPC UA / Siemens S7 / EtherNet-IP.
+            (المدمج: Modbus TCP وMQTT وS7 وOPC UA bridge)، و<code className="mx-1 rounded bg-surface px-1.5 py-0.5 font-mono" dir="ltr">--connector-module</code>
+            لبروتوكولات مثل OPC UA المباشر وEtherNet/IP.
           </div>
           <label className="flex items-center gap-2 text-sm font-bold text-ink">
             <input type="checkbox" checked={gwForm.enabled} onChange={(e) => setGwForm({ ...gwForm, enabled: e.target.checked })} />

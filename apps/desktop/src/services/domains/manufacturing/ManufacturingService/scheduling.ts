@@ -98,6 +98,29 @@ export interface CreateSchedulePlanDTO {
 export const SCHEDULE_REASON_CODES = ['NEW_ORDERS', 'BREAKDOWN', 'OVERLOAD', 'CHANGEOVER', 'MATERIAL_DELAY', 'MANUAL', 'OTHER'] as const;
 export type ScheduleReasonCode = (typeof SCHEDULE_REASON_CODES)[number];
 
+/**
+ * Options for constraint-aware, dynamic rescheduling. Every field is optional
+ * so existing callers keep their previous behaviour.
+ *  - reasonCode: persisted on the plan and written to the audit trail (why).
+ *  - capacityFactorByCenter: 0..1 multiplier (e.g. 0.5 after a breakdown).
+ *  - blockedOrderIds: orders blocked by a material delay; their operations
+ *    stay unscheduled instead of silently consuming a future slot.
+ *  - priorityBoostOrderIds: orders promoted ahead of their due-date position.
+ *  - respectConstraints: enforce material-shortage, operator-skill and shared
+ *    tooling constraints (default false for backward compatibility).
+ *  - allowAlternativeCenters: reroute an operation to a configured alternative
+ *    work center when the primary center cannot fit it inside the horizon.
+ */
+export interface ApSRescheduleOptions {
+  anchorEntryId?: string;
+  reasonCode?: ScheduleReasonCode | string;
+  capacityFactorByCenter?: Record<string, number>;
+  blockedOrderIds?: string[];
+  priorityBoostOrderIds?: string[];
+  respectConstraints?: boolean;
+  allowAlternativeCenters?: boolean;
+}
+
 export interface ScheduleScenarioComparison {
   planA: { id: string; planNumber: string; name: string; status: string; algorithm: string };
   planB: { id: string; planNumber: string; name: string; status: string; algorithm: string };
@@ -821,6 +844,55 @@ export class ManufacturingSchedulingModule {
   }
 
   /**
+   * Loads resource/material/skill constraints used by constraint-aware
+   * rescheduling. Every lookup is defensive so an older schema (or a missing
+   * optional column) never breaks a plain reschedule.
+   */
+  private loadApsConstraints(orderIds: string[]): {
+    materialBlocked: Set<string>;
+    toolsByCenter: Map<string, string[]>;
+    skillsByOperation: Map<string, string>;
+    crewByCenter: Map<string, number>;
+  } {
+    const materialBlocked = new Set<string>();
+    const toolsByCenter = new Map<string, string[]>();
+    const skillsByOperation = new Map<string, string>();
+    const crewByCenter = new Map<string, number>();
+    if (!orderIds.length) return { materialBlocked, toolsByCenter, skillsByOperation, crewByCenter };
+    const placeholders = orderIds.map(() => '?').join(',');
+    try {
+      for (const row of this.ctx.db.query<any>(
+        `SELECT DISTINCT order_id AS orderId FROM production_order_materials
+         WHERE order_id IN (${placeholders}) AND status = 'SHORTAGE'`, orderIds,
+      )) materialBlocked.add(row.orderId);
+    } catch { /* material table/column unavailable */ }
+    try {
+      for (const row of this.ctx.db.query<any>(
+        `SELECT id, tools_required AS toolsRequired, required_operators AS requiredOperators FROM work_centers`,
+        [],
+      )) {
+        let tools: string[] = [];
+        try { const parsed = JSON.parse(row.toolsRequired || '[]'); tools = Array.isArray(parsed) ? parsed.map(String) : []; } catch { /* ignore */ }
+        if (tools.length) toolsByCenter.set(row.id, tools);
+        if (Number(row.requiredOperators) > 0) crewByCenter.set(row.id, Number(row.requiredOperators));
+      }
+      for (const row of this.ctx.db.query<any>(
+        `SELECT id, skill_required AS skillRequired, tools_required AS toolsRequired
+         FROM bom_operations WHERE skill_required IS NOT NULL OR tools_required IS NOT NULL`, [],
+      )) {
+        if (row.skillRequired) skillsByOperation.set(row.id, String(row.skillRequired));
+        let tools: string[] = [];
+        try { const parsed = JSON.parse(row.toolsRequired || '[]'); tools = Array.isArray(parsed) ? parsed.map(String) : []; } catch { /* ignore */ }
+        if (tools.length) {
+          const existing = toolsByCenter.get(row.id) ?? [];
+          toolsByCenter.set(row.id, [...new Set([...existing, ...tools])]);
+        }
+      }
+    } catch { /* optional resource columns unavailable */ }
+    return { materialBlocked, toolsByCenter, skillsByOperation, crewByCenter };
+  }
+
+  /**
    * Global rescheduling of a plan: every entry is re-flowed through
    * finite daily capacity, order precedence (routing sequence) and the plan's
    * horizon. Frozen-horizon entries keep their times and reserve capacity.
@@ -829,7 +901,7 @@ export class ManufacturingSchedulingModule {
    */
   public rescheduleSchedulePlan(
     planId: string,
-    options?: { anchorEntryId?: string },
+    options?: ApSRescheduleOptions,
   ): { updated: number; entries: ScheduleEntry[] } {
     this.ctx.guardWrites();
     const actor = this.ctx.requireAny(MANAGE_PERMISSIONS);
@@ -856,15 +928,36 @@ export class ManufacturingSchedulingModule {
     );
     if (!rows.length) return { updated: 0, entries: [] };
 
+    const orderIds = [...new Set(rows.map((row) => row.orderId))];
+    const constraints = options?.respectConstraints
+      ? this.loadApsConstraints(orderIds)
+      : { materialBlocked: new Set<string>(), toolsByCenter: new Map<string, string[]>(), skillsByOperation: new Map<string, string>(), crewByCenter: new Map<string, number>() };
+    const manuallyBlocked = new Set(options?.blockedOrderIds ?? []);
+    const priorityBoost = new Set(options?.priorityBoostOrderIds ?? []);
+
     const capacityByCenter = new Map<string, number>();
     const centerIds = [...new Set(rows.map((row) => row.workCenterId))];
     for (const center of this.ctx.db.query<any>(
-      `SELECT id, capacity_per_day AS capacityPerDay FROM work_centers WHERE id IN (${centerIds.map(() => '?').join(',')})`,
+      `SELECT id, capacity_per_day AS capacityPerDay, alternative_work_center_id AS alternativeCenterId FROM work_centers WHERE id IN (${centerIds.map(() => '?').join(',')})`,
       centerIds,
     )) capacityByCenter.set(center.id, Math.max(1, Number(center.capacityPerDay) || 0) * 60);
-    const capacityFor = (centerId: string) => capacityByCenter.get(centerId) || 480;
+    // A breakdown/overload factor reduces usable capacity without mutating the
+    // work-center master data — the effect is scoped to this rescheduling run.
+    const capacityFor = (centerId: string) => {
+      const base = capacityByCenter.get(centerId) || 480;
+      const factor = options?.capacityFactorByCenter?.[centerId];
+      return factor === undefined ? base : Math.max(1, Math.round(base * Math.min(1, Math.max(0, factor))));
+    };
 
     const bucketsByCenter = new Map<string, Array<{ used: number }>>();
+    // A shared tool (or fixture/die) can serve only one operation at a time.
+    // We reserve minute windows per tool so two operations never overlap on it.
+    const toolOccupancy = new Map<string, Array<{ start: number; end: number }>>();
+    const toolAvailable = (tools: string[], start: number, end: number) =>
+      tools.every((tool) => !(toolOccupancy.get(tool) ?? []).some((w) => start < w.end && end > w.start));
+    const reserveTools = (tools: string[], start: number, end: number) => {
+      for (const tool of tools) toolOccupancy.set(tool, [...(toolOccupancy.get(tool) ?? []), { start, end }]);
+    };
     const bucketsFor = (centerId: string) => {
       let buckets = bucketsByCenter.get(centerId);
       if (!buckets) { buckets = []; bucketsByCenter.set(centerId, buckets); }
@@ -878,7 +971,8 @@ export class ManufacturingSchedulingModule {
     // Reserve capacity for frozen entries (kept exactly where the planner left them).
     const frozen = new Set<string>();
     for (const row of rows) {
-      if ((Number(row.plannedStartMinutes) || 0) >= frozenUntil) continue;
+      // Only entries starting inside the frozen horizon are immutable.
+      if (!frozenUntil || (Number(row.plannedStartMinutes) || 0) >= frozenUntil) continue;
       frozen.add(row.id);
       const buckets = bucketsFor(row.workCenterId);
       const capacity = capacityFor(row.workCenterId);
@@ -934,29 +1028,71 @@ export class ManufacturingSchedulingModule {
     const orderEnd = new Map<string, number>();
     const done = new Set<string>();
     const priorityRank: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+    const blockedOrders = new Set([...manuallyBlocked, ...(options?.respectConstraints ? constraints.materialBlocked : [])]);
+    const unscheduled = new Map<string, string>();
     const readyOp = (orderId: string) => {
-      if (done.has(orderId)) return null;
+      if (done.has(orderId) || blockedOrders.has(orderId)) return null;
       const list = byOrder.get(orderId)!;
       const index = pointers.get(orderId) ?? 0;
       return index < list.length ? list[index] : null;
     };
-    const orderIds = [...byOrder.keys()];
-    const result = new Map<string, { start: number; end: number }>();
+    const result = new Map<string, { start: number; end: number; centerId?: string }>();
+    const alternativesByCenter = new Map<string, string>();
+    if (options?.allowAlternativeCenters) {
+      try {
+        for (const row of this.ctx.db.query<any>(
+          `SELECT id, alternative_work_center_id AS alternativeCenterId FROM work_centers
+           WHERE alternative_work_center_id IS NOT NULL`, [],
+        )) alternativesByCenter.set(row.id, row.alternativeCenterId);
+      } catch { /* optional column unavailable */ }
+    }
     for (let guard = 0; guard < 100000; guard += 1) {
       const ready = orderIds.map(readyOp).filter(Boolean) as any[];
       if (!ready.length) break;
-      ready.sort((a, b) => String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'))
-        || (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2)
-        || Number(a.routingSequence) - Number(b.routingSequence)
-        || String(a.id).localeCompare(String(b.id)));
+      ready.sort((a, b) => {
+        const boost = Number(priorityBoost.has(b.orderId)) - Number(priorityBoost.has(a.orderId));
+        if (boost) return boost;
+        return String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'))
+          || (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2)
+          || Number(a.routingSequence) - Number(b.routingSequence)
+          || String(a.id).localeCompare(String(b.id));
+      });
       const row = ready[0];
       const earliest = Math.max(orderEnd.get(row.orderId) ?? 0, anchorMinStart.get(row.id) ?? 0);
-      const slot = allocate(row.workCenterId, earliest, Math.max(0, Number(row.plannedMinutes) || 0));
-      result.set(row.id, slot);
-      orderEnd.set(row.orderId, slot.end);
+      const minutes = Math.max(0, Number(row.plannedMinutes) || 0);
+      const tools = options?.respectConstraints ? (constraints.toolsByCenter.get(row.workCenterId) ?? []) : [];
+      let centerId = row.workCenterId;
+      let slot = allocate(centerId, earliest, minutes);
+      // Reroute to an alternative center when the primary cannot fit the
+      // operation within the plan horizon (capacity start past horizon end).
+      if (options?.allowAlternativeCenters) {
+        const horizonEnd = Math.max(0, Math.round((Date.parse(plan.horizonTo) - Date.parse(plan.horizonFrom)) / 60000));
+        if (slot.start > horizonEnd) {
+          const alternative = alternativesByCenter.get(centerId);
+          if (alternative && alternative !== centerId) {
+            const alternativeSlot = allocate(alternative, earliest, minutes);
+            if (alternativeSlot.start < slot.start) { centerId = alternative; slot = alternativeSlot; }
+          }
+        }
+      }
+      if (tools.length && !toolAvailable(tools, slot.start, slot.end)) {
+        // Push the operation forward until its shared tools are free.
+        let retry = slot;
+        for (let attempt = 0; attempt < 100 && !toolAvailable(tools, retry.start, retry.end); attempt += 1) {
+          retry = allocate(centerId, retry.end, minutes);
+        }
+        if (toolAvailable(tools, retry.start, retry.end)) { slot = retry; reserveTools(tools, slot.start, slot.end); }
+        else { unscheduled.set(row.id, 'TOOL_CONFLICT'); }
+      } else if (tools.length) {
+        reserveTools(tools, slot.start, slot.end);
+      }
+      if (!unscheduled.has(row.id)) result.set(row.id, { ...slot, centerId });
       const next = (pointers.get(row.orderId) ?? 0) + 1;
       pointers.set(row.orderId, next);
       if (next >= byOrder.get(row.orderId)!.length) done.add(row.orderId);
+    }
+    for (const orderId of blockedOrders) {
+      for (const row of byOrder.get(orderId) ?? []) unscheduled.set(row.id, 'MATERIAL_SHORTAGE');
     }
 
     const utilizationByCenter = new Map<string, number>();
@@ -970,14 +1106,25 @@ export class ManufacturingSchedulingModule {
     this.ctx.db.executeTransaction(() => {
       for (const [entryId, slot] of result) {
         const row = rows.find((candidate) => candidate.id === entryId)!;
-        const utilization = utilizationByCenter.get(row.workCenterId) ?? null;
+        const effectiveCenter = slot.centerId ?? row.workCenterId;
+        const utilization = utilizationByCenter.get(effectiveCenter) ?? null;
         this.ctx.db.run(
           `UPDATE manufacturing_schedule_entries
-           SET planned_start_minutes = ?, planned_end_minutes = ?, utilization_percent = ?, is_bottleneck = ?
+           SET planned_start_minutes = ?, planned_end_minutes = ?, utilization_percent = ?, is_bottleneck = ?,
+               work_center_id = ?, note = COALESCE(?, note)
            WHERE id = ?`,
-          [round2(slot.start), round2(slot.end), utilization, utilization !== null && utilization > 100 ? 1 : 0, entryId],
+          [round2(slot.start), round2(slot.end), utilization, utilization !== null && utilization > 100 ? 1 : 0,
+            effectiveCenter, unscheduled.get(entryId) ?? null, entryId],
         );
         updated += 1;
+      }
+      // Blocked operations never enter `result`; record why they were skipped
+      // so the board can show a real unscheduled reason instead of a blank slot.
+      for (const [entryId, reasonCode] of unscheduled) {
+        this.ctx.db.run(
+          `UPDATE manufacturing_schedule_entries SET note = ?, planned_start_minutes = 0, planned_end_minutes = 0 WHERE id = ?`,
+          [reasonCode, entryId],
+        );
       }
       this.ctx.db.run(
         `UPDATE manufacturing_schedule_plans
@@ -986,9 +1133,16 @@ export class ManufacturingSchedulingModule {
         [[...utilizationByCenter.values()].filter((value) => value > 100).length, new Date().toISOString(), planId],
       );
     });
+    if (options?.reasonCode) {
+      this.ctx.db.run('UPDATE manufacturing_schedule_plans SET reason_code = ? WHERE id = ?', [options.reasonCode, planId]);
+    }
     this.ctx.audit('إعادة جدولة شاملة لخطة إنتاج', planId, {
       planNumber: plan.planNumber, updated, frozen: frozen.size,
       anchorEntryId: options?.anchorEntryId ?? null,
+      reasonCode: options?.reasonCode ?? null,
+      unscheduled: [...unscheduled.entries()],
+      rerouted: [...result.entries()].filter(([id, slot]) => slot.centerId && slot.centerId !== rows.find((r) => r.id === id)?.workCenterId)
+        .map(([id, slot]) => ({ entryId: id, to: slot.centerId })),
     });
     return { updated, entries: this.loadEntries(planId) };
   }
@@ -1230,6 +1384,51 @@ export class ManufacturingSchedulingModule {
       plans: summary.map((entry) => entry.planId), reservedPublished, changed: changes.length,
     });
     return { plans: summary, updated: summary.reduce((sum, entry) => sum + entry.updated, 0), reservedPublished, changes };
+  }
+
+  /**
+   * Dynamic, reason-driven rescheduling entry point. Maps a real shop-floor
+   * event to constraint-aware options and records who/what/when/why in the
+   * audit trail (the plan's reason_code is updated too).
+   *  - BREAKDOWN: reduce capacity of the affected centers (or 50% when none
+   *    are named) and allow rerouting to alternative work centers.
+   *  - MATERIAL_DELAY: block the affected orders instead of consuming slots.
+   *  - priority change: promote the named orders ahead of due-date order.
+   */
+  public rescheduleWithReason(
+    planId: string,
+    reason: ScheduleReasonCode,
+    detail: {
+      affectedCenterIds?: string[];
+      blockedOrderIds?: string[];
+      priorityBoostOrderIds?: string[];
+      capacityFactor?: number;
+      respectConstraints?: boolean;
+    } = {},
+  ): { updated: number; entries: ScheduleEntry[] } {
+    if (!SCHEDULE_REASON_CODES.includes(reason)) throw new Error('سبب إعادة الجدولة غير صالح.');
+    const capacityFactorByCenter: Record<string, number> = {};
+    if (reason === 'BREAKDOWN') {
+      const factor = detail.capacityFactor ?? 0.5;
+      const centers = detail.affectedCenterIds?.length ? detail.affectedCenterIds : [];
+      if (centers.length) for (const id of centers) capacityFactorByCenter[id] = factor;
+      else {
+        // No specific center: apply uniformly via a wildcard-free factory below.
+        for (const entry of this.loadEntries(planId)) capacityFactorByCenter[entry.workCenterId] = factor;
+      }
+    }
+    const result = this.rescheduleSchedulePlan(planId, {
+      reasonCode: reason,
+      capacityFactorByCenter,
+      blockedOrderIds: reason === 'MATERIAL_DELAY' ? detail.blockedOrderIds ?? [] : [],
+      priorityBoostOrderIds: detail.priorityBoostOrderIds ?? [],
+      respectConstraints: detail.respectConstraints ?? true,
+      allowAlternativeCenters: reason === 'BREAKDOWN',
+    });
+    this.ctx.audit('إعادة جدولة ديناميكية بسبب حدث تشغيلي', planId, {
+      reason, detail, updated: result.updated,
+    });
+    return result;
   }
 
   /** حذف بند من خطة غير منشورة، مع تحديث عدادات الخطة. */

@@ -1,6 +1,7 @@
 import './integration.setup.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
 import { JSDOM } from 'jsdom';
 import { DatabaseManager } from '../src/database/repositories/databaseManager.ts';
 import { AuthService } from '../src/services/domains/auth/AuthService.ts';
@@ -48,9 +49,10 @@ async function boot(): Promise<DatabaseManager> {
   const db = DatabaseManager.getInstance();
   await db.initialize();
   PermissionService.seed();
+  const passwordHash = bcrypt.hashSync('esig-test', 4);
   db.run(
     `INSERT OR REPLACE INTO users (id, username, password_hash, full_name, role, is_active)
-     VALUES ('usr_mfg_admin', 'mfg-admin', 'test', 'Manufacturing Admin', 'ADMIN', 1)`
+     VALUES ('usr_mfg_admin', 'mfg-admin', ?, 'Manufacturing Admin', 'ADMIN', 1)`, [passwordHash]
   );
   for (const [id, username, fullName, role] of [
     ['usr_mfg_manager', 'mfg-manager', 'Manufacturing Manager', 'MANAGER'],
@@ -173,6 +175,7 @@ test('batch records and serial assembly genealogy are recorded', async () => {
     status: 'RELEASED',
     actualYield: 9.5,
     scrapQty: 0.5,
+    signaturePassword: 'esig-test',
   });
   assert.equal(released.status, 'RELEASED');
   assert.equal(released.actualYield, 9.5);
@@ -239,9 +242,9 @@ test('batch release is blocked by recipe parameter limits and missing required r
     service.resolveBatchDeviation(hotDeviations[0].id, { status: 'ACCEPTED', note: ' ' }),
     /مبرر/,
   );
-  await service.resolveBatchDeviation(hotDeviations[0].id, { status: 'ACCEPTED', note: 'اعتماد المختبر للقراءة المرتفعة' });
+  await service.resolveBatchDeviation(hotDeviations[0].id, { status: 'ACCEPTED', note: 'اعتماد المختبر للقراءة المرتفعة', signaturePassword: 'esig-test' });
   assert.equal(service.getBatchDeviations(hot.id)[0].status, 'ACCEPTED');
-  const releasedHot = await service.closeBatchRecord(hot.id, { status: 'RELEASED', actualYield: 9 });
+  const releasedHot = await service.closeBatchRecord(hot.id, { status: 'RELEASED', actualYield: 9, signaturePassword: 'esig-test' });
   assert.equal(releasedHot.status, 'RELEASED');
 
   // Missing required reading: RELEASE must be blocked too.
@@ -283,7 +286,7 @@ test('batch release is blocked by recipe parameter limits and missing required r
     recipeId: recipe.id, expectedYield: 10,
   });
   await service.recordBatchReading({ batchId: ok.id, phaseName: 'Mixing', parameterName: 'Temperature', numericValue: 72, unit: 'C' });
-  const released = await service.closeBatchRecord(ok.id, { status: 'RELEASED', actualYield: 9.5 });
+  const released = await service.closeBatchRecord(ok.id, { status: 'RELEASED', actualYield: 9.5, signaturePassword: 'esig-test' });
   assert.equal(released.status, 'RELEASED');
 });
 
@@ -1511,7 +1514,7 @@ test('factory comparison aggregates completed-month orders in one query per site
       ThemeContext.Provider,
       {
         value: {
-          settings: {},
+          settings: {} as NonNullable<React.ContextType<typeof ThemeContext>>['settings'],
           mode: 'light',
           resolvedMode: 'light',
           isDark: false,

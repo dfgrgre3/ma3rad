@@ -1522,6 +1522,14 @@ export class ManufacturingService {
     return this.scheduling.rescheduleSchedulePlan(planId, options);
   }
 
+  public rescheduleWithReason(
+    planId: string,
+    reason: Parameters<ManufacturingSchedulingModule['rescheduleWithReason']>[1],
+    detail?: Parameters<ManufacturingSchedulingModule['rescheduleWithReason']>[2],
+  ) {
+    return this.scheduling.rescheduleWithReason(planId, reason, detail);
+  }
+
   public reschedulePlantPlans(options?: Parameters<ManufacturingSchedulingModule['reschedulePlantPlans']>[0]) {
     return this.scheduling.reschedulePlantPlans(options);
   }

@@ -24,7 +24,12 @@ export type BusinessRecordType =
   | 'hr_employee'
   | 'hr_attendance'
   | 'hr_attendance_period'
-  | 'hr_payroll_run';
+  | 'hr_payroll_run'
+  | 'production_order'
+  | 'manufacturing_batch_record'
+  | 'manufacturing_quality_check'
+  | 'manufacturing_genealogy'
+  | 'hse_incident';
 
 type RecordSpec = {
   table: string;
@@ -296,6 +301,53 @@ const RECORD_SPECS: Record<BusinessRecordType, RecordSpec> = {
       'payment_method', 'bank_account_id', 'wallet_provider', 'wallet_number',
       'payment_reference', 'paid_amount', 'payout_status',
     ],
+  },
+  // Manufacturing / factory operational replicas. Column lists are kept to a
+  // minimal, stable core: `readSnapshot` filters each list through PRAGMA, so
+  // deployments without an optional column simply skip it. This avoids
+  // rejecting a legitimate snapshot when a site is on an older schema.
+  production_order: {
+    table: 'production_orders',
+    headerColumns: ['id', 'order_number', 'product_id', 'bom_id', 'status', 'quantity',
+      'produced_qty', 'priority', 'start_date', 'due_date', 'branch_id', 'site_id',
+      'created_at', 'updated_at'],
+    lineTable: 'production_order_operations',
+    lineForeignKey: 'order_id',
+    lineColumns: ['id', 'order_id', 'work_center_id', 'sequence', 'planned_minutes',
+      'actual_minutes', 'status', 'created_at'],
+  },
+  manufacturing_batch_record: {
+    table: 'manufacturing_batch_records',
+    headerColumns: ['id', 'batch_number', 'production_order_id', 'product_id', 'recipe_id',
+      'status', 'expected_yield', 'actual_yield', 'scrap_qty', 'branch_id', 'site_id',
+      'approved_by', 'approved_at', 'created_at', 'updated_at'],
+    lineTable: 'manufacturing_batch_records',
+    lineForeignKey: 'id',
+    lineColumns: [],
+  },
+  manufacturing_quality_check: {
+    table: 'manufacturing_quality_checks',
+    headerColumns: ['id', 'production_order_id', 'inspection_type', 'result',
+      'quantity_inspected', 'quantity_accepted', 'branch_id', 'site_id', 'created_at'],
+    lineTable: 'manufacturing_quality_checks',
+    lineForeignKey: 'id',
+    lineColumns: [],
+  },
+  manufacturing_genealogy: {
+    table: 'material_issue_lots',
+    headerColumns: ['id', 'production_order_id', 'order_material_id', 'inventory_transaction_id',
+      'component_product_id', 'component_batch_id', 'quantity', 'created_at'],
+    lineTable: 'material_issue_lots',
+    lineForeignKey: 'id',
+    lineColumns: [],
+  },
+  hse_incident: {
+    table: 'hse_incidents',
+    headerColumns: ['id', 'branch_id', 'incident_date', 'incident_type', 'severity',
+      'description', 'location', 'work_center_id', 'status', 'created_at'],
+    lineTable: 'hse_incidents',
+    lineForeignKey: 'id',
+    lineColumns: [],
   },
 };
 

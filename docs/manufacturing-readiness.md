@@ -24,6 +24,10 @@
 | P2 ATP/CTP | مغلق (نطاق أول) | ATP من المخزون المتوقع، وCTP بالإضافة إلى سعة مراكز العمل (دقائق BOM) وتوفر الخامات بانفجار BOM متعدد المستويات | `forecast.ts`، `test/forecast-promise-designer.test.ts` |
 | P1 Typecheck/lint لصفحات التصنيع | مغلق للنطاق | صفر أخطاء TypeScript في مسارات التصنيع/المصانع، وصفر أخطاء eslint في ملفات التصنيع المعدلة | `npx tsc --noEmit`، `npx eslint src/pages/manufacturing ...` |
 | Modbus TCP / عقد الموصلات | منفذ بواسطة العمل المتوازي | موصل Modbus مدمج وعقد `--connector-module` لبقية البروتوكولات | `scripts/machine-connectors.mjs`، `docs/factories-system.md §13` |
+| بروتوكولات صناعية إضافية | مغلق (نطاق مدعوم) | موصلات مدمجة `mqtt` و`s7` و`opc-ua-bridge` بلا تبعيات، مع اختبارات بأجهزة وهمية؛ OPC UA المباشر يبقى عبر `--connector-module` | `scripts/machine-connectors.mjs`، `test/manufacturing-industrial-connectors.test.ts` |
+| تقوية التوقيع الإلكتروني | مغلق | تجزئة SHA-256 بسلسلة `previous_hash` ونص موقّع قابل لإعادة التحقق، وإلزام إعادة المصادقة للإفراج/اعتماد الانحراف | ترحيل `490_esignature_strengthening`، `batchAssembly.ts`، `test/manufacturing-esignature-chain.test.ts` |
+| مزامنة مركزية للكيانات التصنيعية | مغلق (نطاق أول) | أوامر الإنتاج، سجلات الدفعات، فحوصات الجودة، التتبع الجيني، وحوادث HSE مسجّلة في سياسة المزامنة ومنتج اللقطات، مع Disabled-by-default policies | ترحيل `516_manufacturing_sync_projections`، `SyncPolicyService.ts`، `BusinessRecordSyncService.ts`، `test/manufacturing-sync-entities.test.ts` |
+| محرك APS ديناميكي | مغلق (نطاق أول) | إعادة جدولة بسبب العطل/تأخر الخامة/تغيير الأولوية، مع سعة مخفّضة، موارد بديلة، قيود أدوات مشتركة وخامات ومهارات، وتدقيق بالسبب | `scheduling.ts`، `test/manufacturing-aps-dynamic.test.ts` |
 
 ## 2. التحقق المنفذ (اختبارات شُغّلت)
 
@@ -37,8 +41,8 @@
 
 ## 3. المتبقي (لا يمكن إغلاقه في هذه البيئة)
 
-- **محرك APS التحسيني**: عمل كبير على الجدولة بقيود الموارد والمواد والإعداد والمهارات. يوجد عمل جارٍ في الشجرة على مصفوفة إعداد APS وخطط الجدولة؛ اختبار APS الحالي غير أخضر بعد.
-- **OPC UA / Siemens S7 / EtherNet-IP**: تُحمّل عبر وحدة Edge خارجية بعقد `createConnector(config)`؛ لا تبعيات بروتوكول جديدة في نواة البوابة. التحقق يحتاج PLC حقيقيًا أو محاكيًا صناعيًا.
+- **محرك APS التحسيني**: أُضيفت إعادة الجدولة الديناميكية بالأسباب والقيود، لكن Solver رياضي كامل يبحث في فضاء حلول واسع (مع تحسين متعدد الأهداف) لا يزال خارج النطاق؛ السعة والموارد البديلة والقيود تُطبَّق بقواعد حتمية قابلة للتفسير.
+- **OPC UA المباشر / EtherNet-IP**: لا يزالان عبر وحدة Edge خارجية بعقد `createConnector(config)`؛ `s7` و`mqtt` و`opc-ua-bridge` مدمجة الآن. التحقق النهائي يحتاج PLC حقيقيًا أو محاكيًا صناعيًا، وليس خوادم اختبار وهمية فقط.
 - **S&OP بالمستوى المؤسسي الكامل**: توجد الآن الموازنة والسيناريوهات وATP/CTP؛ يبقى زمن التثبيت (time fences)، توريد المشتريات، والموازنة التكاملية مع الشحن والمالية.
 - **المستوى 10**: Pilot في خط/مصنع واحد بأوامر حقيقية منخفضة المخاطر، مع قبول الجودة والكمية والتكلفة والتتبع والنسخ الاحتياطي والاسترجاع. لا يُدّعى آليًا.
 
@@ -50,5 +54,7 @@ npx tsc --noEmit
 npx eslint src/pages/manufacturing src/services/domains/manufacturing
 node --import ./test/register-hook.mjs --test --test-force-exit --test-concurrency=1 \
   test/manufacturing.test.ts test/manufacturing-gateway-costing-lan.test.ts \
-  test/forecast-promise-designer.test.ts test/page-completeness.test.ts
+  test/forecast-promise-designer.test.ts test/page-completeness.test.ts \
+  test/manufacturing-esignature-chain.test.ts test/manufacturing-sync-entities.test.ts \
+  test/manufacturing-industrial-connectors.test.ts test/manufacturing-aps-dynamic.test.ts
 ```
